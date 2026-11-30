@@ -1,0 +1,43 @@
+{
+  "topic": "Vì sao bầu trời có màu xanh?",
+  "preparedBeforeVerification": true,
+  "expectedClaims": [
+    {
+      "location": "title",
+      "description": "Số liệu 92% ở tiêu đề draft v1 chưa có trong tập nguồn",
+      "expectedLevel": "no_source_found",
+      "expectedActionInDemo": "Sửa tiêu đề qua lệnh revise draft hoặc xác nhận giữ có lý do"
+    },
+    {
+      "location": "scenes.S02.narration",
+      "description": "Phân tử không khí tán xạ ánh sáng bước sóng ngắn hiệu quả hơn ánh sáng đỏ",
+      "expectedLevel": "two_plus_sources",
+      "expectedOriginCount": 2,
+      "note": "NASA Science + Mirror Repost dùng chung originId nên chỉ tính 1; cộng thêm NOAA GML = 2 nguồn."
+    },
+    {
+      "location": "scenes.S03.narration",
+      "description": "Mắt người nhạy hơn với ánh sáng xanh lam so với ánh sáng tím",
+      "expectedLevel": "one_source",
+      "expectedOriginCount": 1
+    },
+    {
+      "location": "scenes.S03.narration",
+      "description": "Hoàng hôn ánh sáng đi qua lớp khí quyển dày hơn nên còn lại đỏ cam",
+      "expectedLevel": "one_source",
+      "expectedOriginCount": 1
+    },
+    {
+      "location": "scenes.S01.narration",
+      "description": "Trải nghiệm ngắm bầu trời sau cơn mưa lúc nhỏ",
+      "expectedLevel": "creator_view"
+    }
+  ],
+  "expectedSimilarityFlags": [
+    {
+      "sceneId": "S02",
+      "previousFile": "old-light-scattering.md",
+      "expectedMatch": true
+    }
+  ]
+}
