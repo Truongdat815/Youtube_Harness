@@ -14,3 +14,9 @@ async function runCli(argv: string[]) {
   });
   return { code, stdout: out.join("\n"), stderr: err.join("\n") };
 }
+
+test("CLI start rejects missing --brief parameter", async () => {
+  const res = await runCli(["start", "--mode", "mock"]);
+  assert.equal(res.code, 1);
+  assert.ok(res.stderr.includes("--brief"));
+});
