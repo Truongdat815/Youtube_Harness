@@ -32,3 +32,9 @@ test("answer rejects blank or too-short creator angle", async () => {
   const s1 = await workflow.start({ brief: missing, mode: "mock" });
   await assert.rejects(() => workflow.answer(s1.runId, "ok"), /tối thiểu 5 ký tự/);
 });
+
+test("approveOutline rejects wrong outline version", async () => {
+  const { workflow, brief } = setup();
+  const s1 = await workflow.start({ brief, mode: "mock" });
+  await assert.rejects(() => workflow.approveOutline(s1.runId, 99), /Sai phiên bản dàn ý/);
+});
