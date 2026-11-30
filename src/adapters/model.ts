@@ -166,3 +166,101 @@ export class MockModelAdapter implements ModelAdapter {
       ],
     };
   }
+
+  private mockWriter(input: Record<string, unknown>, callIndex: number): unknown {
+    if (this.options.alwaysInvalidWriterSchema) {
+      return { brokenSchema: true, version: "invalid-not-number" };
+    }
+
+    const brief = input.brief as CreatorBrief;
+    const outline = input.outline as Outline;
+    const passages = (input.passages as Passage[]) ?? [];
+    const nextVersion = Number(input.nextVersion ?? 1);
+    const revisionNote = (input.revisionNote as string | undefined) ?? "";
+
+    const validP1 = passages[0]?.passageId;
+    const validP2 = passages[1]?.passageId;
+    const validP4 = passages[3]?.passageId;
+    const validP5 = passages[4]?.passageId;
+
+    const shouldInjectBadPassage =
+      this.options.badWriterCalls !== undefined && callIndex <= this.options.badWriterCalls;
+
+    const dropTitleStat =
+      revisionNote.toLowerCase().includes("bỏ số liệu") ||
+      revisionNote.toLowerCase().includes("tiêu đề");
+    const includeStat =
+      (this.options.includeUnsupportedTitleStat ?? true) && !dropTitleStat && nextVersion === 1;
+
+    const dropDuplicate =
+      revisionNote.toLowerCase().includes("trùng") ||
+      revisionNote.toLowerCase().includes("lặp") ||
+      revisionNote.toLowerCase().includes("viết lại");
+    const includeDup =
+      (this.options.includeDuplicateParagraph ?? true) && !dropDuplicate && nextVersion === 1;
+
+    const title = includeStat
+      ? `Vì sao bầu trời có màu xanh? 92% người xem hiểu sai về ánh sáng mặt trời!`
+      : `Vì sao bầu trời có màu xanh? Giải thích trực quan cơ chế tán xạ Rayleigh`;
+
+    const s02Narration = includeDup
+      ? `${DEMO_DUPLICATE_PARAGRAPH}\n\nCác phân tử không khí tán xạ ánh sáng bước sóng ngắn hiệu quả hơn nhiều so với ánh sáng đỏ bước sóng dài.`
+      : `Ánh sáng mặt trời là hỗn hợp nhiều màu sắc với độ dài bước sóng khác nhau. Các phân tử không khí tán xạ ánh sáng bước sóng ngắn hiệu quả hơn nhiều so với ánh sáng đỏ bước sóng dài.`;
+
+    const s02Passages = shouldInjectBadPassage
+      ? ["E99_NON_EXISTENT"]
+      : [validP1, validP2].filter((x): x is string => Boolean(x));
+
+    const scenes = outline.scenes.map((sc) => {
+      if (sc.sceneId === "S01") {
+        return {
+          sceneId: "S01",
+          narration: `Chào bạn, mỗi lần ngước nhìn bầu trời trưa nắng, tôi luôn nhớ cảm giác tò mò hồi nhỏ khi nhìn bầu trời trong vắt sau cơn mưa. ${brief.creatorAngle || "Hôm nay chúng ta sẽ hiểu bản chất hiện tượng này bằng hình ảnh trực quan."} `,
+          visualCue:
+            "Wide bright daytime Vietnamese countryside sky transitioning into a sunlit atmospheric prism diagram",
+          seconds: sc.seconds,
+          passageIds: validP1 ? [validP1] : [],
+        };
+      }
+      if (sc.sceneId === "S02") {
+        return {
+          sceneId: "S02",
+          narration: s02Narration,
+          visualCue:
+            "Animated cross-section of nitrogen and oxygen air molecules scattering short blue light waves in all directions while red waves pass straight through",
+          seconds: sc.seconds,
+          passageIds: s02Passages,
+        };
+      }
+      if (sc.sceneId === "S03") {
+        return {
+          sceneId: "S03",
+          narration:
+            "Mắt người nhạy hơn với ánh sáng xanh lam so với ánh sáng tím nên ta thấy trời màu xanh lam. Vào lúc hoàng hôn, ánh sáng đi qua lớp khí quyển dày hơn khiến ánh sáng xanh bị tán xạ gần hết và để lại sắc đỏ cam.",
+          visualCue:
+            "Split-screen educational graphic comparing human eye cone sensitivity and a glowing orange-red sunset light path through thick atmosphere",
+          seconds: sc.seconds,
+          passageIds: [validP4, validP5].filter((x): x is string => Boolean(x)),
+        };
+      }
+      return {
+        sceneId: sc.sceneId,
+        narration:
+          "Tóm lại, màu xanh của bầu trời không phải phản chiếu từ đại dương mà là kết quả của tán xạ Rayleigh trong khí quyển. Lần tới khi ngắm hoàng hôn, bạn hãy thử quan sát sự chuyển màu từ xanh sang cam nhé!",
+        visualCue:
+          "Warm minimalist recap card showing daytime blue sky fading into golden sunset with clean directional light arrows",
+        seconds: sc.seconds,
+        passageIds: validP1 ? [validP1] : [],
+      };
+    });
+
+    return {
+      version: nextVersion,
+      outlineVersion: outline.version,
+      title,
+      description:
+        "Video giải thích cơ chế vật lý giúp bầu trời ban ngày có màu xanh lam và chuyển sang đỏ cam lúc hoàng hôn, trình bày trực quan dễ hiểu cho người mới.",
+      scenes,
+      revisionNote: revisionNote || undefined,
+    } satisfies DraftBundle;
+  }
