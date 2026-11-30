@@ -364,6 +364,28 @@ export async function executeCli(argv: string[], io: CliIo = DEFAULT_IO): Promis
         return 0;
       }
 
+      case "doctor": {
+        const report = runDoctorDiagnostics({ baseDir: process.cwd() });
+        io.stdout(jsonOutput ? JSON.stringify(report, null, 2) : formatDoctorReport(report));
+        return 0;
+      }
+
+      case "list": {
+        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const entries = listRunSummaries(store);
+        io.stdout(jsonOutput ? JSON.stringify(entries, null, 2) : formatRunListTable(entries));
+        return 0;
+      }
+
+      case "history": {
+        const runId = parsed.positionals[0];
+        if (!runId) throw new Error("Thiếu <run-id> cho lệnh history.");
+        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const snap = store.load(runId);
+        io.stdout(jsonOutput ? JSON.stringify(snap, null, 2) : formatRunVersionHistory(snap));
+        return 0;
+      }
+
       case "compare-baseline": {
         const briefPath = getStringFlag(parsed.flags, "brief") ?? "fixtures/brief.json";
         const mode = resolveMode(getStringFlag(parsed.flags, "mode") ?? "mock");
