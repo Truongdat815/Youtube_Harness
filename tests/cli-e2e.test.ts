@@ -194,3 +194,43 @@ test("CLI full mock E2E demo: start -> approve outline -> show -> revise draft -
   assert.equal(fs.existsSync(path.join(outDir, "run-report.json")), true);
   assert.equal(fs.existsSync(path.join(outDir, "images", "S01.svg")), true);
 });
+
+test("CLI recheck updates sources, invalidates old approval, and blocks stale export", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-recheck-runs-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-recheck-out-"));
+
+  const s = await runCli(["start", "--brief", "fixtures/brief.json", "--mode", "mock", "--runs-dir", runsDir, "--json"]);
+  const runId = JSON.parse(s.stdout).runId as string;
+  await runCli(["approve", runId, "outline", "--version", "1", "--runs-dir", runsDir]);
+  await runCli([
+    "approve",
+    runId,
+    "final",
+    "--draft-version",
+    "1",
+    "--report-version",
+    "1",
+    "--decisions",
+    "fixtures/decisions-demo.json",
+    "--runs-dir",
+    runsDir,
+  ]);
+
+  const recheckRes = await runCli([
+    "recheck",
+    runId,
+    "--sources",
+    "fixtures/sources-conflict.json",
+    "--runs-dir",
+    runsDir,
+    "--json",
+  ]);
+  assert.equal(recheckRes.code, 0);
+  const rechecked = JSON.parse(recheckRes.stdout);
+  assert.equal(rechecked.draft.version, 1);
+  assert.equal(rechecked.report.reportVersion, 2);
+
+  // Stale export rejected
+  const blockedExport = await runCli(["export", runId, "--out", outDir, "--runs-dir", runsDir]);
+  assert.equal(blockedExport.code, 1);
+});
