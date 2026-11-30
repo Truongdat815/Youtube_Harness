@@ -173,3 +173,28 @@ test("assessAllClaims flags internalOnly and unknownOrigin warnings", () => {
   assert.ok(warnings.some((w) => w.category === "unknown_source_origin"));
   assert.ok(warnings.some((w) => w.category === "search_incomplete"));
 });
+
+test("creator_view claims carry briefAttribution and do not trigger unverified_claim warning", () => {
+  const assessments = assessAllClaims(
+    [
+      {
+        claimId: "C01",
+        location: "scenes.S01.narration",
+        text: "Hồi nhỏ tôi hay ngắm bầu trời.",
+        kind: "creator_view",
+        briefAttribution: "CreatorBrief",
+      },
+    ],
+    [],
+    SOURCES,
+    PASSAGES,
+  );
+  assert.equal(assessments[0].evidenceLevel, "creator_view");
+  const warnings = buildAllEditorialWarnings({
+    assessments,
+    sources: SOURCES,
+    searchStatus: "complete",
+    similarityFlags: [],
+  });
+  assert.equal(warnings.length, 0);
+});
