@@ -121,3 +121,16 @@ export function runDoctorDiagnostics(options: {
     checks,
   };
 }
+
+export function formatDoctorReport(report: DoctorReport): string {
+  const lines = [
+    "=== YouTube Script Harness Doctor ===",
+    `Live Core (DeepSeek + Tavily): ${report.liveReadyCore ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"}`,
+    `Live Visuals (Gemini Image):   ${report.liveReadyGeminiImages ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"}`,
+    "",
+  ];
+  for (const item of report.checks) {
+    lines.push(`${item.ok ? "[OK]" : "[!] "} ${item.name} — ${item.detail}`);
+  }
+  return lines.join("\n");
+}
