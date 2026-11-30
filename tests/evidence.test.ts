@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  assessAllClaims,
+  buildAllEditorialWarnings,
+  formatHumanLocation,
+  resolveDraftLocationText,
+  validateDraftSchemaAndRefs,
+  validateEditorialDecisions,
+  validateVerifierSchemaAndRefs,
+} from "../src/evidence.ts";
+import type { DraftBundle, Outline, Passage, Source } from "../src/contracts.ts";
+
+const OUTLINE: Outline = {
+  version: 1,
+  estimatedMinutes: 5,
+  scenes: [
+    { sceneId: "S01", purpose: "Mở đầu", keyPoints: ["A"], seconds: 30, passageIds: ["P01"] },
+    { sceneId: "S02", purpose: "Giải thích", keyPoints: ["B"], seconds: 60, passageIds: ["P01", "P02"] },
+  ],
+};
+
+const DRAFT: DraftBundle = {
+  version: 1,
+  outlineVersion: 1,
+  title: "Vì sao bầu trời xanh? 92% người nhầm lẫn",
+  description: "Giải thích tán xạ Rayleigh",
+  scenes: [
+    { sceneId: "S01", narration: "Hồi nhỏ tôi hay ngắm bầu trời.", visualCue: "Sky", seconds: 30, passageIds: ["P01"] },
+    {
+      sceneId: "S02",
+      narration: "Phân tử không khí tán xạ ánh sáng bước sóng ngắn hiệu quả hơn.",
+      visualCue: "Rayleigh",
+      seconds: 60,
+      passageIds: ["P01", "P02"],
+    },
+  ],
+};
+
+const SOURCES: Source[] = [
+  { sourceId: "SRC01", title: "NASA", url: "https://science.nasa.gov", originId: "origin:nasa", visibility: "public" },
+  { sourceId: "SRC02", title: "NOAA", url: "https://gml.noaa.gov", originId: "origin:noaa", visibility: "public" },
+  { sourceId: "SRC03", title: "NASA Repost", url: "https://mirror.example.org", originId: "origin:nasa", visibility: "public" },
+  { sourceId: "SRC04", title: "Unknown Blog", url: "https://blog.example.org", originId: null, visibility: "public" },
+  { sourceId: "INT01", title: "Note nội bộ", originId: "internal:note.md", visibility: "internal" },
+];
+
+const PASSAGES: Passage[] = [
+  { passageId: "P01", sourceId: "SRC01", text: "Tán xạ bước sóng ngắn mạnh hơn." },
+  { passageId: "P02", sourceId: "SRC02", text: "Tán xạ Rayleigh ưu tiên bước sóng ngắn." },
+  { passageId: "P03", sourceId: "SRC03", text: "Bản đăng lại NASA." },
+  { passageId: "P04", sourceId: "SRC04", text: "Chụp ảnh bầu trời đẹp lúc sáng." },
+  { passageId: "IP01", sourceId: "INT01", text: "Ghi chú riêng của creator." },
+];
