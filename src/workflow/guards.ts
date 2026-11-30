@@ -121,3 +121,37 @@ export function assertFinalApprovalEligible(
     throw new Error(`Quyết định duyệt cuối chưa hợp lệ: ${parts.join("; ")}`);
   }
 }
+
+export function assertExportEligible(snapshot: RunSnapshot): void {
+  if (snapshot.status === "NEEDS_REPAIR") {
+    throw new Error(
+      `Từ chối xuất tài liệu: phiên đang ở trạng thái NEEDS_REPAIR (${snapshot.repairState?.reason ?? "lỗi kỹ thuật"}).`,
+    );
+  }
+  if (!snapshot.finalApproval) {
+    throw new Error(
+      "Từ chối xuất tài liệu: phiên chưa có lần duyệt cuối hợp lệ (hoặc lần duyệt cũ đã hết hiệu lực do đổi bản nháp/nguồn).",
+    );
+  }
+  if (!snapshot.draft || !snapshot.report) {
+    throw new Error("Từ chối xuất tài liệu: thiếu bản nháp hoặc báo cáo kiểm chứng.");
+  }
+  if (snapshot.report.errors.length > 0) {
+    throw new Error("Từ chối xuất tài liệu: báo cáo vẫn còn lỗi kỹ thuật.");
+  }
+  if (
+    snapshot.finalApproval.draftVersion !== snapshot.draft.version ||
+    snapshot.finalApproval.reportVersion !== snapshot.report.reportVersion ||
+    snapshot.report.draftVersion !== snapshot.draft.version
+  ) {
+    throw new Error(
+      `Từ chối xuất tài liệu: lần duyệt cuối (draft v${snapshot.finalApproval.draftVersion}/report v${snapshot.finalApproval.reportVersion}) không khớp phiên bản hiện tại (draft v${snapshot.draft.version}/report v${snapshot.report.reportVersion}).`,
+    );
+  }
+  const decCheck = validateEditorialDecisions(snapshot.report, snapshot.finalApproval.decisions);
+  if (!decCheck.valid) {
+    throw new Error(
+      `Từ chối xuất tài liệu: danh sách quyết định duyệt cuối không còn khớp các cảnh báo mở (${decCheck.missingWarningIds.join(", ")}).`,
+    );
+  }
+}
