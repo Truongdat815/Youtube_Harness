@@ -115,3 +115,19 @@ test("assessAllClaims counts two links with same originId as 1 source", () => {
   assert.equal(assessments[0].supportingOriginCount, 1);
   assert.equal(assessments[0].evidenceLevel, "one_source");
 });
+
+test("assessAllClaims ignores partial, unrelated, and conflicts when counting supporting sources", () => {
+  const assessments = assessAllClaims(
+    [{ claimId: "C01", location: "scenes.S02.narration", text: "Phân tử không khí tán xạ", kind: "fact" }],
+    [
+      { claimId: "C01", passageId: "P01", verdict: "partial" },
+      { claimId: "C01", passageId: "P02", verdict: "conflicts" },
+      { claimId: "C01", passageId: "P04", verdict: "unrelated" },
+    ],
+    SOURCES,
+    PASSAGES,
+  );
+  assert.equal(assessments[0].supportingOriginCount, 0);
+  assert.equal(assessments[0].evidenceLevel, "no_source_found");
+  assert.equal(assessments[0].hasConflict, true);
+});
