@@ -21,3 +21,9 @@ test("compareParagraphPair detects 5-token Jaccard overlap above 0.60", () => {
   assert.equal(res.matchType, "jaccard");
   assert.ok(res.score >= 0.6);
 });
+
+test("compareParagraphPair skips paragraphs shorter than 12 tokens", () => {
+  const short = "Chào mừng các bạn quay lại kênh";
+  const res = compareParagraphPair(short, short);
+  assert.equal(res.matched, false);
+});
