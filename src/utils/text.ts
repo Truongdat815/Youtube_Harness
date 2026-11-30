@@ -60,3 +60,7 @@ export function splitParagraphs(input: string): string[] {
     .map((p) => collapseWhitespace(p))
     .filter((p) => p.length > 0);
 }
+
+export function sha256Short(input: string, length = 12): string {
+  return crypto.createHash("sha256").update(input, "utf8").digest("hex").slice(0, length);
+}
