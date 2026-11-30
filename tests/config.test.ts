@@ -22,3 +22,12 @@ test("parseDotEnv strips surrounding quotes", () => {
   assert.equal(parsed.MODEL_API_KEY, "sk-quoted");
   assert.equal(parsed.SEARCH_API_KEY, "tvly-single");
 });
+
+test("loadConfig returns DeepSeek, Tavily, and Gemini defaults", () => {
+  const cfg = loadConfig({ mode: "mock", env: {}, envFilePath: path.join(os.tmpdir(), "nonexistent.env") });
+  assert.equal(cfg.mode, "mock");
+  assert.equal(cfg.modelName, "deepseek-chat");
+  assert.equal(cfg.modelBaseUrl, "https://api.deepseek.com/v1");
+  assert.equal(cfg.searchBaseUrl, "https://api.tavily.com/search");
+  assert.equal(cfg.geminiImageModel, "gemini-2.5-flash-image");
+});
