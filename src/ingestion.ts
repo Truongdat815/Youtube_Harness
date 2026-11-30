@@ -51,3 +51,46 @@ export function chunkReferenceText(content: string, maxCharsPerPassage = 900): s
   }
   return chunks.filter((c) => c.length > 0);
 }
+
+export function ingestReferenceFiles(
+  referenceFiles: string[],
+  baseDir = process.cwd(),
+): { sources: Source[]; passages: Passage[] } {
+  const sources: Source[] = [];
+  const passages: Passage[] = [];
+  let passageCounter = 1;
+
+  for (let i = 0; i < referenceFiles.length; i += 1) {
+    const rawPath = referenceFiles[i];
+    const resolved = resolveInputFilePath(rawPath, baseDir);
+    if (!isSupportedTextExtension(resolved)) {
+      throw new Error(`Tài liệu tham khảo phải có định dạng .txt hoặc .md: ${rawPath}`);
+    }
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`Không tìm thấy tài liệu tham khảo: ${rawPath}`);
+    }
+    const content = readTextFile(resolved);
+    const fileName = path.basename(resolved);
+    const sourceId = formatSourceId(i + 1, "INT");
+    sources.push({
+      sourceId,
+      title: `Tài liệu nội bộ: ${fileName}`,
+      authorOrOrg: "Creator (internal)",
+      originId: `internal:${fileName}`,
+      visibility: "internal",
+      retrievedAt: new Date().toISOString(),
+    });
+    const chunks = chunkReferenceText(content);
+    for (const chunk of chunks) {
+      passages.push({
+        passageId: formatPassageId(passageCounter, "IP"),
+        sourceId,
+        text: chunk,
+        contentHash: sha256Short(normalizeForSimilarity(chunk), 16),
+      });
+      passageCounter += 1;
+    }
+  }
+
+  return { sources, passages };
+}
