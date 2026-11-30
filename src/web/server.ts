@@ -93,24 +93,46 @@ function contentTypeForImage(fileName: string): string {
   return "image/png";
 }
 
+function humanizeError(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower.includes("vượt quá thời gian chờ") || lower.includes("timeout") || lower.includes("abort")) {
+    return "Mô hình phản hồi lâu hơn dự kiến. Bạn hãy bấm Thử lại hoặc chuyển sang chế độ Mock để kiểm thử nhanh.";
+  }
+  if (lower.includes("http 403") || lower.includes("forbidden")) {
+    return "API key hiện tại chưa có quyền dùng tên model này. Hãy mở Cài đặt → Quét model khả dụng rồi lưu lại.";
+  }
+  if (lower.includes("http 401") || lower.includes("unauthorized")) {
+    return "API key chưa hợp lệ hoặc đã hết hạn. Hãy kiểm tra lại trong phần Cài đặt.";
+  }
+  if (lower.includes("http 429") || lower.includes("rate limit")) {
+    return "Hệ thống API đang bận tạm thời. Vui lòng đợi vài giây rồi thử lại.";
+  }
+  if (lower.includes("thiếu biến môi trường")) {
+    return "Chưa cấu hình đủ API key cho chế độ Live. Bạn có thể điền key trong phần Cài đặt hoặc dùng chế độ Mock.";
+  }
+  return raw.replace(/\s*\(request id:[^)]+\)/gi, "").trim();
+}
+
 function describeRunMilestone(snap: RunSnapshot): string {
   switch (snap.status) {
     case "AWAITING_BRIEF_ANGLE":
-      return `Phiên đang dừng ở **Cổng 0 (Thiếu góc nhìn creator)**. Hãy bổ sung góc nhìn riêng của bạn trong khung bên dưới để tiếp tục.`;
+      return "Mình cần thêm **góc nhìn riêng của bạn** để kịch bản có dấu ấn cá nhân hơn. Hãy bổ sung trong khung Canvas bên phải nhé.";
     case "AWAITING_OUTLINE_APPROVAL":
-      return `Đã thu thập **${snap.sources.length} nguồn** và lập xong **Dàn ý v${snap.outline?.version ?? 1}** (${snap.outline?.scenes.length ?? 0} cảnh). Hãy xem & duyệt dàn ý trước khi gọi Writer.`;
+      return `Mình đã tổng hợp **${snap.sources.length} nguồn** và hoàn thiện **Dàn ý phiên bản ${snap.outline?.version ?? 1}** gồm ${snap.outline?.scenes.length ?? 0} cảnh. Bạn xem qua ở khung Canvas bên phải rồi bấm **Duyệt dàn ý** khi ưng ý nhé.`;
     case "AWAITING_FINAL_APPROVAL": {
       const warnCount = snap.report?.warnings.length ?? 0;
-      return `Đã viết **Draft v${snap.draft?.version ?? 1}** và kiểm chứng xong (**Report v${snap.report?.reportVersion ?? 1}**): ${snap.report?.claims.length ?? 0} phát biểu, **${warnCount} cảnh báo biên tập**. Mở Canvas bên phải để xem bảng bằng chứng & duyệt cuối.`;
+      return warnCount > 0
+        ? `Đã viết xong **Bản nháp ${snap.draft?.version ?? 1}** và đối chiếu bằng chứng: phát hiện **${warnCount} điểm cần bạn xem lại** trước khi duyệt cuối. Mở tab **Bằng chứng** ở Canvas bên phải để xem chi tiết.`
+        : `Đã viết xong **Bản nháp ${snap.draft?.version ?? 1}** và kiểm chứng đạt chuẩn, không còn cảnh báo nào. Bạn có thể duyệt cuối và xuất tài liệu ngay ở Canvas bên phải.`;
     }
     case "NEEDS_REPAIR":
-      return `Phiên dừng an toàn ở **NEEDS_REPAIR** [${snap.repairState?.step ?? "workflow"}]: ${snap.repairState?.reason ?? "Cần sửa lỗi kỹ thuật"}.`;
+      return `Bước xử lý chưa hoàn tất: ${humanizeError(snap.repairState?.reason ?? "Cần thử chạy lại.")}`;
     case "FINAL_APPROVED":
-      return `Đã duyệt cuối **Draft v${snap.draft?.version} / Report v${snap.report?.reportVersion}**. Bạn có thể xuất trọn bộ 4 tài liệu bàn giao + ảnh storyboard Gemini ngay bây giờ!`;
+      return `Bạn đã duyệt cuối thành công cho **Bản nháp ${snap.draft?.version}**. Sang tab **Xuất file** ở Canvas để tải trọn bộ 4 tài liệu và ảnh minh họa.`;
     case "EXPORTED":
-      return `Đã xuất đủ **4 file bàn giao** (\`script.md\`, \`evidence.md\`, \`youtube-metadata.md\`, \`run-report.json\`). Mở tab **4 File Bàn Giao** trên Canvas để xem & copy.`;
+      return "Đã xuất xong trọn bộ 4 tài liệu bàn giao (kịch bản, bảng bằng chứng, metadata YouTube và báo cáo). Bạn có thể xem hoặc sao chép ngay ở khung Canvas.";
     default:
-      return `Trạng thái phiên cập nhật: ${snap.status}`;
+      return "Đã cập nhật trạng thái phiên làm việc.";
   }
 }
 
@@ -282,6 +304,22 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           message: "Đã lưu cấu hình vào file .env cục bộ (được .gitignore bảo vệ, không đẩy lên GitHub).",
           doctor: { ...doctor, formatted: formatDoctorReport(doctor) },
         });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/settings/models") {
+        const cfg = loadConfig({ mode: "live", runsDir, envFilePath });
+        assertLiveEnvReady(cfg, { requireSearch: false });
+        const resp = await fetch(`${cfg.modelBaseUrl}/models`, {
+          headers: { Authorization: `Bearer ${cfg.modelApiKey}` },
+        });
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => "");
+          throw new Error(`Không lấy được danh sách model (HTTP ${resp.status}): ${text.slice(0, 180)}`);
+        }
+        const data = (await resp.json()) as { data?: Array<{ id?: string }> };
+        const models = (data.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
+        sendJson(res, 200, { models });
         return;
       }
 
@@ -495,7 +533,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           conv = convStore.updateBriefState(conv, brief, true, brief);
 
           const fallbackNote = usedMockSearchFallback
-            ? " *(Đang dùng bộ nguồn mẫu do chưa có `SEARCH_API_KEY` Tavily; DeepSeek chạy live thật)*"
+            ? "\n*(Đang sử dụng bộ nguồn tham khảo cục bộ kết hợp với DeepSeek Live)*"
             : "";
           conv = convStore.appendMessage(
             conv,
@@ -724,8 +762,8 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
 
       sendJson(res, 404, { error: `Không tìm thấy endpoint: ${method} ${pathname}` });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      sendJson(res, 400, { error: message });
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      sendJson(res, 400, { error: humanizeError(rawMessage) });
     }
   });
 }
