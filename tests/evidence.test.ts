@@ -101,3 +101,17 @@ test("validateVerifierSchemaAndRefs catches UNKNOWN_CLAIM_ID and UNKNOWN_PASSAGE
   assert.ok(res.errors.some((e) => e.code === "UNKNOWN_CLAIM_ID"));
   assert.ok(res.errors.some((e) => e.code === "UNKNOWN_PASSAGE_ID"));
 });
+
+test("assessAllClaims counts two links with same originId as 1 source", () => {
+  const assessments = assessAllClaims(
+    [{ claimId: "C01", location: "scenes.S02.narration", text: "Phân tử không khí tán xạ", kind: "fact" }],
+    [
+      { claimId: "C01", passageId: "P01", verdict: "supports" },
+      { claimId: "C01", passageId: "P03", verdict: "supports" },
+    ],
+    SOURCES,
+    PASSAGES,
+  );
+  assert.equal(assessments[0].supportingOriginCount, 1);
+  assert.equal(assessments[0].evidenceLevel, "one_source");
+});
