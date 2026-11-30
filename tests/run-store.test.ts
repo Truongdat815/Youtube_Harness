@@ -22,3 +22,11 @@ const SAMPLE_BRIEF = {
   researchQuestions: [],
   keywords: [],
 };
+
+test("createRun persists valid INITIALIZED snapshot", () => {
+  const store = makeTempStore();
+  const snap = store.createRun({ brief: SAMPLE_BRIEF, mode: "mock", runId: "run-001" });
+  assert.equal(snap.status, "INITIALIZED");
+  assert.equal(store.exists("run-001"), true);
+  assert.equal(store.load("run-001").runId, "run-001");
+});
