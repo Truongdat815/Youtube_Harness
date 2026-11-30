@@ -36,3 +36,10 @@ test("normalizeUnicodeNfc unifies NFD and NFC Vietnamese strings", () => {
 test("foldTypographicQuotes normalizes smart quotes and dashes", () => {
   assert.equal(foldTypographicQuotes("“NASA” — ‘Rayleigh’"), '"NASA" - \'Rayleigh\'');
 });
+
+test("containsNormalizedQuote matches Vietnamese quote across NFD and quote differences", () => {
+  const haystack = 'Theo NASA, “Ánh sáng bước sóng ngắn bị tán xạ mạnh hơn”.';
+  const needle = "anh sang buoc song ngan".normalize("NFD");
+  assert.equal(containsNormalizedQuote(haystack, "ánh sáng bước sóng ngắn bị tán xạ mạnh hơn".normalize("NFD")), true);
+  assert.equal(containsNormalizedQuote(haystack, needle), false);
+});
