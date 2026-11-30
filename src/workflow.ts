@@ -219,3 +219,48 @@ export class ScriptHarnessWorkflow {
 
     return runVerificationStep(this.deps, snapshot);
   }
+
+  async resume(runId: string): Promise<RunSnapshot> {
+    let snapshot = this.deps.store.load(runId);
+
+    // Crucial safety invariant: NEEDS_REPAIR must NEVER trigger automatic model calls on reopen/resume
+    if (snapshot.status === "NEEDS_REPAIR") {
+      this.deps.store.appendEvent(
+        snapshot,
+        "resume_blocked_needs_repair",
+        "Phiên đang ở NEEDS_REPAIR, không tự động gọi model. Hãy dùng lệnh revise hoặc recheck.",
+      );
+      return this.deps.store.save(snapshot);
+    }
+
+    if (
+      snapshot.status === "AWAITING_BRIEF_ANGLE" ||
+      snapshot.status === "AWAITING_OUTLINE_APPROVAL" ||
+      snapshot.status === "AWAITING_FINAL_APPROVAL" ||
+      snapshot.status === "FINAL_APPROVED" ||
+      snapshot.status === "EXPORTED"
+    ) {
+      return snapshot;
+    }
+
+    if (snapshot.status === "INITIALIZED") {
+      snapshot = await runBriefCheckStep(this.deps, snapshot);
+    }
+    if (snapshot.status === "COLLECTING_SOURCES") {
+      snapshot = await runSourceCollectionStep(this.deps, snapshot);
+    }
+    if (snapshot.status === "GENERATING_OUTLINE") {
+      snapshot = await runOutlineGenerationStep(this.deps, snapshot, snapshot.pendingRevisionNote);
+    }
+    if (snapshot.status === "WRITING_DRAFT") {
+      snapshot = await runDraftWritingStep(this.deps, snapshot, {
+        revisionNote: snapshot.pendingRevisionNote,
+        initialRepairCount: snapshot.pendingRepairCount,
+      });
+    }
+    if (snapshot.status === "DRAFT_READY_FOR_VERIFICATION" || snapshot.status === "VERIFYING") {
+      snapshot = await runVerificationStep(this.deps, snapshot);
+    }
+
+    return snapshot;
+  }
