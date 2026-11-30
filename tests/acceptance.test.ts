@@ -127,3 +127,32 @@ test("Acceptance 07: Cảnh trùng kịch bản cũ báo đúng cảnh, file cũ
   assert.ok(flag.draftExcerpt.length > 20);
   assert.ok(flag.previousExcerpt.length > 20);
 });
+
+test("Acceptance 08: Sau 2 vòng sửa vẫn còn ID nguồn sai hoặc JSON sai schema -> NEEDS_REPAIR và chặn duyệt/xuất", async () => {
+  const { workflow, outDir } = createTestHarness({
+    modelOptions: { badWriterCalls: 10 },
+  });
+  const s1 = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  assert.equal(s2.status, "NEEDS_REPAIR");
+  assert.equal(s2.report!.repairCount, 2);
+  assert.ok(s2.report!.errors.some((e) => e.code === "UNKNOWN_PASSAGE_ID"));
+  assert.throws(
+    () =>
+      workflow.approveFinal({
+        runId: s1.runId,
+        draftVersion: s2.report!.draftVersion,
+        reportVersion: s2.report!.reportVersion,
+        decisions: [],
+      }),
+    /NEEDS_REPAIR/,
+  );
+  await assert.rejects(() => workflow.export(s1.runId, outDir), /NEEDS_REPAIR/);
+
+  // Also verify schema-invalid writer output
+  const h2 = createTestHarness({ modelOptions: { alwaysInvalidWriterSchema: true } });
+  const b1 = await h2.workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  const b2 = await h2.workflow.approveOutline(b1.runId, 1);
+  assert.equal(b2.status, "NEEDS_REPAIR");
+  assert.ok(b2.report!.errors.some((e) => e.code === "SCHEMA_INVALID"));
+});
