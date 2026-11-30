@@ -91,3 +91,106 @@ test("CLI start with missing angle pauses at AWAITING_BRIEF_ANGLE and resumes vi
   const snap2 = JSON.parse(r2.stdout);
   assert.equal(snap2.status, "AWAITING_OUTLINE_APPROVAL");
 });
+
+test("CLI full mock E2E demo: start -> approve outline -> show -> revise draft -> approve final -> export", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-e2e-runs-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-e2e-out-"));
+
+  const startRes = await runCli([
+    "start",
+    "--brief",
+    "fixtures/brief.json",
+    "--mode",
+    "mock",
+    "--runs-dir",
+    runsDir,
+    "--json",
+  ]);
+  assert.equal(startRes.code, 0);
+  const runId = JSON.parse(startRes.stdout).runId as string;
+
+  const showOutline = await runCli(["show", runId, "--runs-dir", runsDir]);
+  assert.equal(showOutline.code, 0);
+  assert.ok(showOutline.stdout.includes("DÀN Ý v1"));
+
+  const approveOutRes = await runCli([
+    "approve",
+    runId,
+    "outline",
+    "--version",
+    "1",
+    "--runs-dir",
+    runsDir,
+    "--json",
+  ]);
+  assert.equal(approveOutRes.code, 0);
+  const afterWriter = JSON.parse(approveOutRes.stdout);
+  assert.equal(afterWriter.status, "AWAITING_FINAL_APPROVAL");
+  assert.ok(afterWriter.report.warnings.length >= 2);
+
+  // Attempting approve final with incomplete decisions fixture MUST fail
+  const badApprove = await runCli([
+    "approve",
+    runId,
+    "final",
+    "--draft-version",
+    "1",
+    "--report-version",
+    "1",
+    "--decisions",
+    "fixtures/decisions-partial.json",
+    "--runs-dir",
+    runsDir,
+  ]);
+  assert.equal(badApprove.code, 1);
+
+  // Revise draft to remove unsupported title stat and overlapping paragraph
+  const reviseRes = await runCli([
+    "revise",
+    runId,
+    "draft",
+    "--note",
+    "Bỏ số liệu thiếu nguồn ở tiêu đề và viết lại đoạn trùng kịch bản cũ",
+    "--runs-dir",
+    runsDir,
+    "--json",
+  ]);
+  assert.equal(reviseRes.code, 0);
+  const revised = JSON.parse(reviseRes.stdout);
+  assert.equal(revised.draft.version, 2);
+  assert.equal(revised.report.reportVersion, 2);
+  assert.equal(revised.report.warnings.length, 0);
+
+  // Approve final with empty decisions (no open warnings left!)
+  const approveFinalRes = await runCli([
+    "approve",
+    runId,
+    "final",
+    "--draft-version",
+    "2",
+    "--report-version",
+    "2",
+    "--decisions",
+    "fixtures/decisions-empty.json",
+    "--runs-dir",
+    runsDir,
+    "--json",
+  ]);
+  assert.equal(approveFinalRes.code, 0);
+
+  const exportRes = await runCli([
+    "export",
+    runId,
+    "--out",
+    outDir,
+    "--with-images",
+    "--runs-dir",
+    runsDir,
+  ]);
+  assert.equal(exportRes.code, 0);
+  assert.equal(fs.existsSync(path.join(outDir, "script.md")), true);
+  assert.equal(fs.existsSync(path.join(outDir, "evidence.md")), true);
+  assert.equal(fs.existsSync(path.join(outDir, "youtube-metadata.md")), true);
+  assert.equal(fs.existsSync(path.join(outDir, "run-report.json")), true);
+  assert.equal(fs.existsSync(path.join(outDir, "images", "S01.svg")), true);
+});
