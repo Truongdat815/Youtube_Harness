@@ -20,3 +20,9 @@ test("CLI start rejects missing --brief parameter", async () => {
   assert.equal(res.code, 1);
   assert.ok(res.stderr.includes("--brief"));
 });
+
+test("CLI start rejects invalid --mode value", async () => {
+  const res = await runCli(["start", "--brief", "fixtures/brief.json", "--mode", "invalid"]);
+  assert.equal(res.code, 1);
+  assert.ok(res.stderr.includes("--mode không hợp lệ"));
+});
