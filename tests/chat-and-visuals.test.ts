@@ -30,3 +30,13 @@ test("DeepSeekBriefChatSession collects topic, audience, duration, and creatorAn
   assert.ok(t4.finalBrief);
   assert.equal(t4.finalBrief.targetMinutes, 6);
 });
+
+test("DeepSeekBriefChatSession records full conversation history", async () => {
+  const session = new DeepSeekBriefChatSession(new MockModelAdapter());
+  await session.sendUserMessage("Bầu trời xanh");
+  await session.sendUserMessage("Khán giả trẻ");
+  const state = session.getState();
+  assert.equal(state.history.length, 4);
+  assert.equal(state.history[0].role, "user");
+  assert.equal(state.history[1].role, "assistant");
+});
