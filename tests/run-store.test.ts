@@ -42,3 +42,16 @@ test("listRunIds returns sorted persisted run IDs", () => {
   store.createRun({ brief: SAMPLE_BRIEF, mode: "mock", runId: "run-a" });
   assert.deepEqual(store.listRunIds(), ["run-a", "run-b"]);
 });
+
+test("recordModelCallBeforeSend persists call counters before model execution", () => {
+  const store = makeTempStore();
+  const snap = store.createRun({ brief: SAMPLE_BRIEF, mode: "mock", runId: "run-budget", maxModelCalls: 3 });
+  assert.equal(store.recordModelCallBeforeSend(snap, "outline"), true);
+  assert.equal(store.recordModelCallBeforeSend(snap, "writer"), true);
+  assert.equal(store.recordModelCallBeforeSend(snap, "verifier"), true);
+  const reloaded = store.load("run-budget");
+  assert.equal(reloaded.budget.usedModelCalls, 3);
+  assert.equal(reloaded.budget.writerCalls, 1);
+  assert.equal(reloaded.budget.verifierCalls, 1);
+  assert.equal(reloaded.budget.outlineCalls, 1);
+});
