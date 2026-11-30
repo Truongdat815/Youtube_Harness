@@ -19,3 +19,9 @@ function setup(modelOptions?: MockModelOptions) {
   const brief = CreatorBriefSchema.parse(readJsonFile("fixtures/brief-no-history.json"));
   return { workflow, model, store, brief };
 }
+
+test("answer rejects runs not in AWAITING_BRIEF_ANGLE status", async () => {
+  const { workflow, brief } = setup();
+  const s1 = await workflow.start({ brief, mode: "mock" });
+  await assert.rejects(() => workflow.answer(s1.runId, "Góc nhìn mới"), /AWAITING_BRIEF_ANGLE/);
+});
