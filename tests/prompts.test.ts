@@ -44,3 +44,29 @@ test("buildOutlinePrompt includes revisionNote and wrapped source passages", () 
   assert.ok(p.user.includes("Thêm ví dụ hoàng hôn"));
   assert.ok(p.user.includes("[P01 | source=SRC01 | visibility=public]"));
 });
+
+test("buildWriterPrompt appends targeted technical errors during auto-repair rounds", () => {
+  const p = buildWriterPrompt({
+    brief: BRIEF,
+    outline: {
+      version: 1,
+      estimatedMinutes: 5,
+      scenes: [{ sceneId: "S01", purpose: "Mở", keyPoints: ["A"], seconds: 30, passageIds: ["P01"] }],
+    },
+    sources: [],
+    passages: [],
+    nextVersion: 1,
+    previousDraft: {
+      version: 1,
+      outlineVersion: 1,
+      title: "T",
+      description: "D",
+      scenes: [{ sceneId: "S01", narration: "N", visualCue: "V", seconds: 30, passageIds: ["E09"] }],
+    },
+    technicalErrors: [
+      { code: "UNKNOWN_PASSAGE_ID", location: "scenes.S01.passageIds", message: "Cảnh S01 dùng E09" },
+    ],
+  });
+  assert.ok(p.user.includes("SỬA LỖI KỸ THUẬT"));
+  assert.ok(p.user.includes("E09"));
+});
