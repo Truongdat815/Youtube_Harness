@@ -103,3 +103,10 @@ test("isValidTransition allows expected workflow state paths", () => {
   assert.equal(isValidTransition("AWAITING_FINAL_APPROVAL", "FINAL_APPROVED"), true);
   assert.equal(isValidTransition("FINAL_APPROVED", "EXPORTED"), true);
 });
+
+test("assertValidTransition blocks illegal state skips", () => {
+  assert.throws(() => assertValidTransition("INITIALIZED", "EXPORTED"));
+  assert.throws(() => assertValidTransition("AWAITING_OUTLINE_APPROVAL", "EXPORTED"));
+  assert.throws(() => assertValidTransition("NEEDS_REPAIR", "FINAL_APPROVED"));
+  assert.throws(() => assertValidTransition("NEEDS_REPAIR", "EXPORTED"));
+});
