@@ -47,3 +47,10 @@ test("ingestReferenceFiles loads .md file as internal source with passages", () 
   assert.equal(sources[0].visibility, "internal");
   assert.ok(passages.length >= 2);
 });
+
+test("ingestReferenceFiles rejects non-.txt/.md extensions", () => {
+  assert.throws(
+    () => ingestReferenceFiles(["notes.pdf"]),
+    /định dạng \.txt hoặc \.md/,
+  );
+});
