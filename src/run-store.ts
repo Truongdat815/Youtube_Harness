@@ -99,3 +99,19 @@ export class RunStore {
       .map((name) => name.slice(0, -5))
       .sort();
   }
+
+  appendEvent(
+    snapshot: RunSnapshot,
+    type: string,
+    detail: string,
+    metadata?: Record<string, unknown>,
+    statusOverride?: RunStatus,
+  ): void {
+    snapshot.events.push({
+      timestamp: new Date().toISOString(),
+      type,
+      status: statusOverride ?? snapshot.status,
+      detail,
+      metadata,
+    });
+  }
