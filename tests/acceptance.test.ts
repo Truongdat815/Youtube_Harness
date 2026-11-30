@@ -58,3 +58,17 @@ test("Acceptance 02: Creator chưa duyệt dàn ý -> phiên dừng ở AWAITING
   assert.equal(snap.draft, undefined);
   assert.equal(model.getCallCount("writer"), 0);
 });
+
+test("Acceptance 03: Hai link cùng xuất xứ tính 1 nguồn, đoạn chỉ đúng chủ đề không tăng số nguồn", async () => {
+  const { workflow } = createTestHarness();
+  const s1 = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  assert.equal(s2.status, "AWAITING_FINAL_APPROVAL");
+  const rayleigh = s2.report!.assessments.find((a) =>
+    a.text.includes("tán xạ ánh sáng bước sóng ngắn"),
+  );
+  assert.ok(rayleigh);
+  // NASA Science + Mirror Repost share origin:nasa-wave-behaviors (1) + NOAA GML (1) = 2; Sky Photo Blog is unrelated (+0)
+  assert.equal(rayleigh.supportingOriginCount, 2);
+  assert.equal(rayleigh.evidenceLevel, "two_plus_sources");
+});
