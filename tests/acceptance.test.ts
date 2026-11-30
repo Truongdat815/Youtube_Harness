@@ -40,3 +40,12 @@ function createTestHarness(options: {
 function loadFixtureBrief(filePath = "fixtures/brief.json") {
   return CreatorBriefSchema.parse(readJsonFile(filePath));
 }
+
+test("Acceptance 01: Thiếu góc nhìn creator -> hỏi thêm và chưa gọi Writer", async () => {
+  const { workflow, model } = createTestHarness();
+  const brief = loadFixtureBrief("fixtures/brief-missing-angle.json");
+  const snap = await workflow.start({ brief, mode: "mock" });
+  assert.equal(snap.status, "AWAITING_BRIEF_ANGLE");
+  assert.ok((snap.briefCheck?.questions.length ?? 0) >= 2);
+  assert.equal(model.getCallCount("writer"), 0);
+});
