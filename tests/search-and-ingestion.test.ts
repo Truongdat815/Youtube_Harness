@@ -115,3 +115,20 @@ test("collectSourcesForBrief retries once on transient timeout and marks complet
   assert.equal(out.searchLogs[0].attempts, 2);
   assert.equal(out.searchLogs[0].succeeded, true);
 });
+
+test("collectSourcesForBrief marks searchStatus=incomplete after retry fails", async () => {
+  const brief = CreatorBriefSchema.parse({
+    topic: "Vì sao bầu trời có màu xanh?",
+    audience: "Học sinh",
+    targetMinutes: 5,
+    creatorAngle: "Trực quan",
+  });
+  const adapter = new MockSearchAdapter({
+    alwaysFailQueries: ["Vì sao bầu trời có màu xanh?"],
+  });
+  const out = await collectSourcesForBrief({ brief, searchAdapter: adapter });
+  assert.equal(out.searchStatus, "incomplete");
+  assert.equal(out.searchLogs[0].attempts, 2);
+  assert.equal(out.searchLogs[0].succeeded, false);
+  assert.ok(out.searchLogs[0].errorMessage?.includes("timeout"));
+});
