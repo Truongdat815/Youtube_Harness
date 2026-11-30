@@ -20,3 +20,9 @@ export function normalizeForQuoteCheck(input: string): string {
   const folded = foldTypographicQuotes(nfc).toLowerCase();
   return collapseWhitespace(folded);
 }
+
+export function normalizeForSimilarity(input: string): string {
+  const nfc = normalizeUnicodeNfc(input).toLowerCase();
+  const withoutPunct = nfc.replace(/[^\p{L}\p{N}\s]/gu, " ");
+  return collapseWhitespace(withoutPunct);
+}
