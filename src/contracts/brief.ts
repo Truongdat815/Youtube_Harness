@@ -20,3 +20,10 @@ export const BriefQuestionSchema = z.object({
   rationale: z.string().optional(),
 });
 export type BriefQuestion = z.infer<typeof BriefQuestionSchema>;
+
+export const BriefCheckResultSchema = z.object({
+  ready: z.boolean(),
+  missingFields: z.array(z.string()),
+  questions: z.array(BriefQuestionSchema),
+});
+export type BriefCheckResult = z.infer<typeof BriefCheckResultSchema>;
