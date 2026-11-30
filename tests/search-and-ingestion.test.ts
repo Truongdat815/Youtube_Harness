@@ -31,3 +31,10 @@ test("buildPublicSearchQueries builds max 3 queries strictly from public brief f
   assert.equal(queries.length, 3);
   assert.equal(queries.some((q) => q.includes("creator-physics-note")), false);
 });
+
+test("chunkReferenceText splits paragraphs and overly long blocks", () => {
+  const longText = "Đoạn 1 ngắn.\n\n" + "a".repeat(1200);
+  const chunks = chunkReferenceText(longText, 500);
+  assert.equal(chunks.length, 4);
+  assert.equal(chunks[0], "Đoạn 1 ngắn.");
+});
