@@ -22,3 +22,9 @@ export const EvidenceLinkSchema = z.object({
   rationale: z.string().optional(),
 });
 export type EvidenceLink = z.infer<typeof EvidenceLinkSchema>;
+
+export const VerifierModelOutputSchema = z.object({
+  claims: z.array(ClaimSchema),
+  evidenceLinks: z.array(EvidenceLinkSchema),
+});
+export type VerifierModelOutput = z.infer<typeof VerifierModelOutputSchema>;
