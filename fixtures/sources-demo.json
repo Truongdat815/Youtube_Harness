@@ -1,0 +1,84 @@
+{
+  "sources": [
+    {
+      "sourceId": "SRC01",
+      "title": "NASA Science — Wave Behaviors",
+      "url": "https://science.nasa.gov/ems/03_behaviors/",
+      "authorOrOrg": "NASA Science",
+      "originId": "origin:nasa-wave-behaviors",
+      "visibility": "public"
+    },
+    {
+      "sourceId": "SRC02",
+      "title": "NOAA GML — Red Sky and Blue Sky",
+      "url": "https://gml.noaa.gov/about/redsky.html",
+      "authorOrOrg": "NOAA GML",
+      "originId": "origin:noaa-redsky",
+      "visibility": "public"
+    },
+    {
+      "sourceId": "SRC03",
+      "title": "Science Mirror Repost — Wave Behaviors",
+      "url": "https://mirror-science.example.org/nasa-wave-behaviors?utm_source=rss",
+      "authorOrOrg": "Science Mirror",
+      "originId": "origin:nasa-wave-behaviors",
+      "visibility": "public"
+    },
+    {
+      "sourceId": "SRC04",
+      "title": "NOAA GML — Sunset Atmospheric Path",
+      "url": "https://gml.noaa.gov/about/redsky.html#sunset",
+      "authorOrOrg": "NOAA GML",
+      "originId": "origin:noaa-sunset",
+      "visibility": "public"
+    },
+    {
+      "sourceId": "SRC05",
+      "title": "Vision Science Lab — Cone Cell Sensitivity",
+      "url": "https://vision-science.example.edu/cones",
+      "authorOrOrg": "Vision Science Lab",
+      "originId": "origin:vision-cone-cells",
+      "visibility": "public"
+    },
+    {
+      "sourceId": "SRC06",
+      "title": "Sky Photo Blog — Morning Tips",
+      "url": "https://sky-photo-blog.example.com/tips",
+      "authorOrOrg": "Sky Photo Blog",
+      "originId": null,
+      "visibility": "public"
+    }
+  ],
+  "passages": [
+    {
+      "passageId": "P01",
+      "sourceId": "SRC01",
+      "text": "Các phân tử khí nitơ và oxy trong khí quyển tán xạ ánh sáng bước sóng ngắn (xanh lam) hiệu quả hơn nhiều so với ánh sáng bước sóng dài (đỏ)."
+    },
+    {
+      "passageId": "P02",
+      "sourceId": "SRC02",
+      "text": "Hiện tượng tán xạ Rayleigh làm ánh sáng xanh bước sóng ngắn bị phân tử không khí tán xạ theo mọi hướng mạnh hơn ánh sáng đỏ."
+    },
+    {
+      "passageId": "P03",
+      "sourceId": "SRC03",
+      "text": "Các phân tử khí nitơ và oxy trong khí quyển tán xạ ánh sáng bước sóng ngắn (xanh lam) hiệu quả hơn nhiều so với ánh sáng bước sóng dài (đỏ)."
+    },
+    {
+      "passageId": "P04",
+      "sourceId": "SRC04",
+      "text": "Vào lúc hoàng hôn, ánh sáng mặt trời đi qua lớp khí quyển dày hơn khiến phần lớn ánh sáng xanh bị tán xạ hết, còn lại màu đỏ và cam."
+    },
+    {
+      "passageId": "P05",
+      "sourceId": "SRC05",
+      "text": "Mắt người nhạy hơn với ánh sáng xanh lam so với ánh sáng tím nên chúng ta thấy bầu trời màu xanh lam."
+    },
+    {
+      "passageId": "P06",
+      "sourceId": "SRC06",
+      "text": "Chụp ảnh bầu trời xanh đẹp nhất vào buổi sáng khi độ ẩm thấp."
+    }
+  ]
+}
