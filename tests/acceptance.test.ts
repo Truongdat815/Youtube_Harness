@@ -72,3 +72,22 @@ test("Acceptance 03: Hai link cùng xuất xứ tính 1 nguồn, đoạn chỉ �
   assert.equal(rayleigh.supportingOriginCount, 2);
   assert.equal(rayleigh.evidenceLevel, "two_plus_sources");
 });
+
+test("Acceptance 04: Claim không có bằng chứng và nguồn mâu thuẫn hiện đúng mức và cờ mâu thuẫn", async () => {
+  const { workflow } = createTestHarness();
+  const s1 = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  const titleClaim = s2.report!.assessments.find((a) => a.location === "title");
+  assert.ok(titleClaim);
+  assert.equal(titleClaim.evidenceLevel, "no_source_found");
+
+  const conflictSources = loadSourcesInputFile("fixtures/sources-conflict.json");
+  const s3 = await workflow.recheck(s1.runId, conflictSources);
+  const rayleigh = s3.report!.assessments.find((a) =>
+    a.text.includes("tán xạ ánh sáng bước sóng ngắn"),
+  );
+  assert.ok(rayleigh);
+  assert.equal(rayleigh.hasConflict, true);
+  assert.ok(rayleigh.conflictingPassageIds.includes("P07"));
+  assert.ok(s3.report!.warnings.some((w) => w.category === "conflicting_evidence"));
+});
