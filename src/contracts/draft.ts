@@ -8,3 +8,13 @@ export const DraftSceneSchema = z.object({
   passageIds: z.array(z.string().min(1)),
 });
 export type DraftScene = z.infer<typeof DraftSceneSchema>;
+
+export const DraftBundleSchema = z.object({
+  version: z.number().int().positive(),
+  outlineVersion: z.number().int().positive(),
+  title: z.string().min(1),
+  description: z.string().min(1),
+  scenes: z.array(DraftSceneSchema).min(1),
+  revisionNote: z.string().optional(),
+});
+export type DraftBundle = z.infer<typeof DraftBundleSchema>;
