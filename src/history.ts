@@ -27,3 +27,16 @@ export function listRunSummaries(store: RunStore): RunListEntry[] {
     };
   });
 }
+
+export function formatRunListTable(entries: RunListEntry[]): string {
+  if (entries.length === 0) {
+    return "Chưa có phiên làm việc nào trong thư mục runs.";
+  }
+  const lines = ["runId | mode | status | outline/draft/report | topic"];
+  for (const e of entries) {
+    lines.push(
+      `${e.runId} | ${e.mode} | ${e.status} | v${e.outlineVersion}/v${e.draftVersion}/v${e.reportVersion} | ${e.topic}`,
+    );
+  }
+  return lines.join("\n");
+}
