@@ -113,3 +113,36 @@ test("DeepSeekModelAdapter includes UNTRUSTED_SOURCE_PASSAGES delimiter for outl
   assert.ok(seenPrompts[0].includes("<UNTRUSTED_SOURCE_PASSAGES>"));
   assert.ok(seenPrompts[0].includes("QUY TẮC BẢO MẬT DỮ LIỆU NGUỒN"));
 });
+
+test("DeepSeekModelAdapter throws clear error on HTTP 429 and timeout", async () => {
+  const rateLimitFetch: typeof fetch = async () => new Response("rate limited", { status: 429 });
+  const adapter = new DeepSeekModelAdapter(
+    {
+      modelApiKey: "ds-key",
+      modelName: "deepseek-chat",
+      modelBaseUrl: "https://api.deepseek.com/v1",
+      modelTimeoutMs: 5000,
+    },
+    rateLimitFetch,
+  );
+  await assert.rejects(() => adapter.generate("chat_brief", { history: [], currentDraftBrief: {} }), /HTTP 429/);
+
+  const slowFetch: typeof fetch = async (_u, init) =>
+    new Promise((_res, rej) => {
+      init?.signal?.addEventListener("abort", () => {
+        const e = new Error("abort");
+        e.name = "AbortError";
+        rej(e);
+      });
+    });
+  const slowAdapter = new DeepSeekModelAdapter(
+    {
+      modelApiKey: "ds-key",
+      modelName: "deepseek-chat",
+      modelBaseUrl: "https://api.deepseek.com/v1",
+      modelTimeoutMs: 25,
+    },
+    slowFetch,
+  );
+  await assert.rejects(() => slowAdapter.generate("ask_brief", { brief: TEST_BRIEF }), /vượt quá thời gian chờ/);
+});
