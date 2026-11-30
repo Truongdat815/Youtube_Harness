@@ -146,3 +146,61 @@ test("DeepSeekModelAdapter throws clear error on HTTP 429 and timeout", async ()
   );
   await assert.rejects(() => slowAdapter.generate("ask_brief", { brief: TEST_BRIEF }), /vượt quá thời gian chờ/);
 });
+
+test("GeminiImageAdapter calls :generateContent with IMAGE modality and writes PNG", async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "gemini-img-"));
+  const pngBytes = Buffer.from("89504e470d0a1a0a", "hex");
+  let seenUrl = "";
+  let seenKey = "";
+
+  const fakeFetch: typeof fetch = async (url, init) => {
+    seenUrl = String(url);
+    seenKey = String((init?.headers as Record<string, string>)?.["x-goog-api-key"] ?? "");
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { text: "Generated illustration" },
+                { inlineData: { mimeType: "image/png", data: pngBytes.toString("base64") } },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  };
+
+  const adapter = new GeminiImageAdapter(
+    {
+      geminiApiKey: "gem-key-123",
+      geminiImageModel: "gemini-2.5-flash-image",
+      geminiBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      geminiTimeoutMs: 5000,
+    },
+    fakeFetch,
+  );
+
+  const visual = await adapter.generateSceneImage({
+    brief: TEST_BRIEF,
+    scene: {
+      sceneId: "S02",
+      narration: "Lời thoại",
+      visualCue: "Blue light scattering diagram",
+      seconds: 60,
+      passageIds: [],
+    },
+    outputDir: outDir,
+  });
+
+  assert.equal(
+    seenUrl,
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
+  );
+  assert.equal(seenKey, "gem-key-123");
+  assert.equal(visual.provider, "gemini");
+  assert.equal(fs.existsSync(visual.filePath), true);
+  assert.deepEqual(fs.readFileSync(visual.filePath), pngBytes);
+});
