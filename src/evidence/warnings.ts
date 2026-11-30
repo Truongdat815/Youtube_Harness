@@ -105,3 +105,53 @@ export function buildAllEditorialWarnings(input: {
 
   return warnings;
 }
+
+export interface DecisionValidationResult {
+  valid: boolean;
+  missingWarningIds: string[];
+  invalidReasonWarningIds: string[];
+  unknownWarningIds: string[];
+}
+
+export function validateEditorialDecisions(
+  report: Pick<ReviewReport, "warnings">,
+  decisions: ReviewDecision[],
+): DecisionValidationResult {
+  const requiredIds = new Set(
+    report.warnings.filter((w) => w.requiresDecision).map((w) => w.warningId),
+  );
+  const allWarningIds = new Set(report.warnings.map((w) => w.warningId));
+  const decisionMap = new Map<string, ReviewDecision>();
+
+  const invalidReasonWarningIds: string[] = [];
+  const unknownWarningIds: string[] = [];
+
+  for (const dec of decisions) {
+    if (!allWarningIds.has(dec.warningId)) {
+      unknownWarningIds.push(dec.warningId);
+      continue;
+    }
+    if (!dec.reason || dec.reason.trim().length === 0) {
+      invalidReasonWarningIds.push(dec.warningId);
+      continue;
+    }
+    decisionMap.set(dec.warningId, dec);
+  }
+
+  const missingWarningIds: string[] = [];
+  for (const reqId of requiredIds) {
+    if (!decisionMap.has(reqId)) {
+      missingWarningIds.push(reqId);
+    }
+  }
+
+  return {
+    valid:
+      missingWarningIds.length === 0 &&
+      invalidReasonWarningIds.length === 0 &&
+      unknownWarningIds.length === 0,
+    missingWarningIds,
+    invalidReasonWarningIds,
+    unknownWarningIds,
+  };
+}
