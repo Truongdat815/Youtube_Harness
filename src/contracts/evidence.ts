@@ -14,3 +14,11 @@ export const ClaimSchema = z.object({
   briefAttribution: z.string().optional(),
 });
 export type Claim = z.infer<typeof ClaimSchema>;
+
+export const EvidenceLinkSchema = z.object({
+  claimId: z.string().min(1),
+  passageId: z.string().min(1),
+  verdict: EvidenceVerdictSchema,
+  rationale: z.string().optional(),
+});
+export type EvidenceLink = z.infer<typeof EvidenceLinkSchema>;
