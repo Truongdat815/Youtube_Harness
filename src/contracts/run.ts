@@ -49,3 +49,32 @@ export const RepairStateSchema = z.object({
   recordedAt: z.string().min(1),
 });
 export type RepairState = z.infer<typeof RepairStateSchema>;
+
+export const RunSnapshotSchema = z.object({
+  runId: z.string().min(1),
+  mode: RunModeSchema,
+  status: RunStatusSchema,
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  brief: CreatorBriefSchema,
+  briefCheck: BriefCheckResultSchema.optional(),
+  sources: z.array(SourceSchema),
+  passages: z.array(PassageSchema),
+  searchStatus: SearchStatusSchema,
+  searchLogs: z.array(SearchQueryLogSchema),
+  outline: OutlineSchema.optional(),
+  outlineHistory: z.array(OutlineSchema),
+  outlineApproval: OutlineApprovalRecordSchema.optional(),
+  draft: DraftBundleSchema.optional(),
+  draftHistory: z.array(DraftBundleSchema),
+  report: ReviewReportSchema.optional(),
+  reportHistory: z.array(ReviewReportSchema),
+  finalApproval: FinalApprovalRecordSchema.optional(),
+  generatedVisuals: z.array(GeneratedVisualSchema),
+  repairState: RepairStateSchema.optional(),
+  budget: BudgetStateSchema,
+  events: z.array(RunEventSchema),
+  pendingRevisionNote: z.string().optional(),
+  pendingRepairCount: z.number().int().min(0).default(0),
+});
+export type RunSnapshot = z.infer<typeof RunSnapshotSchema>;
