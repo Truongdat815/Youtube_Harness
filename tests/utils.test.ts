@@ -82,3 +82,10 @@ test("normalizeUrl canonicalizes tracking query params, www, trailing slash, and
   const u2 = normalizeUrl("https://science.nasa.gov/ems/03_behaviors?a=1");
   assert.equal(u1, u2);
 });
+
+test("extractDomain and deriveOriginIdFromUrl handle valid and invalid URLs", () => {
+  assert.equal(extractDomain("https://www.gml.noaa.gov/about/redsky.html"), "gml.noaa.gov");
+  assert.equal(extractDomain("not-a-url"), null);
+  assert.ok(deriveOriginIdFromUrl("https://gml.noaa.gov/about/redsky.html")?.startsWith("origin:gml.noaa.gov:"));
+  assert.equal(deriveOriginIdFromUrl("invalid"), null);
+});
