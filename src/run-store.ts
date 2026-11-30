@@ -135,3 +135,14 @@ export class RunStore {
     this.save(snapshot);
     return true;
   }
+
+  startNewBudgetCycle(snapshot: RunSnapshot, reason: string): void {
+    snapshot.budget.cycleId += 1;
+    snapshot.budget.usedModelCalls = 0;
+    this.appendEvent(snapshot, "budget_cycle_reset", reason, {
+      cycleId: snapshot.budget.cycleId,
+      maxModelCalls: snapshot.budget.maxModelCalls,
+    });
+    this.save(snapshot);
+  }
+}
