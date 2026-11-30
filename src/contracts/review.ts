@@ -41,3 +41,15 @@ export const EditorialWarningSchema = z.object({
   requiresDecision: z.boolean(),
 });
 export type EditorialWarning = z.infer<typeof EditorialWarningSchema>;
+
+export const ReviewDecisionSchema = z.object({
+  warningId: z.string().min(1),
+  action: DecisionActionSchema,
+  reason: z.string().trim().min(1, "Quyết định giữ hoặc xác nhận cảnh báo phải có lý do rõ ràng"),
+});
+export type ReviewDecision = z.infer<typeof ReviewDecisionSchema>;
+
+export const DecisionsFileSchema = z.object({
+  decisions: z.array(ReviewDecisionSchema),
+});
+export type DecisionsFile = z.infer<typeof DecisionsFileSchema>;
