@@ -4,3 +4,6 @@ node_modules/
 runs/
 output/
 *.tmp
+coverage/
+dist/
+.DS_Store
