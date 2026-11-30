@@ -51,3 +51,30 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
+
+export function loadConfig(options: {
+  mode?: "mock" | "live";
+  env?: NodeJS.ProcessEnv;
+  envFilePath?: string;
+  runsDir?: string;
+} = {}): HarnessConfig {
+  const fileEnv = loadDotEnvFile(options.envFilePath);
+  const env = { ...fileEnv, ...(options.env ?? process.env) };
+  const mode = options.mode ?? "mock";
+
+  return {
+    mode,
+    runsDir: options.runsDir ?? env.RUNS_DIR ?? DEFAULT_API_SETTINGS.runsDir,
+    modelApiKey: (env.MODEL_API_KEY ?? env.DEEPSEEK_API_KEY ?? "").trim(),
+    modelName: (env.MODEL_NAME ?? DEFAULT_API_SETTINGS.modelName).trim(),
+    modelBaseUrl: (env.MODEL_BASE_URL ?? DEFAULT_API_SETTINGS.modelBaseUrl).trim().replace(/\/+$/, ""),
+    modelTimeoutMs: parsePositiveInt(env.MODEL_TIMEOUT_MS, DEFAULT_API_SETTINGS.modelTimeoutMs),
+    searchApiKey: (env.SEARCH_API_KEY ?? env.TAVILY_API_KEY ?? "").trim(),
+    searchBaseUrl: (env.SEARCH_BASE_URL ?? DEFAULT_API_SETTINGS.searchBaseUrl).trim(),
+    searchTimeoutMs: parsePositiveInt(env.SEARCH_TIMEOUT_MS, DEFAULT_API_SETTINGS.searchTimeoutMs),
+    geminiApiKey: (env.GEMINI_API_KEY ?? "").trim(),
+    geminiImageModel: (env.GEMINI_IMAGE_MODEL ?? DEFAULT_API_SETTINGS.geminiImageModel).trim(),
+    geminiBaseUrl: (env.GEMINI_BASE_URL ?? DEFAULT_API_SETTINGS.geminiBaseUrl).trim().replace(/\/+$/, ""),
+    geminiTimeoutMs: parsePositiveInt(env.GEMINI_TIMEOUT_MS, DEFAULT_API_SETTINGS.geminiTimeoutMs),
+  };
+}
