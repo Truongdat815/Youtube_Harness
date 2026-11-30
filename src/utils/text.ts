@@ -14,3 +14,9 @@ export function foldTypographicQuotes(input: string): string {
 export function collapseWhitespace(input: string): string {
   return input.replace(/\s+/g, " ").trim();
 }
+
+export function normalizeForQuoteCheck(input: string): string {
+  const nfc = normalizeUnicodeNfc(input);
+  const folded = foldTypographicQuotes(nfc).toLowerCase();
+  return collapseWhitespace(folded);
+}
