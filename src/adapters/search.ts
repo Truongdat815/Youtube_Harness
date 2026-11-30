@@ -26,7 +26,7 @@ export interface SearchAdapter {
 
 export function buildPublicSearchQueries(
   brief: CreatorBrief,
-  maxQueries = WORKFLOW_LIMITS.maxSearchQueries,
+  maxQueries: number = WORKFLOW_LIMITS.maxSearchQueries,
 ): string[] {
   // Strictly built from public brief fields (topic, researchQuestions, keywords).
   // Never leaks internal referenceFiles content into external search queries.
