@@ -67,3 +67,112 @@ export interface VerifierEvalReport {
   totalExpectedPairs: number;
   errorCases: VerifierEvalErrorCase[];
 }
+
+function claimsMatch(expectedText: string, predictedText: string): boolean {
+  if (containsNormalizedQuote(predictedText, expectedText)) return true;
+  if (containsNormalizedQuote(expectedText, predictedText)) return true;
+  const a = new Set(normalizeForSimilarity(expectedText).split(" ").filter(Boolean));
+  const b = new Set(normalizeForSimilarity(predictedText).split(" ").filter(Boolean));
+  if (a.size === 0 || b.size === 0) return false;
+  let inter = 0;
+  for (const t of a) if (b.has(t)) inter += 1;
+  return inter / Math.min(a.size, b.size) >= 0.7;
+}
+
+export function scoreVerifierOutput(
+  dataset: VerifierBenchmarkDataset,
+  predicted: VerifierModelOutput,
+  meta: { modelName: string; providerName: string; promptVersion?: string },
+): VerifierEvalReport {
+  const errorCases: VerifierEvalErrorCase[] = [];
+  const expectedToPredictedId = new Map<string, string>();
+
+  for (const exp of dataset.expectedClaims) {
+    const match = predicted.claims.find(
+      (pred) => pred.location === exp.location && claimsMatch(exp.text, pred.text),
+    );
+    if (match) {
+      expectedToPredictedId.set(exp.expectedClaimId, match.claimId);
+    } else {
+      errorCases.push({
+        type: "missed_claim",
+        expectedClaimId: exp.expectedClaimId,
+        location: exp.location,
+        expectedText: exp.text,
+      });
+    }
+  }
+
+  let totalNonSupportPairs = 0;
+  let falsePositiveSupportsCount = 0;
+  let exactVerdictMatches = 0;
+
+  for (const expLink of dataset.expectedLinks) {
+    const expClaim = dataset.expectedClaims.find(
+      (c) => c.expectedClaimId === expLink.expectedClaimId,
+    );
+    const predClaimId = expectedToPredictedId.get(expLink.expectedClaimId);
+    const predLink = predClaimId
+      ? predicted.evidenceLinks.find(
+          (l) => l.claimId === predClaimId && l.passageId === expLink.passageId,
+        )
+      : undefined;
+    const predictedVerdict = predLink?.verdict ?? "missing";
+
+    if (expLink.expectedVerdict !== "supports") {
+      totalNonSupportPairs += 1;
+      if (predictedVerdict === "supports") {
+        falsePositiveSupportsCount += 1;
+        errorCases.push({
+          type: "false_positive_supports",
+          expectedClaimId: expLink.expectedClaimId,
+          location: expClaim?.location ?? "unknown",
+          expectedText: expClaim?.text ?? "",
+          passageId: expLink.passageId,
+          expectedVerdict: expLink.expectedVerdict,
+          predictedVerdict,
+        });
+      }
+    }
+
+    if (predictedVerdict === expLink.expectedVerdict) {
+      exactVerdictMatches += 1;
+    } else if (!(expLink.expectedVerdict !== "supports" && predictedVerdict === "supports")) {
+      errorCases.push({
+        type: "verdict_mismatch",
+        expectedClaimId: expLink.expectedClaimId,
+        location: expClaim?.location ?? "unknown",
+        expectedText: expClaim?.text ?? "",
+        passageId: expLink.passageId,
+        expectedVerdict: expLink.expectedVerdict,
+        predictedVerdict,
+      });
+    }
+  }
+
+  const totalExpectedClaims = dataset.expectedClaims.length;
+  const matchedClaims = expectedToPredictedId.size;
+  const missedClaimsCount = totalExpectedClaims - matchedClaims;
+
+  return {
+    datasetName: dataset.datasetName,
+    modelName: meta.modelName,
+    providerName: meta.providerName,
+    promptVersion: meta.promptVersion ?? PROMPT_VERSIONS.verifier,
+    evaluatedAt: new Date().toISOString(),
+    totalExpectedClaims,
+    matchedClaims,
+    missedClaimsCount,
+    missedClaimsRate:
+      totalExpectedClaims > 0 ? Number((missedClaimsCount / totalExpectedClaims).toFixed(4)) : 0,
+    totalNonSupportPairs,
+    falsePositiveSupportsCount,
+    falsePositiveSupportsRate:
+      totalNonSupportPairs > 0
+        ? Number((falsePositiveSupportsCount / totalNonSupportPairs).toFixed(4))
+        : 0,
+    exactVerdictMatches,
+    totalExpectedPairs: dataset.expectedLinks.length,
+    errorCases,
+  };
+}
