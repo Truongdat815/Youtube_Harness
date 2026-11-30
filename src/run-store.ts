@@ -73,3 +73,11 @@ export class RunStore {
     this.save(snapshot);
     return snapshot;
   }
+
+  save(snapshot: RunSnapshot): RunSnapshot {
+    snapshot.updatedAt = new Date().toISOString();
+    const validated = RunSnapshotSchema.parse(snapshot);
+    ensureDir(this.runsDir);
+    writeJsonAtomic(this.getSnapshotPath(validated.runId), validated);
+    return validated;
+  }
