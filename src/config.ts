@@ -78,3 +78,32 @@ export function loadConfig(options: {
     geminiTimeoutMs: parsePositiveInt(env.GEMINI_TIMEOUT_MS, DEFAULT_API_SETTINGS.geminiTimeoutMs),
   };
 }
+
+export function getMissingLiveEnvVars(
+  config: HarnessConfig,
+  options: { requireSearch?: boolean; requireGemini?: boolean } = {},
+): string[] {
+  const missing: string[] = [];
+  if (!config.modelApiKey) missing.push("MODEL_API_KEY");
+  if (!config.modelName) missing.push("MODEL_NAME");
+  if (options.requireSearch !== false && !config.searchApiKey) {
+    missing.push("SEARCH_API_KEY");
+  }
+  if (options.requireGemini && !config.geminiApiKey) {
+    missing.push("GEMINI_API_KEY");
+  }
+  return missing;
+}
+
+export function assertLiveEnvReady(
+  config: HarnessConfig,
+  options: { requireSearch?: boolean; requireGemini?: boolean } = {},
+): void {
+  if (config.mode !== "live") return;
+  const missing = getMissingLiveEnvVars(config, options);
+  if (missing.length > 0) {
+    throw new Error(
+      `Thiếu biến môi trường cho chế độ live: ${missing.join(", ")}. Hãy khai báo trong file .env (tham khảo .env.example).`,
+    );
+  }
+}
