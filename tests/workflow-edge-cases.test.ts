@@ -106,3 +106,17 @@ test("Persistent invalid Verifier output enters NEEDS_REPAIR after 2 repair roun
   assert.equal(s2.report!.repairCount, 2);
   assert.ok(s2.report!.errors.some((e) => e.code === "SCHEMA_INVALID"));
 });
+
+test("approveFinal rejects wrong draftVersion or reportVersion", async () => {
+  const { workflow, brief } = setup({ includeUnsupportedTitleStat: false });
+  const s1 = await workflow.start({ brief, mode: "mock" });
+  await workflow.approveOutline(s1.runId, 1);
+  assert.throws(
+    () => workflow.approveFinal({ runId: s1.runId, draftVersion: 9, reportVersion: 1, decisions: [] }),
+    /Sai phiên bản bản nháp/,
+  );
+  assert.throws(
+    () => workflow.approveFinal({ runId: s1.runId, draftVersion: 1, reportVersion: 9, decisions: [] }),
+    /Sai phiên bản báo cáo/,
+  );
+});
