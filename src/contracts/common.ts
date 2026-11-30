@@ -90,3 +90,13 @@ export const EvidenceLevelSchema = z.enum([
   "creator_view",
 ]);
 export type EvidenceLevel = z.infer<typeof EvidenceLevelSchema>;
+
+export const WarningCategorySchema = z.enum([
+  "unverified_claim",
+  "conflicting_evidence",
+  "internal_only_evidence",
+  "unknown_source_origin",
+  "search_incomplete",
+  "similarity_overlap",
+]);
+export type WarningCategory = z.infer<typeof WarningCategorySchema>;
