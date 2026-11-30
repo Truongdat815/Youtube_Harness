@@ -51,3 +51,18 @@ test("recheck rejects when no draft has been written yet", async () => {
   const s1 = await workflow.start({ brief, mode: "mock" });
   await assert.rejects(() => workflow.recheck(s1.runId, { sources: [], passages: [] }), /Chưa có bản nháp/);
 });
+
+test("resume on AWAITING_OUTLINE_APPROVAL and AWAITING_FINAL_APPROVAL makes zero extra model calls", async () => {
+  const { workflow, model, brief } = setup({ includeUnsupportedTitleStat: false });
+  const s1 = await workflow.start({ brief, mode: "mock" });
+  const calls1 = model.getCallCount();
+  const r1 = await workflow.resume(s1.runId);
+  assert.equal(r1.status, "AWAITING_OUTLINE_APPROVAL");
+  assert.equal(model.getCallCount(), calls1);
+
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  const calls2 = model.getCallCount();
+  const r2 = await workflow.resume(s1.runId);
+  assert.equal(r2.status, "AWAITING_FINAL_APPROVAL");
+  assert.equal(model.getCallCount(), calls2);
+});
