@@ -89,3 +89,12 @@ test("extractDomain and deriveOriginIdFromUrl handle valid and invalid URLs", ()
   assert.ok(deriveOriginIdFromUrl("https://gml.noaa.gov/about/redsky.html")?.startsWith("origin:gml.noaa.gov:"));
   assert.equal(deriveOriginIdFromUrl("invalid"), null);
 });
+
+test("writeJsonAtomic writes JSON cleanly with zero leftover .tmp files", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atomic-fs-"));
+  const target = path.join(dir, "snapshot.json");
+  writeJsonAtomic(target, { ok: true, count: 42 });
+  assert.deepEqual(readJsonFile(target), { ok: true, count: 42 });
+  const files = fs.readdirSync(dir);
+  assert.deepEqual(files, ["snapshot.json"]);
+});
