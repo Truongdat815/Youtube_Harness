@@ -21,3 +21,36 @@ test("extractJsonFromModelText extracts raw JSON and fenced JSON blocks", () => 
   assert.deepEqual(extractJsonFromModelText('prefix {"b": 2} suffix'), { b: 2 });
   assert.throws(() => extractJsonFromModelText("no json here"));
 });
+
+test("DeepSeekModelAdapter calls /chat/completions with Bearer auth and json_object format", async () => {
+  let seenUrl = "";
+  let seenAuth = "";
+  let seenBody: Record<string, unknown> = {};
+  const fakeFetch: typeof fetch = async (url, init) => {
+    seenUrl = String(url);
+    seenAuth = String((init?.headers as Record<string, string>)?.Authorization ?? "");
+    seenBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ ready: true, missingFields: [], questions: [] }) } }],
+      }),
+      { status: 200 },
+    );
+  };
+
+  const adapter = new DeepSeekModelAdapter(
+    {
+      modelApiKey: "ds-secret",
+      modelName: "deepseek-chat",
+      modelBaseUrl: "https://api.deepseek.com/v1",
+      modelTimeoutMs: 5000,
+    },
+    fakeFetch,
+  );
+  const res = await adapter.generate("ask_brief", { brief: TEST_BRIEF });
+  assert.equal(seenUrl, "https://api.deepseek.com/v1/chat/completions");
+  assert.equal(seenAuth, "Bearer ds-secret");
+  assert.equal(seenBody.model, "deepseek-chat");
+  assert.deepEqual(seenBody.response_format, { type: "json_object" });
+  assert.deepEqual(res, { ready: true, missingFields: [], questions: [] });
+});
