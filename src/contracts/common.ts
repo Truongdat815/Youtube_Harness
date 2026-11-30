@@ -82,3 +82,11 @@ export const EvidenceVerdictSchema = z.enum([
   "conflicts",
 ]);
 export type EvidenceVerdict = z.infer<typeof EvidenceVerdictSchema>;
+
+export const EvidenceLevelSchema = z.enum([
+  "two_plus_sources",
+  "one_source",
+  "no_source_found",
+  "creator_view",
+]);
+export type EvidenceLevel = z.infer<typeof EvidenceLevelSchema>;
