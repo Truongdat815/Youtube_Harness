@@ -35,3 +35,16 @@ test("compareParagraphPair returns matched=false for distinct topics", () => {
   assert.equal(res.matched, false);
   assert.equal(res.score, 0);
 });
+
+test("checkDraftAgainstPreviousScripts reports note when no previous scripts exist", () => {
+  const draft: DraftBundle = {
+    version: 1,
+    outlineVersion: 1,
+    title: "T",
+    description: "D",
+    scenes: [{ sceneId: "S01", narration: "Lời thoại thử nghiệm.", visualCue: "V", seconds: 30, passageIds: [] }],
+  };
+  const res = checkDraftAgainstPreviousScripts(draft, []);
+  assert.equal(res.flags.length, 0);
+  assert.equal(res.note, "Chưa có dữ liệu đối chiếu");
+});
