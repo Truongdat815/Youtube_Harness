@@ -45,3 +45,9 @@ test("reviseOutline and reviseDraft reject empty revision notes", async () => {
   await assert.rejects(() => workflow.reviseOutline(s1.runId, "   "), /ghi chú chỉnh sửa/);
   await assert.rejects(() => workflow.reviseDraft(s1.runId, ""), /ghi chú chỉnh sửa/);
 });
+
+test("recheck rejects when no draft has been written yet", async () => {
+  const { workflow, brief } = setup();
+  const s1 = await workflow.start({ brief, mode: "mock" });
+  await assert.rejects(() => workflow.recheck(s1.runId, { sources: [], passages: [] }), /Chưa có bản nháp/);
+});
