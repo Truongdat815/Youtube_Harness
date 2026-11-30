@@ -98,3 +98,12 @@ test("writeJsonAtomic writes JSON cleanly with zero leftover .tmp files", () => 
   const files = fs.readdirSync(dir);
   assert.deepEqual(files, ["snapshot.json"]);
 });
+
+test("ID formatters and generateRunId produce expected conventions", () => {
+  assert.equal(formatSceneId(2), "S02");
+  assert.equal(formatSourceId(1), "SRC01");
+  assert.equal(formatPassageId(3), "P03");
+  assert.equal(formatClaimId(9), "C09");
+  assert.equal(makeWarningId("unverified_claim", "C01"), "W:unverified_claim:C01");
+  assert.match(generateRunId(), /^run-\d{14}-[a-f0-9]{6}$/);
+});
