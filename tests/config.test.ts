@@ -45,3 +45,13 @@ test("loadConfig merges .env file with process env taking precedence", () => {
   assert.equal(cfg.searchApiKey, "search-file");
   assert.equal(cfg.geminiApiKey, "gem-file");
 });
+
+test("loadConfig accepts DEEPSEEK_API_KEY and TAVILY_API_KEY fallback names", () => {
+  const cfg = loadConfig({
+    mode: "live",
+    envFilePath: path.join(os.tmpdir(), "missing.env"),
+    env: { DEEPSEEK_API_KEY: "ds-key", TAVILY_API_KEY: "tv-key" },
+  });
+  assert.equal(cfg.modelApiKey, "ds-key");
+  assert.equal(cfg.searchApiKey, "tv-key");
+});
