@@ -13,3 +13,10 @@ export const CreatorBriefSchema = z.object({
   keywords: z.array(z.string().trim().min(1)).optional().default([]),
 });
 export type CreatorBrief = z.infer<typeof CreatorBriefSchema>;
+
+export const BriefQuestionSchema = z.object({
+  id: z.string().min(1),
+  question: z.string().min(1),
+  rationale: z.string().optional(),
+});
+export type BriefQuestion = z.infer<typeof BriefQuestionSchema>;
