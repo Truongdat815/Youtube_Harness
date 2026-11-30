@@ -81,3 +81,12 @@ export class RunStore {
     writeJsonAtomic(this.getSnapshotPath(validated.runId), validated);
     return validated;
   }
+
+  load(runId: string): RunSnapshot {
+    const filePath = this.getSnapshotPath(runId);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`Không tìm thấy phiên làm việc với runId: ${runId}`);
+    }
+    const raw = readJsonFile(filePath);
+    return RunSnapshotSchema.parse(raw);
+  }
