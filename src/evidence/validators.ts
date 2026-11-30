@@ -74,3 +74,74 @@ export function validateDraftSchemaAndRefs(
 
   return { draft, errors };
 }
+
+export function validateVerifierSchemaAndRefs(
+  rawVerifierOutput: unknown,
+  draft: DraftBundle,
+  sources: Source[],
+  passages: Passage[],
+): { output?: VerifierModelOutput; errors: TechnicalError[] } {
+  const errors: TechnicalError[] = [];
+  const parsed = VerifierModelOutputSchema.safeParse(rawVerifierOutput);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      errors.push({
+        code: "SCHEMA_INVALID",
+        location: issue.path.join(".") || "verifier",
+        message: `Verifier output sai schema: ${issue.message}`,
+      });
+    }
+    return { errors };
+  }
+
+  const output = parsed.data;
+  const claimIds = new Set<string>();
+  const passageMap = new Map(passages.map((p) => [p.passageId, p]));
+  const sourceIds = new Set(sources.map((s) => s.sourceId));
+
+  for (const claim of output.claims) {
+    claimIds.add(claim.claimId);
+    const resolved = resolveDraftLocationText(draft, claim.location);
+    if (!resolved.found) {
+      errors.push({
+        code: "UNKNOWN_SCENE_ID",
+        location: claim.location,
+        message: `Phát biểu ${claim.claimId} khai báo vị trí ${claim.location} không tồn tại trong bản nháp.`,
+      });
+      continue;
+    }
+    if (!containsNormalizedQuote(resolved.text, claim.text)) {
+      errors.push({
+        code: "QUOTE_NOT_FOUND_AT_LOCATION",
+        location: claim.location,
+        message: `Phát biểu ${claim.claimId} ("${claim.text.slice(0, 80)}") không khớp nguyên văn tại vị trí ${claim.location}.`,
+      });
+    }
+  }
+
+  for (const link of output.evidenceLinks) {
+    if (!claimIds.has(link.claimId)) {
+      errors.push({
+        code: "UNKNOWN_CLAIM_ID",
+        location: `evidenceLinks.${link.claimId}`,
+        message: `Liên kết bằng chứng tham chiếu claimId ${link.claimId} không tồn tại.`,
+      });
+    }
+    const passage = passageMap.get(link.passageId);
+    if (!passage) {
+      errors.push({
+        code: "UNKNOWN_PASSAGE_ID",
+        location: `evidenceLinks.${link.claimId}.${link.passageId}`,
+        message: `Liên kết bằng chứng cho ${link.claimId} dùng passageId ${link.passageId} không tồn tại.`,
+      });
+    } else if (!sourceIds.has(passage.sourceId)) {
+      errors.push({
+        code: "UNKNOWN_SOURCE_ID",
+        location: `evidenceLinks.${link.claimId}.${link.passageId}`,
+        message: `Đoạn nguồn ${link.passageId} trỏ tới sourceId ${passage.sourceId} không tồn tại.`,
+      });
+    }
+  }
+
+  return { output, errors };
+}
