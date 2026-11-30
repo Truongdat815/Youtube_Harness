@@ -298,3 +298,35 @@ test("Acceptance 12: Chạm giới hạn lượt gọi model -> lưu NEEDS_REPAI
   assert.equal(model.getCallCount(), totalCallsBeforeResume);
   assert.equal(s3.budget.usedModelCalls, 1);
 });
+
+test("Acceptance 13: Sửa nội dung sau duyệt -> bắt buộc kiểm chứng và duyệt cuối theo phiên bản mới", async () => {
+  const { workflow, outDir } = createTestHarness({
+    modelOptions: { includeUnsupportedTitleStat: false, includeDuplicateParagraph: false },
+  });
+  const s1 = await workflow.start({ brief: loadFixtureBrief("fixtures/brief-no-history.json"), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  workflow.approveFinal({
+    runId: s1.runId,
+    draftVersion: 1,
+    reportVersion: 1,
+    decisions: [],
+  });
+
+  // Edit after final approval
+  const s3 = await workflow.reviseDraft(s1.runId, "Làm rõ hơn ví dụ hoàng hôn");
+  assert.equal(s3.status, "AWAITING_FINAL_APPROVAL");
+  assert.equal(s3.draft!.version, 2);
+  assert.equal(s3.report!.reportVersion, 2);
+  assert.equal(s3.finalApproval, undefined);
+
+  // Export blocked until new version pair is approved
+  await assert.rejects(() => workflow.export(s1.runId, outDir));
+  workflow.approveFinal({
+    runId: s1.runId,
+    draftVersion: 2,
+    reportVersion: 2,
+    decisions: [],
+  });
+  const { snapshot } = await workflow.export(s1.runId, outDir);
+  assert.equal(snapshot.status, "EXPORTED");
+});
