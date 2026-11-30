@@ -27,7 +27,7 @@
     {
       "sourceId": "SRC04",
       "title": "NOAA GML — Sunset Atmospheric Path",
-      "url": "https://gml.noaa.gov/about/redsky.html#sunset",
+      "url": "https://gml.noaa.gov/about/sunset.html",
       "authorOrOrg": "NOAA GML",
       "originId": "origin:noaa-sunset",
       "visibility": "public"
