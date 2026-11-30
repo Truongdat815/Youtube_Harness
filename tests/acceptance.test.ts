@@ -392,3 +392,15 @@ test("Repair Loop: Tự sửa lỗi kỹ thuật thành công ở vòng 1 khi Wr
   assert.equal(s2.report!.repairCount, 1);
   assert.equal(s2.report!.errors.length, 0);
 });
+
+test("Outline Revision: Sửa dàn ý tăng outlineVersion lên 2 và yêu cầu duyệt lại", async () => {
+  const { workflow } = createTestHarness();
+  const s1 = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  const s2 = await workflow.reviseOutline(s1.runId, "Thêm ví dụ hoàng hôn vào cảnh 3");
+  assert.equal(s2.status, "AWAITING_OUTLINE_APPROVAL");
+  assert.equal(s2.outline!.version, 2);
+  assert.equal(s2.outlineApproval, undefined);
+  await assert.rejects(() => workflow.approveOutline(s1.runId, 1), /Sai phiên bản dàn ý/);
+  const s3 = await workflow.approveOutline(s1.runId, 2);
+  assert.equal(s3.draft!.outlineVersion, 2);
+});
