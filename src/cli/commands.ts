@@ -94,6 +94,9 @@ export function getHelpText(): string {
     "  chat [--mode mock|live] [--out brief.json] [--auto-start]",
     "  eval-verifier [--dataset fixtures/verifier-benchmark/dataset.json] [--mode mock|live] [--out output/verifier-eval]",
     "  compare-baseline --brief <file.json> [--mode mock|live] [--out output/comparison]",
+    "  list [--runs-dir runs]",
+    "  history <run-id> [--runs-dir runs]",
+    "  doctor [--json]",
   ].join("\n");
 }
 
