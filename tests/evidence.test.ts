@@ -61,3 +61,13 @@ test("resolveDraftLocationText resolves title, description, and scene narrations
   assert.equal(formatHumanLocation("title"), "Tiêu đề (title)");
   assert.equal(formatHumanLocation("scenes.S02.narration"), "Cảnh S02");
 });
+
+test("validateDraftSchemaAndRefs reports UNKNOWN_PASSAGE_ID and UNKNOWN_SCENE_ID", () => {
+  const broken = {
+    ...DRAFT,
+    scenes: [{ ...DRAFT.scenes[0], passageIds: ["E09"] }],
+  };
+  const res = validateDraftSchemaAndRefs(broken, OUTLINE, PASSAGES, SOURCES);
+  assert.ok(res.errors.some((e) => e.code === "UNKNOWN_PASSAGE_ID" && e.location === "scenes.S01.passageIds"));
+  assert.ok(res.errors.some((e) => e.code === "UNKNOWN_SCENE_ID" && e.location === "scenes.S02"));
+});
