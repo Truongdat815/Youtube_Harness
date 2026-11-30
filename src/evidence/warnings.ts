@@ -73,3 +73,35 @@ export function buildClaimEditorialWarnings(
 
   return warnings;
 }
+
+export function buildAllEditorialWarnings(input: {
+  assessments: ClaimAssessment[];
+  sources: Source[];
+  searchStatus: SearchStatus;
+  similarityFlags: SimilarityFlag[];
+}): EditorialWarning[] {
+  const warnings = buildClaimEditorialWarnings(input.assessments, input.sources);
+
+  if (input.searchStatus === "incomplete") {
+    warnings.push({
+      warningId: makeWarningId("search_incomplete", "global"),
+      category: "search_incomplete",
+      location: "search",
+      message:
+        "Tra cứu nguồn chưa hoàn tất do có truy vấn lỗi/timeout. Creator cần kiểm tra phạm vi bằng chứng trước khi duyệt.",
+      requiresDecision: true,
+    });
+  }
+
+  for (const flag of input.similarityFlags) {
+    warnings.push({
+      warningId: makeWarningId("similarity_overlap", flag.flagId),
+      category: "similarity_overlap",
+      location: `scenes.${flag.sceneId}.narration`,
+      message: `[Cảnh ${flag.sceneId}] Đoạn lời thoại trùng/giống kịch bản cũ "${flag.previousFile}" (điểm ${flag.score.toFixed(2)}, kiểu ${flag.matchType}).`,
+      requiresDecision: true,
+    });
+  }
+
+  return warnings;
+}
