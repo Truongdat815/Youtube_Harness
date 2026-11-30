@@ -381,3 +381,14 @@ test("Security Invariant: Nguồn internal hiện trong evidence.md nhưng khôn
   assert.equal(metaMd.includes("creator-physics-note.md"), false);
   assert.equal(metaMd.includes("internal"), false);
 });
+
+test("Repair Loop: Tự sửa lỗi kỹ thuật thành công ở vòng 1 khi Writer sửa passageId lỗi", async () => {
+  const { workflow } = createTestHarness({
+    modelOptions: { badWriterCalls: 1, includeUnsupportedTitleStat: false, includeDuplicateParagraph: false },
+  });
+  const s1 = await workflow.start({ brief: loadFixtureBrief("fixtures/brief-no-history.json"), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  assert.equal(s2.status, "AWAITING_FINAL_APPROVAL");
+  assert.equal(s2.report!.repairCount, 1);
+  assert.equal(s2.report!.errors.length, 0);
+});
