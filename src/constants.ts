@@ -17,3 +17,15 @@ export const BRIEF_ANGLE_QUESTIONS = [
   "Bạn muốn khán giả hiểu điều gì sau video?",
   "Bạn có ví dụ hay trải nghiệm riêng nào muốn kể?",
 ] as const;
+
+export const DEFAULT_API_SETTINGS = {
+  modelName: "deepseek-chat",
+  modelBaseUrl: "https://api.deepseek.com/v1",
+  modelTimeoutMs: 45_000,
+  searchBaseUrl: "https://api.tavily.com/search",
+  searchTimeoutMs: 15_000,
+  geminiImageModel: "gemini-2.5-flash-image",
+  geminiBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+  geminiTimeoutMs: 60_000,
+  runsDir: "runs",
+} as const;
