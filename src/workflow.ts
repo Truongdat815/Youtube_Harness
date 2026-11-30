@@ -144,3 +144,37 @@ export class ScriptHarnessWorkflow {
 
     return runOutlineGenerationStep(this.deps, snapshot, trimmed);
   }
+
+  async reviseDraft(runId: string, note: string): Promise<RunSnapshot> {
+    let snapshot = this.deps.store.load(runId);
+    const trimmed = note.trim();
+    if (!trimmed) {
+      throw new Error("Cần cung cấp ghi chú chỉnh sửa (--note) cho bản nháp.");
+    }
+    if (!snapshot.outline || !snapshot.outlineApproval) {
+      throw new Error("Chưa có dàn ý được duyệt để sửa bản nháp.");
+    }
+
+    snapshot = invalidateFinalApproval(this.deps.store, snapshot, "Creator yêu cầu sửa bản nháp");
+    this.deps.store.startNewBudgetCycle(snapshot, `Sửa bản nháp: ${trimmed}`);
+    snapshot.pendingRepairCount = 0;
+    snapshot.pendingRevisionNote = trimmed;
+    snapshot.repairState = undefined;
+    snapshot = transitionRunStatus(
+      this.deps.store,
+      snapshot,
+      "WRITING_DRAFT",
+      "draft_revision_requested",
+      `Yêu cầu sửa bản nháp: ${trimmed}`,
+      { note: trimmed },
+    );
+
+    snapshot = await runDraftWritingStep(this.deps, snapshot, {
+      revisionNote: trimmed,
+      initialRepairCount: 0,
+    });
+    if (snapshot.status === "DRAFT_READY_FOR_VERIFICATION") {
+      snapshot = await runVerificationStep(this.deps, snapshot);
+    }
+    return snapshot;
+  }
