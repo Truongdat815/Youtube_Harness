@@ -48,3 +48,11 @@ test("normalizeForSimilarity strips punctuation and lowercases Vietnamese", () =
   assert.equal(collapseWhitespace("  a\n\t  b  "), "a b");
   assert.equal(normalizeForSimilarity("Xin chào, Trái Đất! (100%)"), "xin chào trái đất 100");
 });
+
+test("buildShingles produces expected 5-token shingles", () => {
+  const tokens = tokenizeByWhitespace("một hai ba bốn năm sáu");
+  const shingles = buildShingles(tokens, 5);
+  assert.equal(shingles.size, 2);
+  assert.equal(shingles.has("một hai ba bốn năm"), true);
+  assert.equal(shingles.has("hai ba bốn năm sáu"), true);
+});
