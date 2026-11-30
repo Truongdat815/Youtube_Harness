@@ -45,3 +45,19 @@ test("CLI returns exit code 1 on unknown command", async () => {
   assert.equal(res.code, 1);
   assert.ok(res.stderr.includes("Lệnh không tồn tại"));
 });
+
+test("CLI start --mode live fails early naming missing MODEL_API_KEY and SEARCH_API_KEY", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-live-check-"));
+  const res = await runCli([
+    "start",
+    "--brief",
+    "fixtures/brief.json",
+    "--mode",
+    "live",
+    "--runs-dir",
+    runsDir,
+  ]);
+  assert.equal(res.code, 1);
+  assert.ok(res.stderr.includes("MODEL_API_KEY"));
+  assert.ok(res.stderr.includes("SEARCH_API_KEY"));
+});
