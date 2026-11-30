@@ -52,3 +52,35 @@ export class ScriptHarnessWorkflow {
     }
     return snapshot;
   }
+
+  async answer(runId: string, angle: string, experiences?: string[]): Promise<RunSnapshot> {
+    let snapshot = this.deps.store.load(runId);
+    if (snapshot.status !== "AWAITING_BRIEF_ANGLE") {
+      throw new Error(
+        `Lệnh answer chỉ dùng khi phiên đang ở AWAITING_BRIEF_ANGLE (hiện tại: ${snapshot.status}).`,
+      );
+    }
+    const trimmed = angle.trim();
+    if (trimmed.length < 5) {
+      throw new Error("Góc nhìn creator (--angle) cần mô tả cụ thể hơn (tối thiểu 5 ký tự).");
+    }
+
+    snapshot.brief.creatorAngle = trimmed;
+    if (experiences && experiences.length > 0) {
+      snapshot.brief.creatorExperiences = [
+        ...(snapshot.brief.creatorExperiences ?? []),
+        ...experiences,
+      ];
+    }
+    this.deps.store.appendEvent(snapshot, "brief_angle_answered", "Creator đã bổ sung góc nhìn riêng.");
+    this.deps.store.save(snapshot);
+
+    snapshot = await runBriefCheckStep(this.deps, snapshot);
+    if (snapshot.status === "COLLECTING_SOURCES") {
+      snapshot = await runSourceCollectionStep(this.deps, snapshot);
+    }
+    if (snapshot.status === "GENERATING_OUTLINE") {
+      snapshot = await runOutlineGenerationStep(this.deps, snapshot);
+    }
+    return snapshot;
+  }
