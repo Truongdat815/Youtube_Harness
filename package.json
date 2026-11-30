@@ -4,7 +4,11 @@
   "description": "Evidence-verified Vietnamese YouTube script harness with DeepSeek LLM, Tavily Search, and Gemini scene visual generation",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "cli": "node src/cli.ts",
+    "eval:verifier": "node src/cli.ts eval-verifier",
+    "chat": "node src/cli.ts chat"
   },
   "repository": {
     "type": "git",
