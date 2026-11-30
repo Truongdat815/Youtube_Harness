@@ -26,3 +26,10 @@ stateDiagram-v2
     FINAL_APPROVED --> WRITING_DRAFT: revise draft (hủy duyệt cũ)
     FINAL_APPROVED --> VERIFYING: recheck --sources (hủy duyệt cũ)
 ```
+
+## 2. Cơ chế chống mất trạng thái & kiểm soát ngân sách
+
+1. **Atomic Snapshot:** Mọi lần lưu phiên đều ghi ra file tạm `.run-<id>.<pid>-<ts>.tmp` trong cùng thư mục `runs/` rồi gọi `fs.renameSync`.
+2. **Checkpoint sau Writer:** Ngay khi Writer sinh xong `DraftBundle` hợp lệ, hệ thống lưu trạng thái `DRAFT_READY_FOR_VERIFICATION` trước khi gọi Verifier. Nếu CLI bị tắt đột ngột tại đây, lệnh `resume <run-id>` sẽ đọc lại đúng bản nháp đã lưu và chạy thẳng bước `VERIFYING` — tổng số lần gọi Writer không bao giờ bị lặp lại.
+3. **Ghi nhận bộ đếm trước khi gửi:** `recordModelCallBeforeSend` tăng `usedModelCalls` và lưu snapshot xuống đĩa *trước* khi gửi HTTP request ra DeepSeek.
+4. **Dừng an toàn tại `NEEDS_REPAIR`:** Khi chạm trần 12 lượt gọi/lượt xử lý hoặc còn lỗi kỹ thuật sau 2 vòng sửa, phiên lưu `NEEDS_REPAIR` kèm tên bước và lý do. Mở lại CLI hoặc chạy `resume` sẽ **không tạo thêm bất kỳ lượt gọi model tự động nào**. Creator phải chủ động chạy `revise` hoặc `recheck` để mở chu kỳ ngân sách mới.
