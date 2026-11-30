@@ -67,3 +67,13 @@ test("CLI recheck rejects missing --sources flag", async () => {
   assert.equal(res.code, 1);
   assert.ok(res.stderr.includes("--sources"));
 });
+
+test("CLI export fails cleanly when run is not yet final approved", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-exp-err-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-exp-out-"));
+  const s = await runCli(["start", "--brief", "fixtures/brief.json", "--mode", "mock", "--runs-dir", runsDir, "--json"]);
+  const runId = JSON.parse(s.stdout).runId as string;
+  const res = await runCli(["export", runId, "--out", outDir, "--runs-dir", runsDir]);
+  assert.equal(res.code, 1);
+  assert.ok(res.stderr.includes("chưa có lần duyệt cuối"));
+});
