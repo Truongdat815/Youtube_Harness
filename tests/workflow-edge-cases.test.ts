@@ -38,3 +38,10 @@ test("approveOutline rejects wrong outline version", async () => {
   const s1 = await workflow.start({ brief, mode: "mock" });
   await assert.rejects(() => workflow.approveOutline(s1.runId, 99), /Sai phiên bản dàn ý/);
 });
+
+test("reviseOutline and reviseDraft reject empty revision notes", async () => {
+  const { workflow, brief } = setup();
+  const s1 = await workflow.start({ brief, mode: "mock" });
+  await assert.rejects(() => workflow.reviseOutline(s1.runId, "   "), /ghi chú chỉnh sửa/);
+  await assert.rejects(() => workflow.reviseDraft(s1.runId, ""), /ghi chú chỉnh sửa/);
+});
