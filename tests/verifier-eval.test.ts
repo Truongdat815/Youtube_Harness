@@ -40,3 +40,27 @@ test("scoreVerifierOutput reports 0 missed claims and 0 false-positive supports 
   assert.equal(report.totalNonSupportPairs, 3);
   assert.equal(report.errorCases.length, 0);
 });
+
+test("scoreVerifierOutput counts missed title-only claim", () => {
+  const report = scoreVerifierOutput(
+    DATASET,
+    {
+      claims: [
+        {
+          claimId: "P2",
+          location: "scenes.S02.narration",
+          text: "Các phân tử không khí tán xạ ánh sáng bước sóng ngắn hiệu quả hơn nhiều so với ánh sáng đỏ bước sóng dài.",
+          kind: "fact",
+        },
+      ],
+      evidenceLinks: [
+        { claimId: "P2", passageId: "BP05", verdict: "supports" },
+        { claimId: "P2", passageId: "BP06", verdict: "supports" },
+      ],
+    },
+    { modelName: "deepseek-chat", providerName: "deepseek" },
+  );
+  assert.equal(report.missedClaimsCount, 1);
+  assert.equal(report.missedClaimsRate, 0.5);
+  assert.ok(report.errorCases.some((e) => e.type === "missed_claim" && e.location === "title"));
+});
