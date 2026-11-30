@@ -32,3 +32,14 @@ export function tokenizeByWhitespace(input: string): string[] {
   if (!normalized) return [];
   return normalized.split(" ").filter(Boolean);
 }
+
+export function buildShingles(tokens: string[], shingleSize = 5): Set<string> {
+  const shingles = new Set<string>();
+  if (tokens.length < shingleSize || shingleSize <= 0) {
+    return shingles;
+  }
+  for (let i = 0; i <= tokens.length - shingleSize; i += 1) {
+    shingles.add(tokens.slice(i, i + shingleSize).join(" "));
+  }
+  return shingles;
+}
