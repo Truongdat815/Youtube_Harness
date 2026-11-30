@@ -55,3 +55,15 @@ test("loadConfig accepts DEEPSEEK_API_KEY and TAVILY_API_KEY fallback names", ()
   assert.equal(cfg.modelApiKey, "ds-key");
   assert.equal(cfg.searchApiKey, "tv-key");
 });
+
+test("loadConfig strips trailing slashes from base URLs", () => {
+  const cfg = loadConfig({
+    envFilePath: path.join(os.tmpdir(), "missing.env"),
+    env: {
+      MODEL_BASE_URL: "https://api.deepseek.com/v1///",
+      GEMINI_BASE_URL: "https://generativelanguage.googleapis.com/v1beta/",
+    },
+  });
+  assert.equal(cfg.modelBaseUrl, "https://api.deepseek.com/v1");
+  assert.equal(cfg.geminiBaseUrl, "https://generativelanguage.googleapis.com/v1beta");
+});
