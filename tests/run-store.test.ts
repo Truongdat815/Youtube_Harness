@@ -30,3 +30,8 @@ test("createRun persists valid INITIALIZED snapshot", () => {
   assert.equal(store.exists("run-001"), true);
   assert.equal(store.load("run-001").runId, "run-001");
 });
+
+test("load throws descriptive Vietnamese error for missing runId", () => {
+  const store = makeTempStore();
+  assert.throws(() => store.load("missing-id"), /Không tìm thấy phiên/);
+});
