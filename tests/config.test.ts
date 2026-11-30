@@ -67,3 +67,12 @@ test("loadConfig strips trailing slashes from base URLs", () => {
   assert.equal(cfg.modelBaseUrl, "https://api.deepseek.com/v1");
   assert.equal(cfg.geminiBaseUrl, "https://generativelanguage.googleapis.com/v1beta");
 });
+
+test("loadConfig falls back to default timeouts when env values are invalid", () => {
+  const cfg = loadConfig({
+    envFilePath: path.join(os.tmpdir(), "missing.env"),
+    env: { MODEL_TIMEOUT_MS: "not-a-number", SEARCH_TIMEOUT_MS: "-10" },
+  });
+  assert.equal(cfg.modelTimeoutMs, 45_000);
+  assert.equal(cfg.searchTimeoutMs, 15_000);
+});
