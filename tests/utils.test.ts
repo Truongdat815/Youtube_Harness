@@ -71,3 +71,8 @@ test("splitParagraphs splits blank-line separated paragraphs", () => {
   assert.equal(paras.length, 3);
   assert.equal(paras[0], "Đoạn một cùng đoạn.");
 });
+
+test("sha256Short is deterministic with requested length", () => {
+  assert.equal(sha256Short("hello", 12), sha256Short("hello", 12));
+  assert.equal(sha256Short("hello", 12).length, 12);
+});
