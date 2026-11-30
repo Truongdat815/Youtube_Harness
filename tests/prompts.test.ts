@@ -31,3 +31,16 @@ test("buildBriefQuestionPrompt includes brief data and version tag", () => {
   assert.ok(p.user.includes(BRIEF.topic));
   assert.equal(p.promptVersion, "brief-v1.0");
 });
+
+test("buildOutlinePrompt includes revisionNote and wrapped source passages", () => {
+  const p = buildOutlinePrompt({
+    brief: BRIEF,
+    sources: [{ sourceId: "SRC01", title: "NASA", originId: "o1", visibility: "public" }],
+    passages: [{ passageId: "P01", sourceId: "SRC01", text: "Rayleigh scattering" }],
+    nextVersion: 2,
+    revisionNote: "Thêm ví dụ hoàng hôn",
+  });
+  assert.ok(p.user.includes("Phiên bản dàn ý cần tạo: 2"));
+  assert.ok(p.user.includes("Thêm ví dụ hoàng hôn"));
+  assert.ok(p.user.includes("[P01 | source=SRC01 | visibility=public]"));
+});
