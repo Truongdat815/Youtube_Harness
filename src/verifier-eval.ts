@@ -176,3 +176,49 @@ export function scoreVerifierOutput(
     errorCases,
   };
 }
+
+export async function runVerifierBenchmark(
+  dataset: VerifierBenchmarkDataset,
+  modelAdapter: ModelAdapter,
+): Promise<VerifierEvalReport> {
+  const raw = await modelAdapter.generate("verifier", {
+    brief: dataset.brief,
+    draft: dataset.draft,
+    sources: dataset.sources,
+    passages: dataset.passages,
+  });
+  const parsed = VerifierModelOutputSchema.parse(raw);
+  return scoreVerifierOutput(dataset, parsed, {
+    modelName: modelAdapter.modelName,
+    providerName: modelAdapter.providerName,
+    promptVersion: PROMPT_VERSIONS.verifier,
+  });
+}
+
+export function renderVerifierEvalMarkdown(report: VerifierEvalReport): string {
+  const lines = [
+    `# Báo cáo đánh giá Verifier (${report.datasetName})`,
+    "",
+    `- **Provider / Model:** ${report.providerName} / \`${report.modelName}\``,
+    `- **Prompt version:** \`${report.promptVersion}\``,
+    `- **Thời điểm chấm:** ${report.evaluatedAt}`,
+    `- **Phát biểu bị bỏ sót:** ${report.missedClaimsCount} / ${report.totalExpectedClaims} (${(report.missedClaimsRate * 100).toFixed(1)}%)`,
+    `- **Cặp gắn nhầm \`supports\`:** ${report.falsePositiveSupportsCount} / ${report.totalNonSupportPairs} (${(report.falsePositiveSupportsRate * 100).toFixed(1)}%)`,
+    `- **Khớp chính xác nhãn:** ${report.exactVerdictMatches} / ${report.totalExpectedPairs}`,
+    "",
+    "## Chi tiết các ca sai",
+    "",
+  ];
+
+  if (report.errorCases.length === 0) {
+    lines.push("Không có ca sai nào trên bộ benchmark.");
+  } else {
+    for (const err of report.errorCases) {
+      lines.push(
+        `- **${err.type}** | \`${err.expectedClaimId}\` (${err.location})${err.passageId ? ` × \`${err.passageId}\`` : ""}: kỳ vọng \`${err.expectedVerdict ?? "present"}\`, nhận \`${err.predictedVerdict ?? "missing"}\` — "${err.expectedText}"`,
+      );
+    }
+  }
+
+  return lines.join("\n") + "\n";
+}
