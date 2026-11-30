@@ -24,6 +24,8 @@ import {
   renderBaselineComparisonMarkdown,
   summarizeReviewReport,
 } from "../benchmark-compare.ts";
+import { formatDoctorReport, runDoctorDiagnostics } from "../doctor.ts";
+import { formatRunListTable, formatRunVersionHistory, listRunSummaries } from "../history.ts";
 import { ScriptHarnessWorkflow } from "../workflow.ts";
 import {
   getBooleanFlag,
