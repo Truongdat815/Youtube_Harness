@@ -1,0 +1,21 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { MockModelAdapter, type MockModelOptions } from "../src/adapters/model.ts";
+import { MockSearchAdapter } from "../src/adapters/search.ts";
+import { CreatorBriefSchema } from "../src/contracts.ts";
+import { RunStore } from "../src/run-store.ts";
+import { readJsonFile } from "../src/utils/fs.ts";
+import { ScriptHarnessWorkflow } from "../src/workflow.ts";
+
+function setup(modelOptions?: MockModelOptions) {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "wf-edge-"));
+  const store = new RunStore(runsDir);
+  const model = new MockModelAdapter(modelOptions);
+  const search = new MockSearchAdapter();
+  const workflow = new ScriptHarnessWorkflow({ store, model, search, baseDir: process.cwd() });
+  const brief = CreatorBriefSchema.parse(readJsonFile("fixtures/brief-no-history.json"));
+  return { workflow, model, store, brief };
+}
