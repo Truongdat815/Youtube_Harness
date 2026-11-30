@@ -70,3 +70,22 @@ test("buildWriterPrompt appends targeted technical errors during auto-repair rou
   assert.ok(p.user.includes("SỬA LỖI KỸ THUẬT"));
   assert.ok(p.user.includes("E09"));
 });
+
+test("buildVerifierPrompt requires verifying title, description, and strict supports vs partial", () => {
+  const p = buildVerifierPrompt({
+    brief: BRIEF,
+    draft: {
+      version: 1,
+      outlineVersion: 1,
+      title: "Tiêu đề có 92%",
+      description: "Mô tả",
+      scenes: [],
+    },
+    sources: [],
+    passages: [],
+  });
+  assert.ok(p.system.includes("title"));
+  assert.ok(p.system.includes("partial"));
+  assert.ok(p.system.includes("conflicts"));
+  assert.ok(p.user.includes("Tiêu đề có 92%"));
+});
