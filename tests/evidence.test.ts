@@ -52,3 +52,12 @@ const PASSAGES: Passage[] = [
   { passageId: "P04", sourceId: "SRC04", text: "Chụp ảnh bầu trời đẹp lúc sáng." },
   { passageId: "IP01", sourceId: "INT01", text: "Ghi chú riêng của creator." },
 ];
+
+test("resolveDraftLocationText resolves title, description, and scene narrations", () => {
+  assert.equal(resolveDraftLocationText(DRAFT, "title").text, DRAFT.title);
+  assert.equal(resolveDraftLocationText(DRAFT, "description").text, DRAFT.description);
+  assert.equal(resolveDraftLocationText(DRAFT, "scenes.S02.narration").found, true);
+  assert.equal(resolveDraftLocationText(DRAFT, "scenes.S99.narration").found, false);
+  assert.equal(formatHumanLocation("title"), "Tiêu đề (title)");
+  assert.equal(formatHumanLocation("scenes.S02.narration"), "Cảnh S02");
+});
