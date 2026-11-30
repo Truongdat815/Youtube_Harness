@@ -43,3 +43,8 @@ test("containsNormalizedQuote matches Vietnamese quote across NFD and quote diff
   assert.equal(containsNormalizedQuote(haystack, "ánh sáng bước sóng ngắn bị tán xạ mạnh hơn".normalize("NFD")), true);
   assert.equal(containsNormalizedQuote(haystack, needle), false);
 });
+
+test("normalizeForSimilarity strips punctuation and lowercases Vietnamese", () => {
+  assert.equal(collapseWhitespace("  a\n\t  b  "), "a b");
+  assert.equal(normalizeForSimilarity("Xin chào, Trái Đất! (100%)"), "xin chào trái đất 100");
+});
