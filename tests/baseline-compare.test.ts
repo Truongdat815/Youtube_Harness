@@ -63,3 +63,16 @@ test("buildBaselineComparison calculates reductions in unverified claims and sim
   assert.equal(cmp.delta.similarityFlagsReduced, 1);
   assert.ok(renderBaselineComparisonMarkdown(cmp).includes("So sánh Viết trực tiếp"));
 });
+
+test("CLI compare-baseline generates Markdown and JSON comparison artifacts in mock mode", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cmp-runs-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "cmp-out-"));
+  const out: string[] = [];
+  const code = await executeCli(
+    ["compare-baseline", "--brief", "fixtures/brief.json", "--mode", "mock", "--runs-dir", runsDir, "--out", outDir],
+    { stdout: (t) => out.push(t), stderr: () => {} },
+  );
+  assert.equal(code, 0);
+  assert.equal(fs.existsSync(path.join(outDir, "comparison-mock.md")), true);
+  assert.equal(fs.existsSync(path.join(outDir, "comparison-mock.json")), true);
+});
