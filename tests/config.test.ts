@@ -73,7 +73,7 @@ test("loadConfig falls back to default timeouts when env values are invalid", ()
     envFilePath: path.join(os.tmpdir(), "missing.env"),
     env: { MODEL_TIMEOUT_MS: "not-a-number", SEARCH_TIMEOUT_MS: "-10" },
   });
-  assert.equal(cfg.modelTimeoutMs, 45_000);
+  assert.equal(cfg.modelTimeoutMs, 180_000);
   assert.equal(cfg.searchTimeoutMs, 15_000);
 });
 

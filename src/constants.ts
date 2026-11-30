@@ -21,7 +21,7 @@ export const BRIEF_ANGLE_QUESTIONS = [
 export const DEFAULT_API_SETTINGS = {
   modelName: "deepseek-chat",
   modelBaseUrl: "https://api.deepseek.com/v1",
-  modelTimeoutMs: 45_000,
+  modelTimeoutMs: 180_000,
   searchBaseUrl: "https://api.tavily.com/search",
   searchTimeoutMs: 15_000,
   geminiImageModel: "gemini-2.5-flash-image",
