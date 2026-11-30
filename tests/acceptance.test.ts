@@ -91,3 +91,13 @@ test("Acceptance 04: Claim không có bằng chứng và nguồn mâu thuẫn hi
   assert.ok(rayleigh.conflictingPassageIds.includes("P07"));
   assert.ok(s3.report!.warnings.some((w) => w.category === "conflicting_evidence"));
 });
+
+test("Acceptance 05: Search timeout thử lại 1 lần rồi hiện searchStatus=incomplete nếu vẫn lỗi", async () => {
+  const { workflow } = createTestHarness({
+    searchOptions: { alwaysFailQueries: ["Vì sao bầu trời có màu xanh?"] },
+  });
+  const snap = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  assert.equal(snap.searchStatus, "incomplete");
+  assert.equal(snap.searchLogs[0].attempts, 2);
+  assert.equal(snap.searchLogs[0].succeeded, false);
+});
