@@ -206,3 +206,9 @@ test("TavilySearchAdapter surfaces HTTP 401 and AbortError timeouts clearly", as
   );
   await assert.rejects(() => timeoutAdapter.search("slow"), /vượt quá thời gian chờ/);
 });
+
+test("loadSourcesInputFile validates and deduplicates fixtures/sources-conflict.json", () => {
+  const loaded = loadSourcesInputFile("fixtures/sources-conflict.json");
+  assert.ok(loaded.sources.length >= 6);
+  assert.ok(loaded.passages.some((p) => p.passageId === "P07"));
+});
