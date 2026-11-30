@@ -198,3 +198,52 @@ test("Acceptance 09: Thiếu quyết định cảnh báo thì chặn duyệt; cr
   assert.equal(fs.existsSync(result.files.evidence), true);
   assert.ok(fs.readFileSync(result.files.evidence, "utf8").includes("Creator chấp nhận giữ tiêu đề"));
 });
+
+test("Acceptance 10: Đổi nguồn sau khi đã duyệt draft v2/report v1 -> giữ draft v2, sinh report mới, chặn export cũ", async () => {
+  const { workflow, outDir } = createTestHarness({
+    modelOptions: { includeUnsupportedTitleStat: false, includeDuplicateParagraph: false },
+  });
+  const s1 = await workflow.start({ brief: loadFixtureBrief("fixtures/brief-no-history.json"), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  // Revise to draft v2
+  const s3 = await workflow.reviseDraft(s1.runId, "Cập nhật lời thoại ngắn gọn hơn");
+  assert.equal(s3.draft!.version, 2);
+  const approvedReportVersion = s3.report!.reportVersion;
+
+  workflow.approveFinal({
+    runId: s1.runId,
+    draftVersion: 2,
+    reportVersion: approvedReportVersion,
+    decisions: [],
+  });
+
+  // Recheck with conflicting sources -> keeps draft v2, creates new report version, clears old approval
+  const conflictSources = loadSourcesInputFile("fixtures/sources-conflict.json");
+  const s4 = await workflow.recheck(s1.runId, conflictSources);
+  assert.equal(s4.draft!.version, 2);
+  assert.equal(s4.report!.reportVersion, approvedReportVersion + 1);
+  assert.equal(s4.finalApproval, undefined);
+  assert.ok(s4.report!.warnings.some((w) => w.category === "conflicting_evidence"));
+
+  // Old approval is invalidated -> export MUST fail
+  await assert.rejects(() => workflow.export(s1.runId, outDir), /chưa có lần duyệt cuối hợp lệ/);
+
+  // Approve new version pair (draft v2 / new reportVersion) with conflict decision -> export succeeds
+  const decisions = s4.report!.warnings.map((w) => ({
+    warningId: w.warningId,
+    action: "keep" as const,
+    reason: "Đã kiểm tra nguồn mâu thuẫn là bài diễn đàn không chuẩn xác, giữ giải thích NASA/NOAA.",
+  }));
+  workflow.approveFinal({
+    runId: s1.runId,
+    draftVersion: 2,
+    reportVersion: s4.report!.reportVersion,
+    decisions,
+  });
+  const { result } = await workflow.export(s1.runId, outDir);
+  const runReport = readJsonFile<{ versions: { draftVersion: number; reportVersion: number } }>(
+    result.files.runReport,
+  );
+  assert.equal(runReport.versions.draftVersion, 2);
+  assert.equal(runReport.versions.reportVersion, s4.report!.reportVersion);
+});
