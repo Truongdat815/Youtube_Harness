@@ -32,3 +32,10 @@ test("parseCliArgs parses commands, positionals, value flags, and booleans", () 
   assert.equal(parsed.flags["report-version"], "3");
   assert.equal(parsed.flags.json, true);
 });
+
+test("CLI --help displays all supported commands and exits 0", async () => {
+  const res = await runCli(["--help"]);
+  assert.equal(res.code, 0);
+  assert.ok(res.stdout.includes("generate-images"));
+  assert.ok(res.stdout.includes("eval-verifier"));
+});
