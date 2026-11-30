@@ -107,3 +107,62 @@ export class MockModelAdapter implements ModelAdapter {
       ],
     };
   }
+
+  private mockOutline(input: Record<string, unknown>): Outline {
+    const brief = input.brief as CreatorBrief;
+    const passages = (input.passages as Passage[]) ?? [];
+    const nextVersion = Number(input.nextVersion ?? 1);
+    const revisionNote = input.revisionNote as string | undefined;
+    const p1 = passages[0]?.passageId ? [passages[0].passageId] : [];
+    const p12 = passages.slice(0, 2).map((p) => p.passageId);
+    const p4 = passages[3]?.passageId ? [passages[3].passageId] : p1;
+    const p5 = passages[4]?.passageId ? [passages[4].passageId] : p1;
+
+    return {
+      version: nextVersion,
+      estimatedMinutes: brief.targetMinutes,
+      revisionNote,
+      scenes: [
+        {
+          sceneId: "S01",
+          purpose: "Mở đầu bằng câu hỏi gần gũi và góc nhìn của creator",
+          keyPoints: [
+            `Đặt câu hỏi mở đầu cho chủ đề: ${brief.topic}`,
+            `Giới thiệu góc nhìn creator: ${brief.creatorAngle || "Giải thích trực quan không công thức rối"}`,
+          ],
+          seconds: 40,
+          passageIds: p1,
+        },
+        {
+          sceneId: "S02",
+          purpose: "Giải thích cơ chế tán xạ Rayleigh bằng ánh sáng và khí quyển",
+          keyPoints: [
+            "Ánh sáng mặt trời gồm nhiều bước sóng màu khác nhau",
+            "Phân tử không khí tán xạ ánh sáng xanh bước sóng ngắn hiệu quả hơn ánh sáng đỏ",
+          ],
+          seconds: 90,
+          passageIds: p12,
+        },
+        {
+          sceneId: "S03",
+          purpose: "Giải đáp vì sao bầu trời không có màu tím và đổi màu lúc hoàng hôn",
+          keyPoints: [
+            "Mắt người nhạy với xanh lam hơn ánh sáng tím",
+            "Hoàng hôn có đường đi khí quyển dài hơn nên còn lại màu đỏ cam",
+          ],
+          seconds: 85,
+          passageIds: [...new Set([...p4, ...p5])],
+        },
+        {
+          sceneId: "S04",
+          purpose: "Tổng kết và liên hệ thực tế theo trải nghiệm của creator",
+          keyPoints: [
+            "Tóm tắt 30 giây dễ nhớ cho khán giả",
+            "Kêu gọi khán giả quan sát bầu trời lúc trưa và chiều tối",
+          ],
+          seconds: 45,
+          passageIds: p1,
+        },
+      ],
+    };
+  }
