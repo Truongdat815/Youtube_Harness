@@ -89,3 +89,20 @@ test("Verifier technical quote mismatch retries and succeeds when second attempt
   assert.equal(s2.status, "AWAITING_FINAL_APPROVAL");
   assert.equal(s2.report!.repairCount, 1);
 });
+
+test("Persistent invalid Verifier output enters NEEDS_REPAIR after 2 repair rounds", async () => {
+  const { workflow, brief } = setup({
+    includeUnsupportedTitleStat: false,
+    customHandler: (role) => {
+      if (role === "verifier") {
+        return { invalidField: "not-valid-verifier-schema" };
+      }
+      return undefined;
+    },
+  });
+  const s1 = await workflow.start({ brief, mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  assert.equal(s2.status, "NEEDS_REPAIR");
+  assert.equal(s2.report!.repairCount, 2);
+  assert.ok(s2.report!.errors.some((e) => e.code === "SCHEMA_INVALID"));
+});
