@@ -39,3 +39,31 @@ export const VerifierBenchmarkDatasetSchema = z.object({
   expectedLinks: z.array(ExpectedLinkLabelSchema).min(1),
 });
 export type VerifierBenchmarkDataset = z.infer<typeof VerifierBenchmarkDatasetSchema>;
+
+export interface VerifierEvalErrorCase {
+  type: "missed_claim" | "false_positive_supports" | "verdict_mismatch";
+  expectedClaimId: string;
+  location: string;
+  expectedText: string;
+  passageId?: string;
+  expectedVerdict?: string;
+  predictedVerdict?: string;
+}
+
+export interface VerifierEvalReport {
+  datasetName: string;
+  modelName: string;
+  providerName: string;
+  promptVersion: string;
+  evaluatedAt: string;
+  totalExpectedClaims: number;
+  matchedClaims: number;
+  missedClaimsCount: number;
+  missedClaimsRate: number;
+  totalNonSupportPairs: number;
+  falsePositiveSupportsCount: number;
+  falsePositiveSupportsRate: number;
+  exactVerdictMatches: number;
+  totalExpectedPairs: number;
+  errorCases: VerifierEvalErrorCase[];
+}
