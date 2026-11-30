@@ -123,3 +123,24 @@ export class ScriptHarnessWorkflow {
     }
     return snapshot;
   }
+
+  async reviseOutline(runId: string, note: string): Promise<RunSnapshot> {
+    let snapshot = this.deps.store.load(runId);
+    const trimmed = note.trim();
+    if (!trimmed) {
+      throw new Error("Cần cung cấp ghi chú chỉnh sửa (--note) cho dàn ý.");
+    }
+
+    snapshot = invalidateFinalApproval(this.deps.store, snapshot, "Creator yêu cầu sửa dàn ý");
+    this.deps.store.startNewBudgetCycle(snapshot, `Sửa dàn ý: ${trimmed}`);
+    snapshot = transitionRunStatus(
+      this.deps.store,
+      snapshot,
+      "GENERATING_OUTLINE",
+      "outline_revision_requested",
+      `Yêu cầu sửa dàn ý: ${trimmed}`,
+      { note: trimmed },
+    );
+
+    return runOutlineGenerationStep(this.deps, snapshot, trimmed);
+  }
