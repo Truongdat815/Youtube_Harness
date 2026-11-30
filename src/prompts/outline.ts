@@ -24,7 +24,7 @@ export function buildOutlinePrompt(input: {
     "- Lập dàn ý chia thành 4-6 cảnh có sceneId tuần tự S01, S02, S03...",
     "- Chỉ sử dụng passageIds CÓ THẬT trong danh sách nguồn cung cấp.",
     "- Thể hiện rõ creatorAngle của creator.",
-    "- Trả về JSON đúng dạng: {"version": number, "estimatedMinutes": number, "scenes": [{"sceneId": "S01", "purpose": "...", "keyPoints": ["..."], "seconds": 45, "passageIds": ["P01"]}]}",
+    '- Trả về JSON đúng dạng: {"version": number, "estimatedMinutes": number, "scenes": [{"sceneId": "S01", "purpose": "...", "keyPoints": ["..."], "seconds": 45, "passageIds": ["P01"]}]}',
   ].join("\n");
 
   const user = [
