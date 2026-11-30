@@ -45,3 +45,21 @@ node scripts/demo-mock.mjs
    ```bash
    npm run eval:verifier -- --mode live --out output/verifier-eval
    ```
+
+## Danh sách lệnh CLI (`script-harness`)
+
+| Lệnh | Mục đích |
+|---|---|
+| `start --brief <file> --mode mock\|live` | Khởi tạo phiên, kiểm tra brief, thu thập nguồn và lập dàn ý |
+| `chat --mode mock\|live --out <brief.json>` | Trò chuyện với DeepSeek Harness để tạo `CreatorBrief` |
+| `show <run-id>` | Hiển thị dàn ý, bản nháp, bảng bằng chứng, cảnh báo và lỗi |
+| `answer <run-id> --angle "..."` | Bổ sung góc nhìn creator khi phiên dừng ở `AWAITING_BRIEF_ANGLE` |
+| `approve <run-id> outline --version <n>` | Duyệt dàn ý phiên bản `<n>` để chạy Writer + Verifier |
+| `revise <run-id> outline\|draft --note "..."` | Yêu cầu sửa dàn ý hoặc bản nháp (hủy duyệt cuối cũ) |
+| `resume <run-id>` | Tiếp tục từ snapshot hoàn tất gần nhất mà không gọi lặp Writer |
+| `recheck <run-id> --sources <sources.json>` | Kiểm chứng lại bản nháp hiện tại trên bộ nguồn mới |
+| `approve <run-id> final --draft-version <d> --report-version <r> --decisions <file>` | Duyệt cuối đúng cặp phiên bản và đủ quyết định cảnh báo |
+| `export <run-id> --out <dir> [--with-images]` | Xuất đủ 4 file: `script.md`, `evidence.md`, `youtube-metadata.md`, `run-report.json` |
+| `generate-images <run-id> --out <dir> --mode mock\|live` | Tạo ảnh storyboard cho từng cảnh bằng Gemini API |
+| `eval-verifier --mode mock\|live` | Chấm Verifier trên bộ nhãn chuẩn do người gán |
+| `compare-baseline --brief <file> --mode mock\|live` | So sánh viết trực tiếp vs sau Harness trên cùng brief và nguồn |
