@@ -29,3 +29,12 @@ export const DEFAULT_API_SETTINGS = {
   geminiTimeoutMs: 60_000,
   runsDir: "runs",
 } as const;
+
+export const PROMPT_VERSIONS = {
+  brief: "brief-v1.0",
+  outline: "outline-v1.0",
+  writer: "writer-v1.0",
+  verifier: "verifier-v1.0",
+  visual: "visual-v1.0",
+  chat: "chat-v1.0",
+} as const;
