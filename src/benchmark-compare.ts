@@ -50,3 +50,45 @@ export function summarizeReviewReport(label: string, report: ReviewReport): Side
     repairCount: report.repairCount,
   };
 }
+
+export async function evaluateDraftDirectSnapshot(input: {
+  label: string;
+  brief: CreatorBrief;
+  draft: DraftBundle;
+  sources: Source[];
+  passages: Passage[];
+  model: ModelAdapter;
+  baseDir?: string;
+}): Promise<SideRunMetrics> {
+  const raw = await input.model.generate("verifier", {
+    brief: input.brief,
+    draft: input.draft,
+    sources: input.sources,
+    passages: input.passages,
+  });
+  const validated = validateVerifierSchemaAndRefs(raw, input.draft, input.sources, input.passages);
+  const assessments = validated.output
+    ? assessAllClaims(
+        validated.output.claims,
+        validated.output.evidenceLinks,
+        input.sources,
+        input.passages,
+      )
+    : [];
+  const prevScripts = loadPreviousScripts(input.brief.previousScripts ?? [], input.baseDir);
+  const sim = checkDraftAgainstPreviousScripts(input.draft, prevScripts);
+
+  return summarizeReviewReport(input.label, {
+    reportVersion: 1,
+    draftVersion: input.draft.version,
+    searchStatus: "complete",
+    claims: validated.output?.claims ?? [],
+    evidenceLinks: validated.output?.evidenceLinks ?? [],
+    assessments,
+    similarityFlags: sim.flags,
+    warnings: [],
+    errors: validated.errors,
+    repairCount: 0,
+    createdAt: new Date().toISOString(),
+  });
+}
