@@ -21,3 +21,15 @@ export const FinalApprovalRecordSchema = z.object({
   decisions: z.array(ReviewDecisionSchema),
 });
 export type FinalApprovalRecord = z.infer<typeof FinalApprovalRecordSchema>;
+
+export const BudgetStateSchema = z.object({
+  cycleId: z.number().int().positive(),
+  maxModelCalls: z.number().int().positive(),
+  usedModelCalls: z.number().int().min(0),
+  totalModelCalls: z.number().int().min(0),
+  writerCalls: z.number().int().min(0),
+  verifierCalls: z.number().int().min(0),
+  outlineCalls: z.number().int().min(0),
+  briefCalls: z.number().int().min(0),
+});
+export type BudgetState = z.infer<typeof BudgetStateSchema>;
