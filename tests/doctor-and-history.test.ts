@@ -22,3 +22,13 @@ async function runCli(argv: string[]) {
   });
   return { code, stdout: out.join("\n"), stderr: err.join("\n") };
 }
+
+test("maskSecretStatus masks real secrets and flags placeholders", () => {
+  const secret = "sk-super-secret-value-99999";
+  const masked = maskSecretStatus(secret);
+  assert.equal(masked.includes("super-secret"), false);
+  assert.ok(masked.includes("Đã cấu hình"));
+  assert.equal(isConfiguredSecret(secret), true);
+  assert.equal(isConfiguredSecret("your_deepseek_api_key_here"), false);
+  assert.equal(isConfiguredSecret(""), false);
+});
