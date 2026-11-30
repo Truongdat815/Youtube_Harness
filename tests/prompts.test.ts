@@ -1,0 +1,17 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { CreatorBriefSchema } from "../src/contracts.ts";
+import { buildBriefQuestionPrompt } from "../src/prompts/brief.ts";
+import { buildChatBriefPrompt } from "../src/prompts/chat.ts";
+import { UNTRUSTED_SOURCE_GUARD, wrapUntrustedPassages } from "../src/prompts/guard.ts";
+import { buildOutlinePrompt } from "../src/prompts/outline.ts";
+import { buildVerifierPrompt } from "../src/prompts/verifier.ts";
+import { buildGeminiVisualPrompt } from "../src/prompts/visual.ts";
+import { buildWriterPrompt } from "../src/prompts/writer.ts";
+
+const BRIEF = CreatorBriefSchema.parse({
+  topic: "Vì sao bầu trời có màu xanh?",
+  audience: "Học sinh",
+  targetMinutes: 5,
+  creatorAngle: "Giải thích bằng hình ảnh",
+});
