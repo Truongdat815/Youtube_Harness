@@ -29,3 +29,9 @@ export const SearchQueryLogSchema = z.object({
   errorMessage: z.string().optional(),
 });
 export type SearchQueryLog = z.infer<typeof SearchQueryLogSchema>;
+
+export const SourcesInputFileSchema = z.object({
+  sources: z.array(SourceSchema),
+  passages: z.array(PassageSchema),
+});
+export type SourcesInputFile = z.infer<typeof SourcesInputFileSchema>;
