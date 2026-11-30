@@ -63,3 +63,15 @@ test("recordModelCallBeforeSend refuses calls once maxModelCalls is reached", ()
   assert.equal(store.recordModelCallBeforeSend(snap, "verifier"), false);
   assert.equal(store.load("run-cap").budget.usedModelCalls, 1);
 });
+
+test("startNewBudgetCycle increments cycleId and preserves totalModelCalls", () => {
+  const store = makeTempStore();
+  const snap = store.createRun({ brief: SAMPLE_BRIEF, mode: "mock", runId: "run-cyc", maxModelCalls: 2 });
+  store.recordModelCallBeforeSend(snap, "writer");
+  store.recordModelCallBeforeSend(snap, "verifier");
+  store.startNewBudgetCycle(snap, "Creator revise");
+  const reloaded = store.load("run-cyc");
+  assert.equal(reloaded.budget.cycleId, 2);
+  assert.equal(reloaded.budget.usedModelCalls, 0);
+  assert.equal(reloaded.budget.totalModelCalls, 2);
+});
