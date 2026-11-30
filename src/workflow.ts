@@ -29,3 +29,26 @@ export class ScriptHarnessWorkflow {
   constructor(deps: WorkflowDependencies) {
     this.deps = deps;
   }
+
+  async start(input: {
+    brief: CreatorBrief;
+    mode: RunMode;
+    runId?: string;
+  }): Promise<RunSnapshot> {
+    const validatedBrief = CreatorBriefSchema.parse(input.brief);
+    let snapshot = this.deps.store.createRun({
+      brief: validatedBrief,
+      mode: input.mode,
+      runId: input.runId,
+      maxModelCalls: this.deps.maxModelCallsPerCycle,
+    });
+
+    snapshot = await runBriefCheckStep(this.deps, snapshot);
+    if (snapshot.status === "COLLECTING_SOURCES") {
+      snapshot = await runSourceCollectionStep(this.deps, snapshot);
+    }
+    if (snapshot.status === "GENERATING_OUTLINE") {
+      snapshot = await runOutlineGenerationStep(this.deps, snapshot);
+    }
+    return snapshot;
+  }
