@@ -101,3 +101,15 @@ test("Acceptance 05: Search timeout thử lại 1 lần rồi hiện searchStatu
   assert.equal(snap.searchLogs[0].attempts, 2);
   assert.equal(snap.searchLogs[0].succeeded, false);
 });
+
+test("Acceptance 06: Tiêu đề có số liệu thiếu nguồn xuất hiện trong bảng bằng chứng với vị trí title", async () => {
+  const { workflow } = createTestHarness({
+    modelOptions: { includeUnsupportedTitleStat: true },
+  });
+  const s1 = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  const titleClaim = s2.report!.assessments.find((a) => a.location === "title");
+  assert.ok(titleClaim);
+  assert.match(titleClaim.text, /92%/);
+  assert.equal(titleClaim.evidenceLevel, "no_source_found");
+});
