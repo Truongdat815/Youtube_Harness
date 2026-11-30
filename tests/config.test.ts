@@ -16,3 +16,9 @@ test("parseDotEnv skips comments and blank lines", () => {
   assert.equal(parsed.MODEL_NAME, "deepseek-chat");
   assert.equal(Object.keys(parsed).length, 2);
 });
+
+test("parseDotEnv strips surrounding quotes", () => {
+  const parsed = parseDotEnv('MODEL_API_KEY="sk-quoted"\nSEARCH_API_KEY=\'tvly-single\'');
+  assert.equal(parsed.MODEL_API_KEY, "sk-quoted");
+  assert.equal(parsed.SEARCH_API_KEY, "tvly-single");
+});
