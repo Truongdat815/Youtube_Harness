@@ -28,3 +28,22 @@ export const VerifierModelOutputSchema = z.object({
   evidenceLinks: z.array(EvidenceLinkSchema),
 });
 export type VerifierModelOutput = z.infer<typeof VerifierModelOutputSchema>;
+
+export const ClaimAssessmentSchema = z.object({
+  claimId: z.string().min(1),
+  location: z.string().min(1),
+  text: z.string().min(1),
+  kind: ClaimKindSchema,
+  evidenceLevel: EvidenceLevelSchema,
+  evidenceLabel: z.string().min(1),
+  supportingOriginCount: z.number().int().min(0),
+  supportingOriginIds: z.array(z.string()),
+  supportingPassageIds: z.array(z.string()),
+  supportingSourceIds: z.array(z.string()),
+  conflictingPassageIds: z.array(z.string()),
+  hasConflict: z.boolean(),
+  internalOnly: z.boolean(),
+  hasUnknownOrigin: z.boolean(),
+  briefAttribution: z.string().optional(),
+});
+export type ClaimAssessment = z.infer<typeof ClaimAssessmentSchema>;
