@@ -21,3 +21,8 @@ export function formatPassageId(indexOneBased: number, prefix = "P"): string {
 export function formatClaimId(indexOneBased: number): string {
   return `C${String(indexOneBased).padStart(2, "0")}`;
 }
+
+export function makeWarningId(category: string, key: string): string {
+  const cleanKey = key.replace(/[^a-zA-Z0-9._:-]+/g, "_");
+  return `W:${category}:${cleanKey}`;
+}
