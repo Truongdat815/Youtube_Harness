@@ -215,3 +215,13 @@ export function deduplicateSourcesAndOrigins(
 
   return { sources: enrichedSources, passages: enrichedPassages };
 }
+
+export function loadSourcesInputFile(filePath: string, baseDir = process.cwd()): SourcesInputFile {
+  const resolved = resolveInputFilePath(filePath, baseDir);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`Không tìm thấy file nguồn: ${filePath}`);
+  }
+  const raw = readJsonFile(resolved);
+  const parsed = SourcesInputFileSchema.parse(raw);
+  return deduplicateSourcesAndOrigins(parsed.sources, parsed.passages);
+}
