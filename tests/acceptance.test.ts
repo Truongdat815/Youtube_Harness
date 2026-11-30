@@ -49,3 +49,12 @@ test("Acceptance 01: Thiếu góc nhìn creator -> hỏi thêm và chưa gọi W
   assert.ok((snap.briefCheck?.questions.length ?? 0) >= 2);
   assert.equal(model.getCallCount("writer"), 0);
 });
+
+test("Acceptance 02: Creator chưa duyệt dàn ý -> phiên dừng ở AWAITING_OUTLINE_APPROVAL", async () => {
+  const { workflow, model } = createTestHarness();
+  const snap = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  assert.equal(snap.status, "AWAITING_OUTLINE_APPROVAL");
+  assert.equal(snap.outline?.version, 1);
+  assert.equal(snap.draft, undefined);
+  assert.equal(model.getCallCount("writer"), 0);
+});
