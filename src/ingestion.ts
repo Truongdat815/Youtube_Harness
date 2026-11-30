@@ -34,3 +34,20 @@ export function isSupportedTextExtension(filePath: string): boolean {
   const ext = path.extname(filePath).toLowerCase();
   return ext === ".txt" || ext === ".md";
 }
+
+export function chunkReferenceText(content: string, maxCharsPerPassage = 900): string[] {
+  const paragraphs = splitParagraphs(content);
+  const chunks: string[] = [];
+  for (const para of paragraphs) {
+    if (para.length <= maxCharsPerPassage) {
+      chunks.push(para);
+      continue;
+    }
+    let start = 0;
+    while (start < para.length) {
+      chunks.push(para.slice(start, start + maxCharsPerPassage).trim());
+      start += maxCharsPerPassage;
+    }
+  }
+  return chunks.filter((c) => c.length > 0);
+}
