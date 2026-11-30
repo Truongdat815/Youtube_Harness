@@ -183,3 +183,26 @@ test("TavilySearchAdapter sends valid POST request and normalizes results", asyn
   assert.equal(hits.length, 1);
   assert.equal(hits[0].url, "https://science.nasa.gov/ems/03_behaviors");
 });
+
+test("TavilySearchAdapter surfaces HTTP 401 and AbortError timeouts clearly", async () => {
+  const errFetch: typeof fetch = async () => new Response("Unauthorized", { status: 401 });
+  const adapter = new TavilySearchAdapter(
+    { searchApiKey: "bad", searchBaseUrl: "https://api.tavily.com/search", searchTimeoutMs: 5000 },
+    errFetch,
+  );
+  await assert.rejects(() => adapter.search("test"), /HTTP 401/);
+
+  const slowFetch: typeof fetch = async (_u, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        const e = new Error("aborted");
+        e.name = "AbortError";
+        reject(e);
+      });
+    });
+  const timeoutAdapter = new TavilySearchAdapter(
+    { searchApiKey: "ok", searchBaseUrl: "https://api.tavily.com/search", searchTimeoutMs: 25 },
+    slowFetch,
+  );
+  await assert.rejects(() => timeoutAdapter.search("slow"), /vượt quá thời gian chờ/);
+});
