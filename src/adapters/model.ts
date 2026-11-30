@@ -81,3 +81,29 @@ export class MockModelAdapter implements ModelAdapter {
         throw new Error(`Vai trò model chưa hỗ trợ: ${String(role)}`);
     }
   }
+
+  private mockAskBrief(brief: CreatorBrief): BriefCheckResult {
+    const missing: string[] = [];
+    if (!brief.creatorAngle || brief.creatorAngle.trim().length < 5) {
+      missing.push("creatorAngle");
+    }
+    if (missing.length === 0) {
+      return { ready: true, missingFields: [], questions: [] };
+    }
+    return {
+      ready: false,
+      missingFields: missing,
+      questions: [
+        {
+          id: "Q1",
+          question: BRIEF_ANGLE_QUESTIONS[0],
+          rationale: "Xác định thông điệp chính giúp kịch bản có trọng tâm riêng.",
+        },
+        {
+          id: "Q2",
+          question: BRIEF_ANGLE_QUESTIONS[1],
+          rationale: "Gắn trải nghiệm thật của creator để phân biệt với kiến thức bách khoa chung.",
+        },
+      ],
+    };
+  }
