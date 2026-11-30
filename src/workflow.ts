@@ -300,3 +300,36 @@ export class ScriptHarnessWorkflow {
       },
     );
   }
+
+  async generateImages(runId: string, outputDir: string): Promise<GeneratedVisual[]> {
+    const snapshot = this.deps.store.load(runId);
+    return runVisualGenerationStep(this.deps, snapshot, outputDir);
+  }
+
+  async export(
+    runId: string,
+    outDir: string,
+    options: { withImages?: boolean } = {},
+  ): Promise<{ snapshot: RunSnapshot; result: ExportResult }> {
+    let snapshot = this.deps.store.load(runId);
+    if (options.withImages && snapshot.draft) {
+      await runVisualGenerationStep(this.deps, snapshot, outDir);
+      snapshot = this.deps.store.load(runId);
+    }
+
+    const result = exportApprovedRun(snapshot, outDir);
+    snapshot = transitionRunStatus(
+      this.deps.store,
+      snapshot,
+      "EXPORTED",
+      "exported",
+      `Đã xuất đủ 4 tài liệu bàn giao tới ${result.outDir}.`,
+      { outDir: result.outDir },
+    );
+    return { snapshot, result };
+  }
+
+  show(runId: string): RunSnapshot {
+    return this.deps.store.load(runId);
+  }
+}
