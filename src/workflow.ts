@@ -264,3 +264,39 @@ export class ScriptHarnessWorkflow {
 
     return snapshot;
   }
+
+  approveFinal(input: {
+    runId: string;
+    draftVersion: number;
+    reportVersion: number;
+    decisions: ReviewDecision[];
+    approvedBy?: string;
+  }): RunSnapshot {
+    const snapshot = this.deps.store.load(input.runId);
+    assertFinalApprovalEligible(
+      snapshot,
+      input.draftVersion,
+      input.reportVersion,
+      input.decisions,
+    );
+
+    snapshot.finalApproval = {
+      draftVersion: input.draftVersion,
+      reportVersion: input.reportVersion,
+      approvedBy: input.approvedBy ?? "creator",
+      approvedAt: new Date().toISOString(),
+      decisions: input.decisions,
+    };
+
+    return transitionRunStatus(
+      this.deps.store,
+      snapshot,
+      "FINAL_APPROVED",
+      "final_approved",
+      `Creator đã duyệt cuối draft v${input.draftVersion} / report v${input.reportVersion} (${input.decisions.length} quyết định cảnh báo).`,
+      {
+        draftVersion: input.draftVersion,
+        reportVersion: input.reportVersion,
+      },
+    );
+  }
