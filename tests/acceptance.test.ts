@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { MockImageAdapter } from "../src/adapters/gemini-image.ts";
+import { MockModelAdapter, type MockModelOptions } from "../src/adapters/model.ts";
+import { MockSearchAdapter, type MockSearchOptions } from "../src/adapters/search.ts";
+import { CreatorBriefSchema } from "../src/contracts.ts";
+import { loadSourcesInputFile } from "../src/ingestion.ts";
+import { RunStore } from "../src/run-store.ts";
+import { readJsonFile } from "../src/utils/fs.ts";
+import { ScriptHarnessWorkflow } from "../src/workflow.ts";
+
+function createTestHarness(options: {
+  modelOptions?: MockModelOptions;
+  searchOptions?: MockSearchOptions;
+  maxModelCallsPerCycle?: number;
+  maxTechnicalRepairRounds?: number;
+  onCheckpoint?: (stage: string, snapshot: unknown) => void;
+} = {}) {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "acc-runs-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "acc-out-"));
+  const store = new RunStore(runsDir);
+  const model = new MockModelAdapter(options.modelOptions);
+  const search = new MockSearchAdapter(options.searchOptions);
+  const workflow = new ScriptHarnessWorkflow({
+    store,
+    model,
+    search,
+    imageAdapter: new MockImageAdapter(),
+    baseDir: process.cwd(),
+    maxModelCallsPerCycle: options.maxModelCallsPerCycle,
+    maxTechnicalRepairRounds: options.maxTechnicalRepairRounds,
+    onCheckpoint: options.onCheckpoint,
+  });
+  return { runsDir, outDir, store, model, search, workflow };
+}
+
+function loadFixtureBrief(filePath = "fixtures/brief.json") {
+  return CreatorBriefSchema.parse(readJsonFile(filePath));
+}
