@@ -61,3 +61,33 @@ test("CLI start --mode live fails early naming missing MODEL_API_KEY and SEARCH_
   assert.ok(res.stderr.includes("MODEL_API_KEY"));
   assert.ok(res.stderr.includes("SEARCH_API_KEY"));
 });
+
+test("CLI start with missing angle pauses at AWAITING_BRIEF_ANGLE and resumes via answer", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-angle-"));
+  const r1 = await runCli([
+    "start",
+    "--brief",
+    "fixtures/brief-missing-angle.json",
+    "--mode",
+    "mock",
+    "--runs-dir",
+    runsDir,
+    "--json",
+  ]);
+  assert.equal(r1.code, 0);
+  const snap1 = JSON.parse(r1.stdout);
+  assert.equal(snap1.status, "AWAITING_BRIEF_ANGLE");
+
+  const r2 = await runCli([
+    "answer",
+    snap1.runId,
+    "--angle",
+    "Giải thích trực quan bằng trải nghiệm ngắm trời sau cơn mưa",
+    "--runs-dir",
+    runsDir,
+    "--json",
+  ]);
+  assert.equal(r2.code, 0);
+  const snap2 = JSON.parse(r2.stdout);
+  assert.equal(snap2.status, "AWAITING_OUTLINE_APPROVAL");
+});
