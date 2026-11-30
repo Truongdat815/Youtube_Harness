@@ -12,3 +12,11 @@ export const SourceSchema = z.object({
   normalizedUrl: z.string().optional(),
 });
 export type Source = z.infer<typeof SourceSchema>;
+
+export const PassageSchema = z.object({
+  passageId: z.string().min(1),
+  sourceId: z.string().min(1),
+  text: z.string().min(1),
+  contentHash: z.string().optional(),
+});
+export type Passage = z.infer<typeof PassageSchema>;
