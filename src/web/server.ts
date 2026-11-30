@@ -5,25 +5,33 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import { createImageAdapter } from "../adapters/gemini-image.ts";
 import { createModelAdapter } from "../adapters/model.ts";
-import { createSearchAdapter } from "../adapters/search.ts";
+import { MockSearchAdapter, createSearchAdapter } from "../adapters/search.ts";
 import { DeepSeekBriefChatSession } from "../chat-brief.ts";
-import { assertLiveEnvReady, loadConfig } from "../config.ts";
+import { assertLiveEnvReady, loadConfig, loadDotEnvFile } from "../config.ts";
 import {
   CreatorBriefSchema,
   ReviewDecisionSchema,
+  type CreatorBrief,
   type RunMode,
+  type RunSnapshot,
 } from "../contracts.ts";
-import { formatDoctorReport, runDoctorDiagnostics } from "../doctor.ts";
+import {
+  formatDoctorReport,
+  isConfiguredSecret,
+  maskSecretStatus,
+  runDoctorDiagnostics,
+} from "../doctor.ts";
 import { formatRunVersionHistory, listRunSummaries } from "../history.ts";
 import { loadSourcesInputFile } from "../ingestion.ts";
 import { RunStore } from "../run-store.ts";
-import { readJsonFile } from "../utils/fs.ts";
+import { readJsonFile, writeFileAtomic } from "../utils/fs.ts";
 import {
   VerifierBenchmarkDatasetSchema,
   renderVerifierEvalMarkdown,
   runVerifierBenchmark,
 } from "../verifier-eval.ts";
 import { ScriptHarnessWorkflow } from "../workflow.ts";
+import { WebConversationStore, type WebConversation } from "./conversation-store.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_HTML_PATH = path.join(__dirname, "ui.html");
@@ -34,6 +42,7 @@ export interface WebServerOptions {
   runsDir?: string;
   outputBaseDir?: string;
   baseDir?: string;
+  envFilePath?: string;
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
@@ -84,6 +93,63 @@ function contentTypeForImage(fileName: string): string {
   return "image/png";
 }
 
+function describeRunMilestone(snap: RunSnapshot): string {
+  switch (snap.status) {
+    case "AWAITING_BRIEF_ANGLE":
+      return `Phiên đang dừng ở **Cổng 0 (Thiếu góc nhìn creator)**. Hãy bổ sung góc nhìn riêng của bạn trong khung bên dưới để tiếp tục.`;
+    case "AWAITING_OUTLINE_APPROVAL":
+      return `Đã thu thập **${snap.sources.length} nguồn** và lập xong **Dàn ý v${snap.outline?.version ?? 1}** (${snap.outline?.scenes.length ?? 0} cảnh). Hãy xem & duyệt dàn ý trước khi gọi Writer.`;
+    case "AWAITING_FINAL_APPROVAL": {
+      const warnCount = snap.report?.warnings.length ?? 0;
+      return `Đã viết **Draft v${snap.draft?.version ?? 1}** và kiểm chứng xong (**Report v${snap.report?.reportVersion ?? 1}**): ${snap.report?.claims.length ?? 0} phát biểu, **${warnCount} cảnh báo biên tập**. Mở Canvas bên phải để xem bảng bằng chứng & duyệt cuối.`;
+    }
+    case "NEEDS_REPAIR":
+      return `Phiên dừng an toàn ở **NEEDS_REPAIR** [${snap.repairState?.step ?? "workflow"}]: ${snap.repairState?.reason ?? "Cần sửa lỗi kỹ thuật"}.`;
+    case "FINAL_APPROVED":
+      return `Đã duyệt cuối **Draft v${snap.draft?.version} / Report v${snap.report?.reportVersion}**. Bạn có thể xuất trọn bộ 4 tài liệu bàn giao + ảnh storyboard Gemini ngay bây giờ!`;
+    case "EXPORTED":
+      return `Đã xuất đủ **4 file bàn giao** (\`script.md\`, \`evidence.md\`, \`youtube-metadata.md\`, \`run-report.json\`). Mở tab **4 File Bàn Giao** trên Canvas để xem & copy.`;
+    default:
+      return `Trạng thái phiên cập nhật: ${snap.status}`;
+  }
+}
+
+function writeLocalDotEnv(envFilePath: string, updates: Record<string, string>): void {
+  const existing = loadDotEnvFile(envFilePath);
+  const merged: Record<string, string> = { ...existing };
+  for (const [k, v] of Object.entries(updates)) {
+    if (v !== undefined) {
+      merged[k] = v.trim();
+    }
+  }
+  const orderedKeys = [
+    "MODEL_API_KEY",
+    "MODEL_NAME",
+    "MODEL_BASE_URL",
+    "MODEL_TIMEOUT_MS",
+    "SEARCH_API_KEY",
+    "SEARCH_BASE_URL",
+    "SEARCH_TIMEOUT_MS",
+    "GEMINI_API_KEY",
+    "GEMINI_IMAGE_MODEL",
+    "GEMINI_BASE_URL",
+    "GEMINI_TIMEOUT_MS",
+    "RUNS_DIR",
+  ];
+  const lines: string[] = [];
+  for (const k of orderedKeys) {
+    if (merged[k] !== undefined) {
+      lines.push(`${k}=${merged[k]}`);
+    }
+  }
+  for (const [k, v] of Object.entries(merged)) {
+    if (!orderedKeys.includes(k)) {
+      lines.push(`${k}=${v}`);
+    }
+  }
+  writeFileAtomic(envFilePath, lines.join("\n") + "\n");
+}
+
 export function createHarnessWebServer(options: WebServerOptions = {}): http.Server {
   const baseDir = options.baseDir ?? process.cwd();
   const runsDir = path.resolve(baseDir, options.runsDir ?? "runs");
@@ -91,21 +157,36 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     baseDir,
     options.outputBaseDir ?? path.join("output", "web-runs"),
   );
+  const envFilePath = options.envFilePath ?? path.resolve(baseDir, ".env");
   const store = new RunStore(runsDir);
-  const chatSessions = new Map<string, DeepSeekBriefChatSession>();
+  const convStore = new WebConversationStore(runsDir);
+  const legacyChatSessions = new Map<string, DeepSeekBriefChatSession>();
 
   const buildWorkflow = (
     mode: RunMode,
-    reqs: { requireSearch?: boolean; requireGemini?: boolean } = {},
+    reqs: {
+      requireSearch?: boolean;
+      requireGemini?: boolean;
+      allowMockSearchFallback?: boolean;
+    } = {},
   ) => {
-    const config = loadConfig({ mode, runsDir });
-    assertLiveEnvReady(config, reqs);
+    const config = loadConfig({ mode, runsDir, envFilePath });
+    const fallbackSearch =
+      mode === "live" &&
+      Boolean(reqs.allowMockSearchFallback) &&
+      !isConfiguredSecret(config.searchApiKey);
+
+    assertLiveEnvReady(config, {
+      requireSearch: fallbackSearch ? false : reqs.requireSearch,
+      requireGemini: reqs.requireGemini,
+    });
     const model = createModelAdapter(config);
-    const search = createSearchAdapter(config);
+    const search = fallbackSearch ? new MockSearchAdapter() : createSearchAdapter(config);
     const imageAdapter = createImageAdapter(config);
     return {
       config,
       model,
+      usedMockSearchFallback: fallbackSearch,
       workflow: new ScriptHarnessWorkflow({
         store,
         model,
@@ -114,6 +195,24 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         baseDir,
       }),
     };
+  };
+
+  const buildConversationPayload = (conv: WebConversation) => {
+    let snapshot: RunSnapshot | null = null;
+    let historyText = "";
+    let exportedFiles: Record<string, string> | null = null;
+    if (conv.runId && store.exists(conv.runId)) {
+      snapshot = store.load(conv.runId);
+      historyText = formatRunVersionHistory(snapshot);
+      exportedFiles = readExportedFilesIfPresent(getRunOutputDir(outputBaseDir, conv.runId));
+    }
+    return { conversation: conv, snapshot, historyText, exportedFiles };
+  };
+
+  const syncConversationForRun = (runId: string, snapshot: RunSnapshot) => {
+    const linked = convStore.list().find((c) => c.runId === runId);
+    if (!linked) return;
+    convStore.appendMessage(linked, "assistant", describeRunMilestone(snapshot), "run_update");
   };
 
   return http.createServer(async (req, res) => {
@@ -129,12 +228,83 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         return;
       }
 
+      // Doctor diagnostics
       if (method === "GET" && pathname === "/api/doctor") {
-        const report = runDoctorDiagnostics({ baseDir });
+        const report = runDoctorDiagnostics({ baseDir, envFilePath });
         sendJson(res, 200, { ...report, formatted: formatDoctorReport(report) });
         return;
       }
 
+      // Settings (strictly masked, never returns raw secret values!)
+      if (method === "GET" && pathname === "/api/settings") {
+        const cfg = loadConfig({ mode: "live", runsDir, envFilePath });
+        const doctor = runDoctorDiagnostics({ baseDir, envFilePath });
+        sendJson(res, 200, {
+          modelName: cfg.modelName,
+          modelBaseUrl: cfg.modelBaseUrl,
+          modelKeyStatus: maskSecretStatus(cfg.modelApiKey),
+          hasModelKey: isConfiguredSecret(cfg.modelApiKey),
+          searchBaseUrl: cfg.searchBaseUrl,
+          searchKeyStatus: maskSecretStatus(cfg.searchApiKey),
+          hasSearchKey: isConfiguredSecret(cfg.searchApiKey),
+          geminiImageModel: cfg.geminiImageModel,
+          geminiBaseUrl: cfg.geminiBaseUrl,
+          geminiKeyStatus: maskSecretStatus(cfg.geminiApiKey),
+          hasGeminiKey: isConfiguredSecret(cfg.geminiApiKey),
+          doctor: { ...doctor, formatted: formatDoctorReport(doctor) },
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/settings") {
+        const body = await readJsonBody(req);
+        const updates: Record<string, string> = {};
+        const allowList = [
+          "MODEL_API_KEY",
+          "MODEL_NAME",
+          "MODEL_BASE_URL",
+          "SEARCH_API_KEY",
+          "SEARCH_BASE_URL",
+          "GEMINI_API_KEY",
+          "GEMINI_IMAGE_MODEL",
+          "GEMINI_BASE_URL",
+        ];
+        for (const key of allowList) {
+          const val = body[key];
+          if (typeof val === "string" && val.trim().length > 0) {
+            updates[key] = val.trim();
+          }
+        }
+        writeLocalDotEnv(envFilePath, updates);
+        const doctor = runDoctorDiagnostics({ baseDir, envFilePath });
+        sendJson(res, 200, {
+          saved: true,
+          message: "Đã lưu cấu hình vào file .env cục bộ (được .gitignore bảo vệ, không đẩy lên GitHub).",
+          doctor: { ...doctor, formatted: formatDoctorReport(doctor) },
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/settings/test-deepseek") {
+        const cfg = loadConfig({ mode: "live", runsDir, envFilePath });
+        assertLiveEnvReady(cfg, { requireSearch: false });
+        const startedAt = Date.now();
+        const model = createModelAdapter(cfg);
+        const out = await model.generate("chat_brief", {
+          history: [{ role: "user", content: "Chào DeepSeek, kiểm tra kết nối ngắn gọn." }],
+          currentDraftBrief: {},
+        });
+        sendJson(res, 200, {
+          ok: true,
+          latencyMs: Date.now() - startedAt,
+          modelName: cfg.modelName,
+          baseUrl: cfg.modelBaseUrl,
+          sampleReply: (out as { reply?: string })?.reply ?? "Kết nối thành công!",
+        });
+        return;
+      }
+
+      // Fixture presets
       if (method === "GET" && pathname === "/api/fixtures/demo") {
         sendJson(res, 200, readJsonFile(path.resolve(baseDir, "fixtures/brief.json")));
         return;
@@ -144,6 +314,204 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         return;
       }
 
+      // =================================================================
+      // Conversation Management API (ChatGPT / Gemini Web experience)
+      // =================================================================
+      if (method === "GET" && pathname === "/api/conversations") {
+        const list = convStore.list().map((c) => {
+          const snap = c.runId && store.exists(c.runId) ? store.load(c.runId) : null;
+          return {
+            id: c.id,
+            title: c.title,
+            mode: c.mode,
+            pinned: c.pinned,
+            pinnedAt: c.pinnedAt,
+            createdAt: c.createdAt,
+            updatedAt: c.updatedAt,
+            messageCount: c.messages.length,
+            briefReady: c.briefReady,
+            runId: c.runId,
+            runStatus: snap?.status ?? null,
+            draftVersion: snap?.draft?.version ?? 0,
+            reportVersion: snap?.report?.reportVersion ?? 0,
+          };
+        });
+        sendJson(res, 200, list);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/conversations") {
+        const body = await readJsonBody(req);
+        const mode = parseMode(body.mode);
+        const title = typeof body.title === "string" ? body.title : undefined;
+        const conv = convStore.create({ mode, title });
+        sendJson(res, 201, buildConversationPayload(conv));
+        return;
+      }
+
+      const convMatch = pathname.match(/^\/api\/conversations\/([^/]+)(?:\/([^/]+))?$/);
+      if (convMatch) {
+        const convId = decodeURIComponent(convMatch[1]);
+        const action = convMatch[2];
+
+        if (method === "GET" && !action) {
+          const conv = convStore.get(convId);
+          if (!conv) {
+            sendJson(res, 404, { error: "Không tìm thấy cuộc trò chuyện." });
+            return;
+          }
+          sendJson(res, 200, buildConversationPayload(conv));
+          return;
+        }
+
+        if (method === "PATCH" && !action) {
+          const body = await readJsonBody(req);
+          let conv = convStore.get(convId);
+          if (!conv) {
+            sendJson(res, 404, { error: "Không tìm thấy cuộc trò chuyện." });
+            return;
+          }
+          if (typeof body.title === "string") {
+            conv = convStore.rename(convId, body.title);
+          }
+          if (typeof body.pinned === "boolean") {
+            conv = convStore.setPinned(convId, body.pinned);
+          }
+          if (body.bump === true) {
+            conv = convStore.bumpToTop(convId);
+          }
+          if (body.mode === "mock" || body.mode === "live") {
+            conv.mode = body.mode;
+            conv = convStore.save(conv);
+          }
+          sendJson(res, 200, buildConversationPayload(conv));
+          return;
+        }
+
+        if (method === "DELETE" && !action) {
+          const deleted = convStore.delete(convId);
+          if (!deleted) {
+            sendJson(res, 404, { error: "Không tìm thấy cuộc trò chuyện để xóa." });
+            return;
+          }
+          sendJson(res, 200, { deleted: true, id: convId });
+          return;
+        }
+
+        if (method === "POST" && action === "messages") {
+          const body = await readJsonBody(req);
+          let conv = convStore.get(convId);
+          if (!conv) {
+            sendJson(res, 404, { error: "Không tìm thấy cuộc trò chuyện." });
+            return;
+          }
+          const content = String(body.content ?? "").trim();
+          if (!content) {
+            sendJson(res, 400, { error: "Nội dung tin nhắn không được để trống." });
+            return;
+          }
+          const mode = parseMode(body.mode ?? conv.mode);
+          conv.mode = mode;
+
+          // Record user message & bump to top
+          conv = convStore.appendMessage(conv, "user", content);
+          if (conv.title === "Cuộc trò chuyện mới") {
+            conv = convStore.rename(conv.id, content.slice(0, 64));
+          }
+
+          const { model } = buildWorkflow(mode, { requireSearch: false });
+          const session = new DeepSeekBriefChatSession(
+            model,
+            conv.draftBrief as Partial<CreatorBrief>,
+          );
+          // Replay prior user/assistant turns into session state
+          const stateRef = session.getState();
+          void stateRef;
+          const historyForModel = conv.messages
+            .filter((m) => m.role === "user" || m.role === "assistant")
+            .filter((m) => !m.cardType)
+            .map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
+
+          const rawReply = await model.generate("chat_brief", {
+            history: historyForModel,
+            currentDraftBrief: conv.draftBrief,
+          });
+          const parsedReply = z
+            .object({
+              reply: z.string().min(1),
+              ready: z.boolean(),
+              brief: z.record(z.string(), z.unknown()),
+            })
+            .parse(rawReply);
+
+          const mergedBrief = { ...conv.draftBrief, ...parsedReply.brief };
+          const briefCheck = CreatorBriefSchema.safeParse(mergedBrief);
+          const hasAngle = Boolean(
+            briefCheck.success &&
+              briefCheck.data.creatorAngle &&
+              briefCheck.data.creatorAngle.trim().length >= 5,
+          );
+          const isReady = parsedReply.ready && briefCheck.success && hasAngle;
+
+          conv = convStore.updateBriefState(
+            conv,
+            mergedBrief as Partial<CreatorBrief>,
+            isReady,
+            isReady && briefCheck.success ? briefCheck.data : undefined,
+          );
+          conv = convStore.appendMessage(
+            conv,
+            "assistant",
+            parsedReply.reply,
+            isReady ? "brief_ready" : undefined,
+          );
+
+          sendJson(res, 200, buildConversationPayload(conv));
+          return;
+        }
+
+        if (method === "POST" && action === "start-run") {
+          const body = await readJsonBody(req);
+          let conv = convStore.get(convId);
+          if (!conv) {
+            sendJson(res, 404, { error: "Không tìm thấy cuộc trò chuyện." });
+            return;
+          }
+          const mode = parseMode(body.mode ?? conv.mode);
+          const allowMockSearchFallback = Boolean(body.allowMockSearchFallback);
+          const brief = CreatorBriefSchema.parse(body.brief ?? conv.finalBrief ?? conv.draftBrief);
+
+          const { workflow, usedMockSearchFallback } = buildWorkflow(mode, {
+            requireSearch: true,
+            allowMockSearchFallback,
+          });
+
+          conv.mode = mode;
+          conv.title = brief.topic.slice(0, 80);
+          conv = convStore.save(conv);
+
+          const snapshot = await workflow.start({ brief, mode });
+          conv.runId = snapshot.runId;
+          conv = convStore.updateBriefState(conv, brief, true, brief);
+
+          const fallbackNote = usedMockSearchFallback
+            ? " *(Đang dùng bộ nguồn mẫu do chưa có `SEARCH_API_KEY` Tavily; DeepSeek chạy live thật)*"
+            : "";
+          conv = convStore.appendMessage(
+            conv,
+            "assistant",
+            `${describeRunMilestone(snapshot)}${fallbackNote}`,
+            "run_update",
+          );
+
+          sendJson(res, 201, buildConversationPayload(conv));
+          return;
+        }
+      }
+
+      // =================================================================
+      // Runs API (full backward compatibility + conversation sync)
+      // =================================================================
       if (method === "GET" && pathname === "/api/runs") {
         sendJson(res, 200, listRunSummaries(store));
         return;
@@ -153,7 +521,10 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         const body = await readJsonBody(req);
         const mode = parseMode(body.mode);
         const brief = CreatorBriefSchema.parse(body.brief);
-        const { workflow } = buildWorkflow(mode, { requireSearch: true });
+        const { workflow } = buildWorkflow(mode, {
+          requireSearch: true,
+          allowMockSearchFallback: Boolean(body.allowMockSearchFallback),
+        });
         const snapshot = await workflow.start({ brief, mode });
         sendJson(res, 201, {
           snapshot,
@@ -172,11 +543,11 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           return;
         }
         const key = `${mode}:${sessionId}`;
-        let session = chatSessions.get(key);
+        let session = legacyChatSessions.get(key);
         if (!session) {
           const { model } = buildWorkflow(mode, { requireSearch: false });
           session = new DeepSeekBriefChatSession(model);
-          chatSessions.set(key, session);
+          legacyChatSessions.set(key, session);
         }
         const turn = await session.sendUserMessage(message);
         sendJson(res, 200, turn);
@@ -232,8 +603,12 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         if (method === "POST" && action === "answer") {
           const body = await readJsonBody(req);
           const existing = store.load(runId);
-          const { workflow } = buildWorkflow(existing.mode, { requireSearch: true });
+          const { workflow } = buildWorkflow(existing.mode, {
+            requireSearch: true,
+            allowMockSearchFallback: Boolean(body.allowMockSearchFallback),
+          });
           const snapshot = await workflow.answer(runId, String(body.angle ?? ""));
+          syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -247,6 +622,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             Number(body.version),
             String(body.approvedBy ?? "creator"),
           );
+          syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -256,6 +632,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const existing = store.load(runId);
           const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
           const snapshot = await workflow.reviseOutline(runId, String(body.note ?? ""));
+          syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -265,6 +642,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const existing = store.load(runId);
           const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
           const snapshot = await workflow.reviseDraft(runId, String(body.note ?? ""));
+          syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -276,6 +654,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const updated = loadSourcesInputFile(sourcesFile, baseDir);
           const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
           const snapshot = await workflow.recheck(runId, updated);
+          syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -291,6 +670,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             decisions,
             approvedBy: String(body.approvedBy ?? "creator"),
           });
+          syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -320,6 +700,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           });
           const outDir = getRunOutputDir(outputBaseDir, runId);
           const { snapshot, result } = await workflow.export(runId, outDir, { withImages });
+          syncConversationForRun(runId, snapshot);
           sendJson(res, 200, {
             snapshot,
             outDir: result.outDir,
@@ -335,6 +716,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
               existing.status === "COLLECTING_SOURCES" || existing.status === "INITIALIZED",
           });
           const snapshot = await workflow.resume(runId);
+          syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
