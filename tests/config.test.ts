@@ -31,3 +31,17 @@ test("loadConfig returns DeepSeek, Tavily, and Gemini defaults", () => {
   assert.equal(cfg.searchBaseUrl, "https://api.tavily.com/search");
   assert.equal(cfg.geminiImageModel, "gemini-2.5-flash-image");
 });
+
+test("loadConfig merges .env file with process env taking precedence", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cfg-test-"));
+  const envFile = path.join(tmpDir, ".env");
+  fs.writeFileSync(envFile, "MODEL_API_KEY=from-file\nSEARCH_API_KEY=search-file\nGEMINI_API_KEY=gem-file\n");
+  const cfg = loadConfig({
+    mode: "live",
+    envFilePath: envFile,
+    env: { MODEL_API_KEY: "from-env" },
+  });
+  assert.equal(cfg.modelApiKey, "from-env");
+  assert.equal(cfg.searchApiKey, "search-file");
+  assert.equal(cfg.geminiApiKey, "gem-file");
+});
