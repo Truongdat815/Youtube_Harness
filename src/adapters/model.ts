@@ -264,3 +264,129 @@ export class MockModelAdapter implements ModelAdapter {
       revisionNote: revisionNote || undefined,
     } satisfies DraftBundle;
   }
+
+  private mockVerifier(input: Record<string, unknown>): VerifierModelOutput {
+    const draft = input.draft as DraftBundle;
+    const passages = (input.passages as Passage[]) ?? [];
+    const claims: VerifierModelOutput["claims"] = [];
+    const evidenceLinks: VerifierModelOutput["evidenceLinks"] = [];
+
+    const findPassagesContaining = (keywords: string[]): Passage[] =>
+      passages.filter((p) => {
+        const lower = p.text.toLowerCase();
+        return keywords.some((kw) => lower.includes(kw.toLowerCase()));
+      });
+
+    // 1. Check title for numeric / factual claims
+    if (/\d+%/.test(draft.title)) {
+      const statMatch = draft.title.match(/[^.!?]*\d+%[^.!?]*/);
+      claims.push({
+        claimId: "C01",
+        location: "title",
+        text: (statMatch ? statMatch[0] : draft.title).trim(),
+        kind: "fact",
+      });
+    }
+
+    // 2. Check scenes
+    let claimIdx = claims.length + 1;
+    for (const scene of draft.scenes) {
+      if (scene.sceneId === "S01" && scene.narration.includes("tôi luôn nhớ")) {
+        claims.push({
+          claimId: `C${String(claimIdx++).padStart(2, "0")}`,
+          location: `scenes.${scene.sceneId}.narration`,
+          text: "tôi luôn nhớ cảm giác tò mò hồi nhỏ khi nhìn bầu trời trong vắt sau cơn mưa",
+          kind: "creator_view",
+          briefAttribution: "CreatorBrief.creatorAngle / trải nghiệm cá nhân",
+        });
+      }
+
+      if (scene.narration.includes("tán xạ ánh sáng bước sóng ngắn hiệu quả hơn")) {
+        const cid = `C${String(claimIdx++).padStart(2, "0")}`;
+        claims.push({
+          claimId: cid,
+          location: `scenes.${scene.sceneId}.narration`,
+          text: "Các phân tử không khí tán xạ ánh sáng bước sóng ngắn hiệu quả hơn nhiều so với ánh sáng đỏ bước sóng dài.",
+          kind: "fact",
+        });
+
+        for (const p of passages) {
+          const lower = p.text.toLowerCase();
+          if (
+            lower.includes("phản bác") ||
+            lower.includes("không phải do tán xạ") ||
+            lower.includes("mâu thuẫn") ||
+            lower.includes("chỉ phản chiếu đại dương")
+          ) {
+            evidenceLinks.push({
+              claimId: cid,
+              passageId: p.passageId,
+              verdict: "conflicts",
+              rationale: "Nguồn mới đưa ra luận điểm trái ngược với cơ chế tán xạ.",
+            });
+          } else if (
+            (lower.includes("tán xạ") && lower.includes("bước sóng ngắn")) ||
+            (lower.includes("rayleigh") && lower.includes("xanh"))
+          ) {
+            evidenceLinks.push({
+              claimId: cid,
+              passageId: p.passageId,
+              verdict: "supports",
+              rationale: "Đoạn nguồn trực tiếp xác nhận phân tử khí tán xạ bước sóng ngắn mạnh hơn.",
+            });
+          } else if (lower.includes("chụp ảnh bầu trời")) {
+            evidenceLinks.push({
+              claimId: cid,
+              passageId: p.passageId,
+              verdict: "unrelated",
+              rationale: "Chỉ cùng chủ đề bầu trời nhưng nói về chụp ảnh, không chứng minh cơ chế tán xạ.",
+            });
+          }
+        }
+      }
+
+      if (scene.narration.includes("Mắt người nhạy hơn với ánh sáng xanh lam")) {
+        const cid = `C${String(claimIdx++).padStart(2, "0")}`;
+        claims.push({
+          claimId: cid,
+          location: `scenes.${scene.sceneId}.narration`,
+          text: "Mắt người nhạy hơn với ánh sáng xanh lam so với ánh sáng tím nên ta thấy trời màu xanh lam.",
+          kind: "fact",
+        });
+        for (const p of findPassagesContaining(["mắt người nhạy hơn"])) {
+          evidenceLinks.push({
+            claimId: cid,
+            passageId: p.passageId,
+            verdict: "supports",
+            rationale: "Xác nhận độ nhạy tế bào nón của mắt người với ánh sáng xanh lam.",
+          });
+        }
+      }
+
+      if (scene.narration.includes("hoàng hôn")) {
+        const cid = `C${String(claimIdx++).padStart(2, "0")}`;
+        const snippet =
+          scene.narration.includes("để lại sắc đỏ cam")
+            ? "Vào lúc hoàng hôn, ánh sáng đi qua lớp khí quyển dày hơn khiến ánh sáng xanh bị tán xạ gần hết và để lại sắc đỏ cam."
+            : "";
+        if (snippet) {
+          claims.push({
+            claimId: cid,
+            location: `scenes.${scene.sceneId}.narration`,
+            text: snippet,
+            kind: "fact",
+          });
+          for (const p of findPassagesContaining(["hoàng hôn", "đỏ và cam"])) {
+            evidenceLinks.push({
+              claimId: cid,
+              passageId: p.passageId,
+              verdict: "supports",
+              rationale: "Đoạn nguồn xác nhận đường đi khí quyển dày hơn lúc hoàng hôn.",
+            });
+          }
+        }
+      }
+    }
+
+    return { claims, evidenceLinks };
+  }
