@@ -68,3 +68,23 @@ function buildWorkflow(
     }),
   };
 }
+
+export function getHelpText(): string {
+  return [
+    "YouTube Script Harness CLI (DeepSeek Harness + Tavily Search + Gemini Image)",
+    "",
+    "Các lệnh hỗ trợ:",
+    "  start --brief <file.json> [--mode mock|live] [--runs-dir runs]",
+    "  show <run-id> [--runs-dir runs]",
+    '  answer <run-id> --angle "<góc nhìn creator>" [--runs-dir runs]',
+    "  approve <run-id> outline --version <n> [--by creator]",
+    '  revise <run-id> outline|draft --note "<ghi chú sửa>"',
+    "  resume <run-id>",
+    "  recheck <run-id> --sources <sources.json>",
+    "  approve <run-id> final --draft-version <d> --report-version <r> [--decisions <decisions.json>]",
+    "  export <run-id> --out <output-dir> [--with-images]",
+    "  generate-images <run-id> --out <output-dir> [--mode mock|live]",
+    "  chat [--mode mock|live] [--out brief.json] [--auto-start]",
+    "  eval-verifier [--dataset fixtures/verifier-benchmark/dataset.json] [--mode mock|live] [--out output/verifier-eval]",
+  ].join("\n");
+}
