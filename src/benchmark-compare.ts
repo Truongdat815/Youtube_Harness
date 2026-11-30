@@ -29,3 +29,24 @@ export interface BaselineComparisonReport {
     similarityFlagsReduced: number;
   };
 }
+
+export function summarizeReviewReport(label: string, report: ReviewReport): SideRunMetrics {
+  const factAssessments = report.assessments.filter((a) => a.kind === "fact");
+  const supportedClaims = factAssessments.filter((a) => a.supportingOriginCount >= 1).length;
+  const twoPlusSourceClaims = factAssessments.filter((a) => a.evidenceLevel === "two_plus_sources").length;
+  const unverifiedClaims = factAssessments.filter((a) => a.evidenceLevel === "no_source_found").length;
+  const conflictingClaims = factAssessments.filter((a) => a.hasConflict).length;
+
+  return {
+    label,
+    draftVersion: report.draftVersion,
+    totalClaims: factAssessments.length,
+    supportedClaims,
+    twoPlusSourceClaims,
+    unverifiedClaims,
+    conflictingClaims,
+    similarityFlagCount: report.similarityFlags.length,
+    technicalErrorCount: report.errors.length,
+    repairCount: report.repairCount,
+  };
+}
