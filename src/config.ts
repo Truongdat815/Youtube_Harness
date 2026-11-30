@@ -37,3 +37,11 @@ export function parseDotEnv(content: string): Record<string, string> {
   }
   return result;
 }
+
+export function loadDotEnvFile(envFilePath = path.resolve(process.cwd(), ".env")): Record<string, string> {
+  if (!fs.existsSync(envFilePath)) {
+    return {};
+  }
+  const raw = fs.readFileSync(envFilePath, "utf8");
+  return parseDotEnv(raw);
+}
