@@ -39,3 +39,9 @@ test("CLI --help displays all supported commands and exits 0", async () => {
   assert.ok(res.stdout.includes("generate-images"));
   assert.ok(res.stdout.includes("eval-verifier"));
 });
+
+test("CLI returns exit code 1 on unknown command", async () => {
+  const res = await runCli(["non-existent-cmd"]);
+  assert.equal(res.code, 1);
+  assert.ok(res.stderr.includes("Lệnh không tồn tại"));
+});
