@@ -38,3 +38,17 @@ test("CLI answer rejects missing --angle flag", async () => {
   assert.equal(res.code, 1);
   assert.ok(res.stderr.includes("--angle"));
 });
+
+test("CLI approve rejects missing --version or --draft-version/--report-version", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-app-err-"));
+  const s = await runCli(["start", "--brief", "fixtures/brief.json", "--mode", "mock", "--runs-dir", runsDir, "--json"]);
+  const runId = JSON.parse(s.stdout).runId as string;
+
+  const r1 = await runCli(["approve", runId, "outline", "--runs-dir", runsDir]);
+  assert.equal(r1.code, 1);
+  assert.ok(r1.stderr.includes("--version"));
+
+  const r2 = await runCli(["approve", runId, "final", "--runs-dir", runsDir]);
+  assert.equal(r2.code, 1);
+  assert.ok(r2.stderr.includes("--draft-version"));
+});
