@@ -73,3 +73,34 @@ test("formatRunListTable handles empty run directory gracefully", () => {
   assert.deepEqual(listRunSummaries(store), []);
   assert.ok(formatRunListTable([]).includes("Chưa có phiên"));
 });
+
+test("CLI list and history display created run, versions, and audit events", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "hist-runs-"));
+  const startRes = await runCli([
+    "start",
+    "--brief",
+    "fixtures/brief.json",
+    "--mode",
+    "mock",
+    "--runs-dir",
+    runsDir,
+    "--json",
+  ]);
+  const runId = JSON.parse(startRes.stdout).runId as string;
+  await runCli(["approve", runId, "outline", "--version", "1", "--runs-dir", runsDir]);
+
+  const listRes = await runCli(["list", "--runs-dir", runsDir]);
+  assert.equal(listRes.code, 0);
+  assert.ok(listRes.stdout.includes(runId));
+  assert.ok(listRes.stdout.includes("AWAITING_FINAL_APPROVAL"));
+
+  const histRes = await runCli(["history", runId, "--runs-dir", runsDir]);
+  assert.equal(histRes.code, 0);
+  assert.ok(histRes.stdout.includes("outline v1"));
+  assert.ok(histRes.stdout.includes("draft v1"));
+  assert.ok(histRes.stdout.includes("report v1"));
+  assert.ok(histRes.stdout.includes("verification_completed"));
+
+  const store = new RunStore(runsDir);
+  assert.ok(formatRunVersionHistory(store.load(runId)).includes("Ngân sách:"));
+});
