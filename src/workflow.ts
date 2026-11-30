@@ -178,3 +178,44 @@ export class ScriptHarnessWorkflow {
     }
     return snapshot;
   }
+
+  async recheck(
+    runId: string,
+    updated: { sources: Source[]; passages: Passage[] },
+  ): Promise<RunSnapshot> {
+    let snapshot = this.deps.store.load(runId);
+    if (!snapshot.draft) {
+      throw new Error("Chưa có bản nháp để kiểm chứng lại với nguồn mới.");
+    }
+
+    // Invalidate final approval immediately before any further processing
+    snapshot = invalidateFinalApproval(
+      this.deps.store,
+      snapshot,
+      "Cập nhật tập nguồn mới qua lệnh recheck",
+    );
+
+    const normalized = deduplicateSourcesAndOrigins(updated.sources, updated.passages);
+    snapshot.sources = normalized.sources;
+    snapshot.passages = normalized.passages;
+    snapshot.searchStatus = "complete";
+    snapshot.pendingRepairCount = 0;
+    snapshot.repairState = undefined;
+    this.deps.store.startNewBudgetCycle(snapshot, "Chạy lại kiểm chứng với bộ nguồn cập nhật");
+    this.deps.store.appendEvent(
+      snapshot,
+      "sources_updated_for_recheck",
+      `Cập nhật ${normalized.sources.length} nguồn và ${normalized.passages.length} đoạn cho draft v${snapshot.draft.version}.`,
+    );
+    this.deps.store.save(snapshot);
+
+    snapshot = transitionRunStatus(
+      this.deps.store,
+      snapshot,
+      "VERIFYING",
+      "recheck_started",
+      `Kiểm chứng lại draft v${snapshot.draft.version} trên bộ nguồn mới.`,
+    );
+
+    return runVerificationStep(this.deps, snapshot);
+  }
