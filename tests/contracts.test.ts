@@ -71,3 +71,14 @@ test("ClaimSchema validates allowed claim locations", () => {
     false,
   );
 });
+
+test("ReviewDecisionSchema rejects empty or whitespace-only reason", () => {
+  assert.equal(
+    ReviewDecisionSchema.safeParse({ warningId: "W:1", action: "keep", reason: "   " }).success,
+    false,
+  );
+  assert.equal(
+    ReviewDecisionSchema.safeParse({ warningId: "W:1", action: "keep", reason: "Giữ cho series" }).success,
+    true,
+  );
+});
