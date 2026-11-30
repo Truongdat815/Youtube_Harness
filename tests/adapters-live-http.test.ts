@@ -204,3 +204,38 @@ test("GeminiImageAdapter calls :generateContent with IMAGE modality and writes P
   assert.equal(fs.existsSync(visual.filePath), true);
   assert.deepEqual(fs.readFileSync(visual.filePath), pngBytes);
 });
+
+test("GeminiImageAdapter routes imagen-* models to :predict endpoint", async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "imagen-img-"));
+  const jpgBytes = Buffer.from("ffd8ffe0", "hex");
+  let seenUrl = "";
+
+  const fakeFetch: typeof fetch = async (url) => {
+    seenUrl = String(url);
+    return new Response(
+      JSON.stringify({
+        predictions: [{ bytesBase64Encoded: jpgBytes.toString("base64"), mimeType: "image/jpeg" }],
+      }),
+      { status: 200 },
+    );
+  };
+
+  const adapter = new GeminiImageAdapter(
+    {
+      geminiApiKey: "gem-key",
+      geminiImageModel: "imagen-3.0-generate-002",
+      geminiBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      geminiTimeoutMs: 5000,
+    },
+    fakeFetch,
+  );
+
+  const visual = await adapter.generateSceneImage({
+    brief: TEST_BRIEF,
+    scene: { sceneId: "S01", narration: "A", visualCue: "Sunny sky", seconds: 30, passageIds: [] },
+    outputDir: outDir,
+  });
+  assert.ok(seenUrl.endsWith("/models/imagen-3.0-generate-002:predict"));
+  assert.ok(visual.filePath.endsWith("S01.jpg"));
+  assert.deepEqual(fs.readFileSync(visual.filePath), jpgBytes);
+});
