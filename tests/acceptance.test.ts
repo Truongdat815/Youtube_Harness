@@ -330,3 +330,33 @@ test("Acceptance 13: Sửa nội dung sau duyệt -> bắt buộc kiểm chứng
   const { snapshot } = await workflow.export(s1.runId, outDir);
   assert.equal(snapshot.status, "EXPORTED");
 });
+
+test("Acceptance 14: Duyệt đủ hai điểm -> xuất đủ 4 file cùng phiên bản đã duyệt", async () => {
+  const { workflow, outDir } = createTestHarness({
+    modelOptions: { includeUnsupportedTitleStat: false, includeDuplicateParagraph: false },
+  });
+  const s1 = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  workflow.approveFinal({
+    runId: s1.runId,
+    draftVersion: s2.draft!.version,
+    reportVersion: s2.report!.reportVersion,
+    decisions: [],
+  });
+  const { snapshot, result } = await workflow.export(s1.runId, outDir);
+  assert.equal(snapshot.status, "EXPORTED");
+  for (const file of Object.values(result.files)) {
+    assert.equal(fs.existsSync(file), true, `Missing exported file: ${file}`);
+  }
+  const scriptMd = fs.readFileSync(result.files.script, "utf8");
+  const evidenceMd = fs.readFileSync(result.files.evidence, "utf8");
+  const metaMd = fs.readFileSync(result.files.metadata, "utf8");
+  const runReport = readJsonFile<{ versions: { draftVersion: number; reportVersion: number } }>(
+    result.files.runReport,
+  );
+  assert.ok(scriptMd.includes("draft v1"));
+  assert.ok(evidenceMd.includes("draft v1 / report v1"));
+  assert.ok(metaMd.includes("draft v1 / report v1"));
+  assert.equal(runReport.versions.draftVersion, 1);
+  assert.equal(runReport.versions.reportVersion, 1);
+});
