@@ -329,3 +329,13 @@ export async function collectSourcesForBrief(options: {
     searchLogs,
   };
 }
+
+export function createSearchAdapter(
+  config: HarnessConfig,
+  mockOptions?: MockSearchOptions,
+): SearchAdapter {
+  if (config.mode === "live") {
+    return new TavilySearchAdapter(config);
+  }
+  return new MockSearchAdapter(mockOptions);
+}
