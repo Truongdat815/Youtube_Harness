@@ -25,3 +25,12 @@ export interface LoadedPreviousScript {
   content: string;
   paragraphs: string[];
 }
+
+export function resolveInputFilePath(filePath: string, baseDir = process.cwd()): string {
+  return path.isAbsolute(filePath) ? filePath : path.resolve(baseDir, filePath);
+}
+
+export function isSupportedTextExtension(filePath: string): boolean {
+  const ext = path.extname(filePath).toLowerCase();
+  return ext === ".txt" || ext === ".md";
+}
