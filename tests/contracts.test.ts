@@ -110,3 +110,11 @@ test("assertValidTransition blocks illegal state skips", () => {
   assert.throws(() => assertValidTransition("NEEDS_REPAIR", "FINAL_APPROVED"));
   assert.throws(() => assertValidTransition("NEEDS_REPAIR", "EXPORTED"));
 });
+
+test("ALLOWED_TRANSITIONS from NEEDS_REPAIR never allows direct approval or export", () => {
+  const targets = ALLOWED_TRANSITIONS.NEEDS_REPAIR;
+  assert.equal(targets.includes("FINAL_APPROVED"), false);
+  assert.equal(targets.includes("EXPORTED"), false);
+  assert.equal(targets.includes("WRITING_DRAFT"), true);
+  assert.equal(targets.includes("VERIFYING"), true);
+});
