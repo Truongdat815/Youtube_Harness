@@ -100,3 +100,6 @@ export const WarningCategorySchema = z.enum([
   "similarity_overlap",
 ]);
 export type WarningCategory = z.infer<typeof WarningCategorySchema>;
+
+export const DecisionActionSchema = z.enum(["keep", "acknowledge"]);
+export type DecisionAction = z.infer<typeof DecisionActionSchema>;
