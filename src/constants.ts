@@ -12,3 +12,8 @@ export const SIMILARITY_DEFAULTS = {
   jaccardThreshold: 0.6,
   repostDuplicateThreshold: 0.85,
 } as const;
+
+export const BRIEF_ANGLE_QUESTIONS = [
+  "Bạn muốn khán giả hiểu điều gì sau video?",
+  "Bạn có ví dụ hay trải nghiệm riêng nào muốn kể?",
+] as const;
