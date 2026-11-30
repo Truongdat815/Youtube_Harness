@@ -76,3 +76,9 @@ test("loadConfig falls back to default timeouts when env values are invalid", ()
   assert.equal(cfg.modelTimeoutMs, 45_000);
   assert.equal(cfg.searchTimeoutMs, 15_000);
 });
+
+test("getMissingLiveEnvVars reports missing MODEL_API_KEY and SEARCH_API_KEY", () => {
+  const cfg = loadConfig({ mode: "live", env: {}, envFilePath: path.join(os.tmpdir(), "missing.env") });
+  const missing = getMissingLiveEnvVars(cfg);
+  assert.deepEqual(missing, ["MODEL_API_KEY", "SEARCH_API_KEY"]);
+});
