@@ -1,432 +1,1243 @@
 <!doctype html>
-<html lang="vi">
+<html lang="vi" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YouTube Script Harness — Local Studio</title>
+  <title>YouTube Script Harness · AI Studio 2026</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #0b1020;
-      --panel: #121a2e;
-      --panel-2: #18233d;
-      --border: #263456;
-      --text: #e6edf7;
-      --muted: #93a4c4;
-      --accent: #4f8cff;
-      --accent-2: #7c5cff;
+      --font-sans: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", Consolas, monospace;
+      --radius-sm: 10px;
+      --radius-md: 16px;
+      --radius-lg: 22px;
+      --radius-pill: 999px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    [data-theme="dark"] {
+      --bg: #07090f;
+      --bg-elev: rgba(16, 20, 32, 0.78);
+      --bg-sidebar: #0b0e17;
+      --bg-card: rgba(21, 26, 42, 0.72);
+      --bg-card-solid: #131827;
+      --bg-input: rgba(12, 15, 25, 0.88);
+      --bg-hover: rgba(255, 255, 255, 0.06);
+      --bg-active: rgba(99, 102, 241, 0.16);
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #f1f5f9;
+      --text-soft: #cbd5e1;
+      --muted: #8b99b5;
+      --accent: #6366f1;
+      --accent-2: #06b6d4;
+      --accent-3: #a855f7;
+      --user-bubble: linear-gradient(135deg, #4f46e5, #2563eb);
       --ok: #22c55e;
       --warn: #f59e0b;
       --err: #ef4444;
-      --purple: #a855f7;
+      --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      --glow: radial-gradient(600px circle at 50% 0%, rgba(99, 102, 241, 0.16), transparent 65%),
+              radial-gradient(500px circle at 85% 20%, rgba(6, 182, 212, 0.10), transparent 60%);
     }
+
+    [data-theme="light"] {
+      --bg: #f6f8fc;
+      --bg-elev: rgba(255, 255, 255, 0.82);
+      --bg-sidebar: #eef2f9;
+      --bg-card: rgba(255, 255, 255, 0.88);
+      --bg-card-solid: #ffffff;
+      --bg-input: #ffffff;
+      --bg-hover: rgba(15, 23, 42, 0.05);
+      --bg-active: rgba(79, 70, 229, 0.11);
+      --border: rgba(15, 23, 42, 0.10);
+      --border-strong: rgba(15, 23, 42, 0.20);
+      --text: #0f172a;
+      --text-soft: #334155;
+      --muted: #64748b;
+      --accent: #4f46e5;
+      --accent-2: #0891b2;
+      --accent-3: #9333ea;
+      --user-bubble: linear-gradient(135deg, #4f46e5, #2563eb);
+      --ok: #16a34a;
+      --warn: #d97706;
+      --err: #dc2626;
+      --shadow: 0 18px 40px rgba(15, 23, 42, 0.10);
+      --glow: radial-gradient(600px circle at 50% 0%, rgba(99, 102, 241, 0.10), transparent 65%),
+              radial-gradient(500px circle at 85% 20%, rgba(6, 182, 212, 0.08), transparent 60%);
+    }
+
     * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
     body {
-      margin: 0;
-      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-family: var(--font-sans);
       background: var(--bg);
       color: var(--text);
-      line-height: 1.5;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
     }
-    header {
+
+    /* Ambient animated aurora layer */
+    .aurora-bg {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: var(--glow);
+      z-index: 0;
+      animation: auroraPulse 14s ease-in-out infinite alternate;
+    }
+    @keyframes auroraPulse {
+      0% { opacity: 0.78; transform: scale(1); }
+      100% { opacity: 1; transform: scale(1.04); }
+    }
+
+    /* App Shell */
+    .app-shell {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 290px;
+      min-width: 290px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      transition: width 0.28s var(--ease), min-width 0.28s var(--ease), opacity 0.2s;
+      overflow: hidden;
+    }
+    .sidebar.collapsed {
+      width: 0;
+      min-width: 0;
+      border-right: none;
+      opacity: 0;
+    }
+    .sidebar-top {
+      padding: 16px 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .brand-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
-      padding: 14px 22px;
-      background: linear-gradient(90deg, #101932, #151f3b);
-      border-bottom: 1px solid var(--border);
-      position: sticky;
-      top: 0;
-      z-index: 20;
+      padding: 2px 4px;
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
-    .brand small { color: var(--muted); display: block; font-size: 12px; }
-    .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .pill {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
-      background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 15px;
+      letter-spacing: -0.02em;
     }
-    .pill.ok { border-color: rgba(34,197,94,0.4); color: #86efac; background: rgba(34,197,94,0.12); }
-    .pill.warn { border-color: rgba(245,158,11,0.45); color: #fcd34d; background: rgba(245,158,11,0.12); }
-    .pill.err { border-color: rgba(239,68,68,0.45); color: #fca5a5; background: rgba(239,68,68,0.14); }
-    .pill.purple { border-color: rgba(168,85,247,0.45); color: #d8b4fe; background: rgba(168,85,247,0.14); }
-    .pill.info { border-color: rgba(79,140,255,0.45); color: #93c5fd; background: rgba(79,140,255,0.14); }
-
-    .layout {
+    .spark-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2), var(--accent-3));
+      background-size: 200% 200%;
+      animation: gradFlow 6s ease infinite;
       display: grid;
-      grid-template-columns: 350px 1fr;
-      min-height: calc(100vh - 64px);
+      place-items: center;
+      color: #fff;
+      font-size: 15px;
+      box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
     }
-    aside {
-      border-right: 1px solid var(--border);
-      background: #0e1527;
-      padding: 16px;
+    @keyframes gradFlow {
+      0%, 100% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+    }
+
+    .btn-new-chat {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      background: linear-gradient(135deg, var(--accent), #4338ca);
+      color: #fff;
+      border: none;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 8px 22px rgba(99, 102, 241, 0.28);
+      transition: transform 0.16s var(--ease), box-shadow 0.2s;
+    }
+    .btn-new-chat:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 12px 26px rgba(99, 102, 241, 0.38);
+    }
+    .kbd-hint {
+      font-size: 11px;
+      opacity: 0.8;
+      background: rgba(255, 255, 255, 0.18);
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+    }
+
+    .search-box {
+      position: relative;
+    }
+    .search-box input {
+      width: 100%;
+      padding: 8px 12px 8px 34px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text);
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .search-box input:focus { border-color: var(--accent); }
+    .search-box svg {
+      position: absolute;
+      left: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      width: 15px;
+      height: 15px;
+    }
+
+    .conv-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 10px 14px;
+    }
+    .conv-scroll::-webkit-scrollbar,
+    .chat-scroll::-webkit-scrollbar,
+    .canvas-scroll::-webkit-scrollbar { width: 6px; }
+    .conv-scroll::-webkit-scrollbar-thumb,
+    .chat-scroll::-webkit-scrollbar-thumb,
+    .canvas-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.22);
+      border-radius: 99px;
+    }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      padding: 10px 8px 5px;
+    }
+
+    .conv-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 10px;
+      border-radius: 12px;
+      cursor: pointer;
+      margin-bottom: 3px;
+      border: 1px solid transparent;
+      transition: background 0.16s, border-color 0.16s, transform 0.15s;
+    }
+    .conv-item:hover { background: var(--bg-hover); }
+    .conv-item.active {
+      background: var(--bg-active);
+      border-color: rgba(99, 102, 241, 0.34);
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: var(--accent-2);
+    }
+    .status-dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(34,197,94,0.55); }
+    .status-dot.warn { background: var(--warn); box-shadow: 0 0 8px rgba(245,158,11,0.55); }
+    .status-dot.err { background: var(--err); box-shadow: 0 0 8px rgba(239,68,68,0.55); }
+
+    .conv-main { flex: 1; min-width: 0; }
+    .conv-title {
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .conv-sub {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .mode-mini {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: rgba(99,102,241,0.16);
+      color: #a5b4fc;
+      text-transform: uppercase;
+    }
+    [data-theme="light"] .mode-mini { color: #4338ca; }
+    .mode-mini.live { background: rgba(34,197,94,0.16); color: #4ade80; }
+    [data-theme="light"] .mode-mini.live { color: #15803d; }
+
+    .conv-actions {
+      display: none;
+      align-items: center;
+      gap: 2px;
+      background: var(--bg-card-solid);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 2px;
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      box-shadow: 0 6px 16px rgba(0,0,0,0.3);
+    }
+    .conv-item:hover .conv-actions { display: flex; }
+    .icon-btn {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      transition: background 0.14s, color 0.14s;
+    }
+    .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
+    .icon-btn.danger:hover { background: rgba(239,68,68,0.16); color: #f87171; }
+    .icon-btn.pinned { color: var(--warn); }
+
+    .sidebar-bottom {
+      padding: 10px 12px 14px;
+      border-top: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 14px;
-      overflow-y: auto;
-      max-height: calc(100vh - 64px);
+      gap: 6px;
     }
-    main {
-      padding: 20px 24px 48px;
-      overflow-y: auto;
-      max-height: calc(100vh - 64px);
+    .dock-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: 11px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-soft);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      text-align: left;
     }
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px 16px;
-      margin-bottom: 14px;
-    }
-    .card h2, .card h3 { margin: 0 0 10px; font-size: 15px; }
-    .tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
-    .tab-btn {
-      background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
-      padding: 7px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
-    }
-    .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-    button {
-      background: var(--accent); color: #fff; border: none; border-radius: 8px;
-      padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
-    }
-    button:hover { filter: brightness(1.08); }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
-    button.success { background: #16a34a; }
-    button.warn { background: #d97706; }
-    button.danger { background: #dc2626; }
-    button.sm { padding: 5px 10px; font-size: 12px; }
+    .dock-btn:hover { background: var(--bg-hover); border-color: var(--border); color: var(--text); }
 
-    label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; font-weight: 600; }
-    input, textarea, select {
-      width: 100%; background: #0a1020; color: var(--text); border: 1px solid var(--border);
-      border-radius: 8px; padding: 8px 10px; font-size: 13px; font-family: inherit;
+    /* Center + Right Split */
+    .workspace {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      height: 100vh;
     }
-    textarea { min-height: 66px; resize: vertical; }
-    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .run-item {
-      padding: 10px; border-radius: 9px; border: 1px solid var(--border);
-      background: var(--panel); cursor: pointer; margin-bottom: 8px;
+
+    .topbar {
+      height: 58px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-elev);
+      backdrop-filter: blur(18px);
+      z-index: 10;
+      gap: 12px;
     }
-    .run-item:hover { border-color: var(--accent); }
-    .run-item.active { border-color: var(--accent); background: #162242; }
-    .run-item .meta { font-size: 11px; color: var(--muted); margin-top: 4px; display: flex; justify-content: space-between; }
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .top-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 340px;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-pill);
+      padding: 3px;
+      gap: 2px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: var(--radius-pill);
+      cursor: pointer;
+      transition: all 0.18s var(--ease);
+    }
+    .seg-btn.active {
+      background: var(--accent);
+      color: #fff;
+      box-shadow: 0 3px 10px rgba(99,102,241,0.35);
+    }
+    .seg-btn.live-active {
+      background: linear-gradient(135deg, #16a34a, #0d9488);
+      color: #fff;
+      box-shadow: 0 3px 10px rgba(22,163,74,0.35);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--bg-hover);
+      border: 1px solid var(--border);
+      color: var(--text-soft);
+      white-space: nowrap;
+    }
+    .pill.ok { border-color: rgba(34,197,94,0.38); color: #4ade80; background: rgba(34,197,94,0.10); }
+    .pill.warn { border-color: rgba(245,158,11,0.42); color: #fbbf24; background: rgba(245,158,11,0.11); }
+    .pill.err { border-color: rgba(239,68,68,0.42); color: #f87171; background: rgba(239,68,68,0.12); }
+    .pill.info { border-color: rgba(99,102,241,0.42); color: #a5b4fc; background: rgba(99,102,241,0.13); }
+    .pill.purple { border-color: rgba(168,85,247,0.42); color: #d8b4fe; background: rgba(168,85,247,0.13); }
+    [data-theme="light"] .pill.ok { color: #15803d; }
+    [data-theme="light"] .pill.warn { color: #b45309; }
+    [data-theme="light"] .pill.err { color: #b91c1c; }
+    [data-theme="light"] .pill.info { color: #4338ca; }
+    [data-theme="light"] .pill.purple { color: #7e22ce; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: 11px;
+      border: 1px solid transparent;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s var(--ease);
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), #4338ca);
+      color: #fff;
+      box-shadow: 0 6px 18px rgba(99,102,241,0.28);
+    }
+    .btn-primary:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); }
+    .btn-success {
+      background: linear-gradient(135deg, #16a34a, #059669);
+      color: #fff;
+    }
+    .btn-success:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); }
+    .btn-warn {
+      background: linear-gradient(135deg, #d97706, #ea580c);
+      color: #fff;
+    }
+    .btn-ghost {
+      background: var(--bg-card);
+      border-color: var(--border);
+      color: var(--text);
+    }
+    .btn-ghost:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-hover); }
+    .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 9px; }
+
+    /* Main Split Body */
+    .split-body {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* Chat Pane */
+    .chat-pane {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      position: relative;
+    }
+    .chat-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 28px 24px 20px;
+    }
+    .chat-inner {
+      max-width: 780px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Welcome Hero (Gemini/ChatGPT 2026 style) */
+    .hero {
+      padding: 46px 12px 18px;
+      text-align: center;
+      animation: fadeUp 0.45s var(--ease);
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-soft);
+      margin-bottom: 18px;
+    }
+    .hero h2 {
+      margin: 0 0 12px;
+      font-size: clamp(26px, 3.6vw, 38px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      background: linear-gradient(120deg, var(--text) 15%, #818cf8 55%, #22d3ee 95%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    [data-theme="light"] .hero h2 {
+      background: linear-gradient(120deg, #0f172a 15%, #4f46e5 58%, #0891b2 95%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero p {
+      margin: 0 auto 28px;
+      max-width: 560px;
+      color: var(--muted);
+      font-size: 14.5px;
+      line-height: 1.65;
+    }
+    .starter-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      text-align: left;
+    }
+    .starter-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 15px 16px;
+      cursor: pointer;
+      transition: transform 0.18s var(--ease), border-color 0.18s, box-shadow 0.2s;
+      backdrop-filter: blur(12px);
+    }
+    .starter-card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(99, 102, 241, 0.5);
+      box-shadow: 0 14px 30px rgba(99, 102, 241, 0.14);
+    }
+    .starter-card .st-ico { font-size: 20px; margin-bottom: 8px; }
+    .starter-card .st-title { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+    .starter-card .st-desc { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+
+    /* Chat Bubbles */
+    .msg-row {
+      display: flex;
+      gap: 12px;
+      animation: fadeUp 0.28s var(--ease);
+    }
+    .msg-row.user { justify-content: flex-end; }
+    .avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+      font-weight: 700;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      margin-top: 2px;
+    }
+    .bubble {
+      max-width: 82%;
+      padding: 12px 16px;
+      border-radius: 18px;
+      font-size: 14px;
+      line-height: 1.6;
+      word-break: break-word;
+    }
+    .msg-row.user .bubble {
+      background: var(--user-bubble);
+      color: #fff;
+      border-bottom-right-radius: 6px;
+      box-shadow: 0 8px 22px rgba(79, 70, 229, 0.26);
+    }
+    .msg-row.assistant .bubble {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-top-left-radius: 6px;
+      backdrop-filter: blur(14px);
+    }
+    .bubble code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(148, 163, 184, 0.14);
+    }
+
+    /* Inline Harness Progress / Brief Card inside Chat */
+    .inline-card {
+      background: var(--bg-card);
+      border: 1px solid rgba(99, 102, 241, 0.34);
+      border-radius: var(--radius-md);
+      padding: 15px 16px;
+      backdrop-filter: blur(14px);
+      animation: fadeUp 0.3s var(--ease);
+    }
+    .brief-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin: 10px 0 12px;
+    }
+
+    /* Typing Indicator */
+    .typing {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 10px 14px;
+      border-radius: 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .dot-anim {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+      animation: bounceDot 1.2s infinite ease-in-out;
+    }
+    .dot-anim:nth-child(2) { animation-delay: 0.15s; background: var(--accent-2); }
+    .dot-anim:nth-child(3) { animation-delay: 0.3s; background: var(--accent-3); }
+    @keyframes bounceDot {
+      0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+      40% { transform: scale(1.1); opacity: 1; }
+    }
+
+    /* Floating Composer (Gemini / ChatGPT 2026 style) */
+    .composer-wrap {
+      padding: 12px 24px 20px;
+      background: linear-gradient(to top, var(--bg) 65%, transparent);
+    }
+    .composer {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--bg-elev);
+      border: 1px solid var(--border-strong);
+      border-radius: 22px;
+      padding: 10px 12px 10px 16px;
+      backdrop-filter: blur(22px);
+      box-shadow: var(--shadow);
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .composer:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18), var(--shadow);
+    }
+    .composer textarea {
+      width: 100%;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14.5px;
+      line-height: 1.5;
+      resize: none;
+      outline: none;
+      max-height: 160px;
+      min-height: 26px;
+    }
+    .composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 8px;
+      gap: 8px;
+    }
+    .composer-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .send-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      border: none;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: transform 0.15s, filter 0.15s;
+    }
+    .send-btn:hover { transform: scale(1.06); filter: brightness(1.08); }
+    .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* Right Artifact Canvas Drawer */
+    .canvas-pane {
+      width: 50%;
+      max-width: 720px;
+      min-width: 440px;
+      border-left: 1px solid var(--border);
+      background: var(--bg-elev);
+      backdrop-filter: blur(20px);
+      display: flex;
+      flex-direction: column;
+      transition: width 0.28s var(--ease), min-width 0.28s var(--ease), opacity 0.2s;
+      overflow: hidden;
+    }
+    .canvas-pane.hidden-pane {
+      width: 0;
+      min-width: 0;
+      border-left: none;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .canvas-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .canvas-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 18px 30px;
+    }
 
     .stepper {
-      display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
     }
-    .step {
-      padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
-      border: 1px solid var(--border); color: var(--muted); background: var(--panel-2);
+    .step-chip {
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      background: var(--bg-input);
     }
-    .step.done { border-color: rgba(34,197,94,0.4); color: #86efac; }
-    .step.current { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .step.error { background: rgba(239,68,68,0.2); border-color: var(--err); color: #fca5a5; }
+    .step-chip.done { border-color: rgba(34,197,94,0.4); color: #4ade80; }
+    .step-chip.current { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .step-chip.err { background: rgba(239,68,68,0.18); border-color: var(--err); color: #f87171; }
+    [data-theme="light"] .step-chip.done { color: #15803d; }
+
+    .tab-strip {
+      display: flex;
+      gap: 4px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 4px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .tab-pill {
+      flex: 1;
+      min-width: 100px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 7px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.16s;
+    }
+    .tab-pill.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    .card h3, .card h4 { margin: 0 0 8px; font-size: 14.5px; }
 
     .scene-card {
-      border: 1px solid var(--border); background: var(--panel-2);
-      border-radius: 10px; padding: 14px; margin-bottom: 12px;
-    }
-    .scene-grid {
-      display: grid; grid-template-columns: 1fr 280px; gap: 14px; align-items: start;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 12px;
+      background: var(--bg-input);
     }
     .scene-img {
-      width: 100%; border-radius: 8px; border: 1px solid var(--border); background: #090e1c;
-      aspect-ratio: 16 / 9; object-fit: cover; display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      margin-top: 10px;
+      cursor: zoom-in;
+      transition: transform 0.2s;
     }
-    .scene-placeholder {
-      width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; border: 1px dashed var(--border);
-      display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px;
-      text-align: center; padding: 10px;
+    .scene-img:hover { transform: scale(1.01); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td {
+      padding: 9px 8px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
     }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
 
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-    th { color: var(--muted); font-size: 12px; background: rgba(255,255,255,0.02); }
-
-    .warning-box {
-      border: 1px solid rgba(245,158,11,0.45);
+    .alert-warn {
+      border: 1px solid rgba(245,158,11,0.42);
       background: rgba(245,158,11,0.08);
-      border-radius: 10px; padding: 12px; margin-bottom: 10px;
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 10px;
     }
-    .error-box {
-      border: 1px solid rgba(239,68,68,0.5);
-      background: rgba(239,68,68,0.1);
-      border-radius: 10px; padding: 12px; margin-bottom: 10px;
+    .alert-err {
+      border: 1px solid rgba(239,68,68,0.48);
+      background: rgba(239,68,68,0.10);
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 10px;
     }
+
+    .field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin: 10px 0 5px;
+    }
+    .field-input {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+    }
+    .field-input:focus { border-color: var(--accent); }
+
+    pre.code-box {
+      background: #060912;
+      color: #e2e8f0;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      max-height: 460px;
+      overflow: auto;
+    }
+    [data-theme="light"] pre.code-box { background: #0f172a; color: #f8fafc; }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(8px);
+      z-index: 60;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; animation: fadeIn 0.18s ease; }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    .modal {
+      width: 100%;
+      max-width: 640px;
+      max-height: 88vh;
+      overflow-y: auto;
+      background: var(--bg-card-solid);
+      border: 1px solid var(--border-strong);
+      border-radius: 22px;
+      padding: 22px 24px;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+      animation: fadeUp 0.22s var(--ease);
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .modal-head h3 { margin: 0; font-size: 17px; }
+
+    .lightbox-img {
+      max-width: 92vw;
+      max-height: 86vh;
+      border-radius: 16px;
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 24px 70px rgba(0,0,0,0.7);
+    }
+
     .toast {
-      position: fixed; bottom: 18px; right: 20px; z-index: 50;
-      padding: 10px 16px; border-radius: 10px; font-size: 13px; font-weight: 600;
-      background: #172546; border: 1px solid var(--accent); color: #fff;
-      box-shadow: 0 12px 30px rgba(0,0,0,0.45); display: none; max-width: 460px;
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      z-index: 90;
+      padding: 11px 16px;
+      border-radius: 13px;
+      font-size: 13px;
+      font-weight: 600;
+      background: var(--bg-card-solid);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      box-shadow: var(--shadow);
+      display: none;
+      max-width: 440px;
     }
-    .toast.err { background: #3b1318; border-color: var(--err); color: #fecaca; }
-    .toast.ok { background: #103221; border-color: var(--ok); color: #bbf7d0; }
-    .chat-box {
-      max-height: 260px; overflow-y: auto; background: #090f1e; border: 1px solid var(--border);
-      border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px;
-    }
-    .msg { padding: 8px 10px; border-radius: 8px; font-size: 13px; }
-    .msg.user { background: #1d3566; align-self: flex-end; max-width: 90%; }
-    .msg.assistant { background: #172036; align-self: flex-start; max-width: 95%; border: 1px solid var(--border); }
-    pre.doc-view {
-      background: #080d1a; border: 1px solid var(--border); border-radius: 10px;
-      padding: 14px; overflow-x: auto; font-size: 12.5px; white-space: pre-wrap; max-height: 520px;
-    }
+    .toast.ok { border-color: var(--ok); }
+    .toast.err { border-color: var(--err); color: #fca5a5; }
+    [data-theme="light"] .toast.err { color: #b91c1c; }
+
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .between { justify-content: space-between; }
     .hidden { display: none !important; }
-    @media (max-width: 960px) {
-      .layout { grid-template-columns: 1fr; }
-      aside, main { max-height: none; }
-      .scene-grid { grid-template-columns: 1fr; }
+
+    @media (max-width: 1080px) {
+      .canvas-pane { position: fixed; right: 0; top: 58px; bottom: 0; width: 92vw; min-width: 0; z-index: 30; }
+      .starter-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <div>
-        <h1>YouTube Script Harness Studio</h1>
-        <small>DeepSeek Harness · Tavily Search · Google Gemini Image · Local Web Tester</small>
-      </div>
-    </div>
-    <div class="controls">
-      <label style="margin:0;color:var(--muted)">Chế độ:</label>
-      <select id="modeSelect" style="width:auto;padding:5px 10px;">
-        <option value="mock">Mock (Offline, 0 API key)</option>
-        <option value="live">Live (DeepSeek + Tavily + Gemini)</option>
-      </select>
-      <span id="badgeCore" class="pill">Đang kiểm tra env...</span>
-      <span id="badgeGemini" class="pill">Gemini...</span>
-      <button class="secondary sm" id="btnRunEval">Chấm Verifier</button>
-    </div>
-  </header>
+  <div class="aurora-bg"></div>
 
-  <div class="layout">
-    <aside>
-      <div class="tabs" style="margin-bottom:0;">
-        <button class="tab-btn active" id="sideTabBrief">Tạo Brief</button>
-        <button class="tab-btn" id="sideTabChat">Chat DeepSeek</button>
-      </div>
-
-      <div id="panelBriefForm" class="card" style="margin-bottom:0;">
-        <h3>Khởi tạo phiên mới</h3>
-        <div class="row" style="margin-bottom:8px;">
-          <button class="secondary sm" id="btnLoadDemo">Nạp Demo Bầu trời xanh</button>
-          <button class="secondary sm" id="btnLoadMissingAngle">Nạp Brief thiếu góc nhìn</button>
+  <div class="app-shell">
+    <!-- LEFT SIDEBAR (ChatGPT / Gemini Web History) -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <div class="brand-mark">
+            <div class="spark-icon">✦</div>
+            <div>
+              <div>Script Harness</div>
+              <div style="font-size:10.5px;font-weight:600;color:var(--muted);">DeepSeek · Gemini · Tavily</div>
+            </div>
+          </div>
+          <button class="icon-btn" id="btnHideSidebar" title="Thu gọn thanh bên">◧</button>
         </div>
-        <label>Chủ đề (topic)</label>
-        <input id="fTopic" placeholder="Vì sao bầu trời có màu xanh?" />
-        <label>Khán giả mục tiêu (audience)</label>
-        <input id="fAudience" placeholder="Học sinh, sinh viên..." />
-        <label>Thời lượng dự kiến (phút)</label>
-        <input id="fMinutes" type="number" min="1" value="5" />
-        <label>Góc nhìn riêng của creator (creatorAngle — để trống để test cổng hỏi thêm)</label>
-        <textarea id="fAngle" placeholder="Giải thích trực quan không công thức phức tạp..."></textarea>
-        <label>Tài liệu nội bộ (mỗi dòng 1 đường dẫn .md/.txt)</label>
-        <textarea id="fRefs" style="min-height:42px;"></textarea>
-        <label>Kịch bản cũ để so lặp (mỗi dòng 1 đường dẫn .md/.txt)</label>
-        <textarea id="fPrevScripts" style="min-height:48px;"></textarea>
-        <div style="margin-top:10px;">
-          <button id="btnStartRun" style="width:100%;">Bắt đầu phiên (start)</button>
+
+        <button class="btn-new-chat" id="btnNewConv">
+          <span>＋ Cuộc trò chuyện mới</span>
+          <span class="kbd-hint">Ctrl+K</span>
+        </button>
+
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="convSearch" placeholder="Tìm lịch sử trò chuyện..." />
         </div>
       </div>
 
-      <div id="panelChat" class="card hidden" style="margin-bottom:0;">
-        <h3>DeepSeek Brief Harness (Chat)</h3>
-        <div id="chatLog" class="chat-box">
-          <div class="msg assistant">Chào bạn! Hãy nhập chủ đề video YouTube giáo dục bạn muốn làm (hoạt động ở cả Mock và Live DeepSeek).</div>
-        </div>
-        <div class="row">
-          <input id="chatInput" placeholder="Nhập câu trả lời của bạn..." style="flex:1;" />
-          <button id="btnSendChat">Gửi</button>
-        </div>
-        <div id="chatReadyBox" class="hidden" style="margin-top:10px;">
-          <div class="pill ok" style="margin-bottom:8px;">Đã thu thập đủ CreatorBrief!</div>
-          <button id="btnStartFromChat" class="success" style="width:100%;">Khởi tạo phiên từ Brief này</button>
-        </div>
-      </div>
+      <div class="conv-scroll" id="convList"></div>
 
-      <div class="card" style="margin-bottom:0;flex:1;">
-        <div class="row" style="justify-content:space-between;margin-bottom:8px;">
-          <h3 style="margin:0;">Các phiên gần đây</h3>
-          <button class="secondary sm" id="btnRefreshRuns">Làm mới</button>
-        </div>
-        <div id="runsList"></div>
+      <div class="sidebar-bottom">
+        <button class="dock-btn" id="btnOpenSettings">
+          <span>⚙️</span>
+          <span style="flex:1;">Cài đặt API & Model</span>
+          <span id="sidebarKeyDot" class="status-dot warn"></span>
+        </button>
+        <button class="dock-btn" id="btnOpenEval">
+          <span>🧪</span>
+          <span>Chấm điểm Verifier</span>
+        </button>
+        <button class="dock-btn" id="btnToggleTheme">
+          <span id="themeIcon">☀️</span>
+          <span id="themeLabel">Chế độ Sáng</span>
+        </button>
       </div>
     </aside>
 
-    <main>
-      <div id="emptyState" class="card">
-        <h2>Sẵn sàng kiểm thử YouTube Script Harness</h2>
-        <p style="color:var(--muted);">
-          Chọn <strong>Nạp Demo Bầu trời xanh</strong> ở cột trái rồi bấm <strong>Bắt đầu phiên</strong> để trải nghiệm trọn quy trình:
-          <em>Chốt Brief → Thu thập nguồn → Duyệt Dàn ý → Writer + Verifier + So lặp → Duyệt cuối kèm lý do → Xuất 4 file + Ảnh cảnh Gemini/Mock</em>.
-        </p>
+    <!-- MAIN WORKSPACE -->
+    <section class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn" id="btnShowSidebar" title="Mở thanh bên">☰</button>
+          <div class="top-title" id="topConvTitle">YouTube Script Harness Studio</div>
+          <span id="topStatusPill" class="pill info hidden"></span>
+        </div>
+
+        <div class="topbar-right">
+          <div class="segmented" title="Chuyển chế độ chạy Mock hoặc Live API thật">
+            <button class="seg-btn active" id="segMock">🧪 Mock</button>
+            <button class="seg-btn" id="segLive">⚡ Live AI</button>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="btnToggleCanvas">◨ Canvas</button>
+        </div>
+      </header>
+
+      <div class="split-body">
+        <!-- CENTER CHAT STREAM -->
+        <div class="chat-pane">
+          <div class="chat-scroll" id="chatScroll">
+            <div class="chat-inner" id="chatInner"></div>
+          </div>
+
+          <div class="composer-wrap">
+            <div class="composer">
+              <textarea id="composerInput" rows="1" placeholder="Nhắn cho DeepSeek Harness về chủ đề video YouTube của bạn... (Enter để gửi)"></textarea>
+              <div class="composer-bar">
+                <div class="composer-tools">
+                  <button class="btn btn-ghost btn-sm" id="btnOpenBriefForm">📋 Nhập Brief Form</button>
+                  <button class="btn btn-ghost btn-sm" id="btnQuickDemoInline">🌤️ Demo Bầu trời xanh</button>
+                </div>
+                <div class="row">
+                  <span id="composerModeTag" class="pill">Mock</span>
+                  <button class="send-btn" id="btnSendMsg" title="Gửi tin nhắn">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="22" y1="2" x2="11" y2="13"></line>
+                      <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT ARTIFACT CANVAS (ChatGPT Canvas / Harness Inspector) -->
+        <aside class="canvas-pane hidden-pane" id="canvasPane">
+          <div class="canvas-header">
+            <div class="row between">
+              <div>
+                <div style="font-size:14px;font-weight:800;" id="canvasTitle">Harness Canvas</div>
+                <div style="font-size:11.5px;color:var(--muted);" id="canvasSub">Chưa có phiên chạy</div>
+              </div>
+              <div class="row">
+                <span id="canvasBudget" class="pill">0/12 calls</span>
+                <button class="btn btn-ghost btn-sm" id="btnCanvasResume">↻ Resume</button>
+                <button class="icon-btn" id="btnCloseCanvas" title="Đóng Canvas">✕</button>
+              </div>
+            </div>
+            <div class="stepper" id="canvasStepper"></div>
+          </div>
+
+          <div class="canvas-scroll" id="canvasBody"></div>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <!-- MODAL: SETTINGS -->
+  <div class="modal-backdrop" id="modalSettings">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>⚙️ Cài đặt API, Model & Bảo mật Cục bộ</h3>
+        <button class="icon-btn" data-close="modalSettings">✕</button>
+      </div>
+
+      <div class="pill ok" style="margin-bottom:14px;">
+        🔒 Mọi API key chỉ lưu tại file <code>.env</code> trên máy bạn (đã nằm trong <code>.gitignore</code>, không đẩy lên GitHub)
+      </div>
+
+      <div class="card">
+        <div class="row between" style="margin-bottom:6px;">
+          <h4 style="margin:0;">1. DeepSeek Harness (Trò chuyện & Kịch bản & Kiểm chứng)</h4>
+          <span id="setDeepSeekStatus" class="pill">...</span>
+        </div>
+        <label class="field-label">MODEL_BASE_URL</label>
+        <input class="field-input" id="setModelBaseUrl" placeholder="https://api.tokenrouter.com/v1" />
+        <label class="field-label">MODEL_NAME</label>
+        <input class="field-input" id="setModelName" placeholder="deepseek-chat" />
+        <label class="field-label">MODEL_API_KEY (để trống nếu muốn giữ nguyên key hiện tại)</label>
+        <input class="field-input" id="setModelKey" type="password" placeholder="sk-..." />
+        <div class="row" style="margin-top:10px;">
+          <button class="btn btn-ghost btn-sm" id="btnTestDeepSeek">⚡ Test kết nối DeepSeek Live</button>
+          <span id="deepSeekPingResult" style="font-size:12px;color:var(--muted);"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between" style="margin-bottom:6px;">
+          <h4 style="margin:0;">2. Google Gemini Image API (Ảnh minh họa 16:9 theo cảnh)</h4>
+          <span id="setGeminiStatus" class="pill">...</span>
+        </div>
+        <label class="field-label">GEMINI_IMAGE_MODEL</label>
+        <input class="field-input" id="setGeminiModel" placeholder="gemini-2.5-flash-image" />
+        <label class="field-label">GEMINI_API_KEY (để trống nếu giữ nguyên)</label>
+        <input class="field-input" id="setGeminiKey" type="password" placeholder="AIza..." />
+      </div>
+
+      <div class="card">
+        <div class="row between" style="margin-bottom:6px;">
+          <h4 style="margin:0;">3. Tavily Search API (Tìm nguồn công khai)</h4>
+          <span id="setSearchStatus" class="pill">...</span>
+        </div>
+        <label class="field-label">SEARCH_API_KEY (để trống nếu giữ nguyên)</label>
+        <input class="field-input" id="setSearchKey" type="password" placeholder="tvly-..." />
+        <label class="row" style="margin-top:10px;font-size:12.5px;color:var(--text-soft);cursor:pointer;">
+          <input type="checkbox" id="chkFallbackSearch" checked style="width:auto;" />
+          Dùng bộ nguồn mẫu nếu chưa có Tavily key (để test Live DeepSeek + Gemini ngay)
+        </label>
+      </div>
+
+      <div class="row between" style="margin-top:14px;">
+        <button class="btn btn-ghost" id="btnToggleDoctorLog">Xem Doctor Log</button>
         <div class="row">
-          <button id="btnQuickDemo">Chạy nhanh Demo "Vì sao bầu trời có màu xanh?"</button>
-          <button class="secondary" id="btnQuickDoctor">Xem chẩn đoán hệ thống (Doctor)</button>
-        </div>
-        <pre id="doctorBox" class="doc-view hidden" style="margin-top:12px;"></pre>
-      </div>
-
-      <div id="evalCard" class="card hidden">
-        <div class="row" style="justify-content:space-between;">
-          <h3>Kết quả chấm Verifier (Human-Labeled Benchmark)</h3>
-          <button class="secondary sm" id="btnCloseEval">Đóng</button>
-        </div>
-        <pre id="evalOutput" class="doc-view"></pre>
-      </div>
-
-      <div id="runView" class="hidden">
-        <div class="card">
-          <div class="row" style="justify-content:space-between;">
-            <div>
-              <h2 id="vTitle" style="margin-bottom:4px;">Run</h2>
-              <div id="vSub" style="font-size:12px;color:var(--muted);"></div>
-            </div>
-            <div class="row">
-              <span id="vStatusPill" class="pill info">STATUS</span>
-              <span id="vBudgetPill" class="pill">0/12 calls</span>
-              <button class="secondary sm" id="btnResume">Resume</button>
-            </div>
-          </div>
-          <div id="vStepper" class="stepper" style="margin-top:12px;"></div>
-          <div id="vRepairBanner" class="error-box hidden"></div>
-        </div>
-
-        <!-- Gate 0: Missing angle -->
-        <div id="gateAngle" class="card hidden">
-          <h3>Cổng 0: Thiếu góc nhìn riêng của Creator (AWAITING_BRIEF_ANGLE)</h3>
-          <ul id="angleQuestions" style="margin:6px 0 12px;padding-left:20px;"></ul>
-          <label>Trả lời bổ sung góc nhìn creator (--angle)</label>
-          <textarea id="answerAngleInput" placeholder="Ví dụ: Giải thích trực quan bằng trải nghiệm ngắm bầu trời sau mưa lúc nhỏ..."></textarea>
-          <div style="margin-top:10px;">
-            <button id="btnAnswerAngle" class="success">Gửi góc nhìn & tiếp tục</button>
-          </div>
-        </div>
-
-        <!-- Gate 1: Outline Approval -->
-        <div id="gateOutline" class="card hidden">
-          <div class="row" style="justify-content:space-between;margin-bottom:10px;">
-            <h3 id="outlineHeading" style="margin:0;">Cổng 1: Duyệt Dàn Ý</h3>
-            <button id="btnApproveOutline" class="success">Duyệt dàn ý & Viết kịch bản</button>
-          </div>
-          <div id="outlineScenes"></div>
-          <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
-            <label>Hoặc yêu cầu sửa dàn ý (revise outline)</label>
-            <div class="row">
-              <input id="reviseOutlineNote" placeholder="Ví dụ: Thêm ví dụ hoàng hôn vào cảnh S03..." style="flex:1;" />
-              <button id="btnReviseOutline" class="warn">Sửa dàn ý</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Main Workbench Tabs after Draft exists -->
-        <div id="workbench" class="hidden">
-          <div class="tabs">
-            <button class="tab-btn active" data-wtab="script">1. Kịch bản & Ảnh cảnh</button>
-            <button class="tab-btn" data-wtab="evidence">2. Bằng chứng & Duyệt cuối</button>
-            <button class="tab-btn" data-wtab="export">3. Xuất 4 File bàn giao</button>
-            <button class="tab-btn" data-wtab="history">4. Lịch sử & Sự kiện</button>
-          </div>
-
-          <div id="wtab-script" class="card">
-            <div class="row" style="justify-content:space-between;margin-bottom:10px;">
-              <div>
-                <h3 id="draftTitle" style="margin:0;"></h3>
-                <div id="draftDesc" style="font-size:13px;color:var(--muted);margin-top:4px;"></div>
-              </div>
-              <button id="btnGenImages" class="secondary">Tạo ảnh minh họa (Gemini / Mock)</button>
-            </div>
-            <div id="draftScenes"></div>
-            <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:10px;">
-              <label>Phản hồi sửa bản nháp (revise draft — sẽ hủy duyệt cuối cũ & kiểm chứng lại)</label>
-              <div class="row">
-                <input id="reviseDraftNote" value="Bỏ số liệu thiếu nguồn ở tiêu đề và viết lại đoạn trùng kịch bản cũ" style="flex:1;" />
-                <button id="btnReviseDraft" class="warn">Sửa bản nháp</button>
-              </div>
-            </div>
-          </div>
-
-          <div id="wtab-evidence" class="card hidden">
-            <div class="row" style="justify-content:space-between;margin-bottom:10px;">
-              <h3 id="reportHeading" style="margin:0;">Bảng mức độ bằng chứng</h3>
-              <button id="btnRecheckConflict" class="secondary sm">Test Recheck (Nạp nguồn mâu thuẫn)</button>
-            </div>
-            <div style="overflow-x:auto;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Mã</th>
-                    <th>Vị trí</th>
-                    <th>Phát biểu</th>
-                    <th>Mức bằng chứng</th>
-                    <th>Cờ</th>
-                  </tr>
-                </thead>
-                <tbody id="assessmentsBody"></tbody>
-              </table>
-            </div>
-
-            <div id="similaritySection" style="margin-top:16px;"></div>
-
-            <div id="decisionsSection" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
-              <h3>Cổng 2: Quyết định cảnh báo & Duyệt cuối (approve final)</h3>
-              <div id="openWarningsList"></div>
-              <div class="row" style="margin-top:10px;">
-                <input id="approvedByInput" value="creator" style="width:180px;" placeholder="Tên người duyệt" />
-                <button id="btnApproveFinal" class="success">Duyệt cuối phiên bản hiện tại</button>
-              </div>
-            </div>
-          </div>
-
-          <div id="wtab-export" class="card hidden">
-            <div class="row" style="justify-content:space-between;margin-bottom:12px;">
-              <div>
-                <h3 style="margin:0;">Xuất bộ 4 tài liệu bàn giao</h3>
-                <small style="color:var(--muted);">Chỉ xuất được sau khi duyệt cuối đúng cặp draftVersion / reportVersion.</small>
-              </div>
-              <div class="row">
-                <label style="margin:0;display:flex;align-items:center;gap:6px;cursor:pointer;">
-                  <input type="checkbox" id="chkWithImages" checked style="width:auto;" />
-                  Kèm sinh ảnh cảnh
-                </label>
-                <button id="btnExportRun" class="success">Xuất 4 file (export)</button>
-              </div>
-            </div>
-            <div id="exportTabs" class="tabs hidden">
-              <button class="tab-btn active" data-efile="script.md">script.md</button>
-              <button class="tab-btn" data-efile="evidence.md">evidence.md</button>
-              <button class="tab-btn" data-efile="youtube-metadata.md">youtube-metadata.md</button>
-              <button class="tab-btn" data-efile="run-report.json">run-report.json</button>
-            </div>
-            <pre id="exportPreview" class="doc-view">Chưa xuất file cho phiên này.</pre>
-          </div>
-
-          <div id="wtab-history" class="card hidden">
-            <h3>Lịch sử phiên bản & dòng sự kiện kiểm toán</h3>
-            <pre id="historyText" class="doc-view"></pre>
-          </div>
+          <button class="btn btn-ghost" data-close="modalSettings">Đóng</button>
+          <button class="btn btn-primary" id="btnSaveSettings">💾 Lưu vào .env cục bộ</button>
         </div>
       </div>
-    </main>
+      <pre id="settingsDoctorPre" class="code-box hidden" style="margin-top:12px;"></pre>
+    </div>
+  </div>
+
+  <!-- MODAL: MANUAL BRIEF FORM -->
+  <div class="modal-backdrop" id="modalBrief">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>📋 Tạo CreatorBrief chi tiết</h3>
+        <button class="icon-btn" data-close="modalBrief">✕</button>
+      </div>
+      <div class="row" style="margin-bottom:8px;">
+        <button class="btn btn-ghost btn-sm" id="btnFillDemoBrief">🌤️ Nạp Demo Bầu trời xanh</button>
+        <button class="btn btn-ghost btn-sm" id="btnFillMissingAngle">❓ Nạp Brief thiếu góc nhìn</button>
+      </div>
+      <label class="field-label">Chủ đề video (topic)</label>
+      <input class="field-input" id="bfTopic" placeholder="Vì sao bầu trời có màu xanh?" />
+      <label class="field-label">Khán giả mục tiêu (audience)</label>
+      <input class="field-input" id="bfAudience" placeholder="Học sinh, sinh viên, người yêu khoa học..." />
+      <label class="field-label">Thời lượng dự kiến (phút)</label>
+      <input class="field-input" id="bfMinutes" type="number" min="1" value="5" />
+      <label class="field-label">Góc nhìn riêng của creator (để trống để test Cổng 0 hỏi thêm)</label>
+      <textarea class="field-input" id="bfAngle" rows="3" placeholder="Giải thích trực quan không công thức phức tạp..."></textarea>
+      <label class="field-label">Tài liệu nội bộ (mỗi dòng 1 file .md/.txt)</label>
+      <textarea class="field-input" id="bfRefs" rows="2"></textarea>
+      <label class="field-label">Kịch bản cũ để so lặp (mỗi dòng 1 file .md/.txt)</label>
+      <textarea class="field-input" id="bfPrev" rows="2"></textarea>
+      <div class="row between" style="margin-top:16px;">
+        <span class="pill" id="bfModeBadge">Chế độ hiện tại: Mock</span>
+        <div class="row">
+          <button class="btn btn-ghost" data-close="modalBrief">Hủy</button>
+          <button class="btn btn-primary" id="btnSubmitBriefForm">🚀 Khởi chạy Harness</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: VERIFIER EVAL -->
+  <div class="modal-backdrop" id="modalEval">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>🧪 Đánh giá chất lượng Verifier (Human-Labeled Benchmark)</h3>
+        <button class="icon-btn" data-close="modalEval">✕</button>
+      </div>
+      <p style="font-size:13px;color:var(--muted);margin-top:0;">
+        Đo tỷ lệ <strong>phát biểu bị bỏ sót</strong> (có câu chỉ nằm ở <code>title</code>) và <strong>gắn nhầm <code>supports</code></strong> trên bộ dữ liệu <code>fixtures/verifier-benchmark/dataset.json</code>.
+      </p>
+      <div class="row" style="margin-bottom:12px;">
+        <button class="btn btn-ghost btn-sm" id="btnRunEvalMock">Chạy Mock</button>
+        <button class="btn btn-primary btn-sm" id="btnRunEvalLive">⚡ Chạy DeepSeek Live thật</button>
+      </div>
+      <pre id="evalPre" class="code-box">Chọn Mock hoặc DeepSeek Live ở trên để bắt đầu chấm điểm...</pre>
+    </div>
+  </div>
+
+  <!-- MODAL: LIGHTBOX IMAGE -->
+  <div class="modal-backdrop" id="modalLightbox">
+    <img id="lightboxImg" class="lightbox-img" alt="Scene preview" />
   </div>
 
   <div id="toast" class="toast"></div>
 
   <script>
-    const state = {
-      currentRunId: null,
+    const app = {
+      mode: localStorage.getItem("ysh_mode") || "mock",
+      theme: localStorage.getItem("ysh_theme") || "dark",
+      fallbackSearch: localStorage.getItem("ysh_fallback_search") !== "false",
+      conversations: [],
+      activeConvId: null,
+      activeConv: null,
       snapshot: null,
-      exportedDocs: null,
-      chatSessionId: "web-chat-" + Date.now(),
-      chatBrief: null,
+      historyText: "",
+      exportedFiles: null,
+      activeCanvasTab: "script",
+      activeExportFile: "script.md",
+      canvasOpen: false,
+      busy: false,
     };
 
     const $ = (id) => document.getElementById(id);
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderMiniMd(text) {
+      return esc(text)
+        .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\n/g, "<br/>");
+    }
 
     function toast(msg, type = "ok") {
       const el = $("toast");
@@ -437,537 +1248,948 @@
       el._t = setTimeout(() => (el.style.display = "none"), 4500);
     }
 
-    async function api(url, options = {}) {
+    async function api(url, opts = {}) {
       const res = await fetch(url, {
         headers: { "Content-Type": "application/json" },
-        ...options,
+        ...opts,
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || ("HTTP " + res.status));
-      }
+      if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
       return data;
     }
 
-    function escapeHtml(s) {
-      return String(s ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+    function applyTheme(theme) {
+      app.theme = theme;
+      localStorage.setItem("ysh_theme", theme);
+      document.documentElement.setAttribute("data-theme", theme);
+      $("themeIcon").textContent = theme === "dark" ? "☀️" : "🌙";
+      $("themeLabel").textContent = theme === "dark" ? "Chế độ Sáng" : "Chế độ Tối";
     }
 
-    async function loadDoctor() {
-      const doc = await api("/api/doctor");
-      const bCore = $("badgeCore");
-      const bGem = $("badgeGemini");
-      bCore.textContent = doc.liveReadyCore ? "Live DeepSeek+Tavily: SẴN SÀNG" : "Live Core: Chưa có .env (dùng Mock)";
-      bCore.className = "pill " + (doc.liveReadyCore ? "ok" : "warn");
-      bGem.textContent = doc.liveReadyGeminiImages ? "Gemini Image: SẴN SÀNG" : "Gemini Image: Mock SVG";
-      bGem.className = "pill " + (doc.liveReadyGeminiImages ? "ok" : "info");
-      return doc;
+    function applyMode(mode) {
+      app.mode = mode;
+      localStorage.setItem("ysh_mode", mode);
+      $("segMock").className = "seg-btn" + (mode === "mock" ? " active" : "");
+      $("segLive").className = "seg-btn" + (mode === "live" ? " live-active" : "");
+      $("composerModeTag").textContent = mode === "live" ? "⚡ Live DeepSeek" : "🧪 Mock";
+      $("composerModeTag").className = "pill " + (mode === "live" ? "ok" : "info");
+      $("bfModeBadge").textContent = "Chế độ hiện tại: " + (mode === "live" ? "Live AI" : "Mock");
     }
 
-    async function refreshRunsList() {
-      const runs = await api("/api/runs");
-      const container = $("runsList");
-      if (runs.length === 0) {
-        container.innerHTML = '<div style="color:var(--muted);font-size:12px;">Chưa có phiên nào. Hãy tạo phiên mới ở trên.</div>';
-        return;
-      }
-      container.innerHTML = runs
-        .slice()
-        .reverse()
-        .map((r) => `
-          <div class="run-item ${r.runId === state.currentRunId ? "active" : ""}" data-run="${escapeHtml(r.runId)}">
-            <div style="font-weight:600;font-size:13px;">${escapeHtml(r.topic)}</div>
-            <div class="meta">
-              <span>${escapeHtml(r.status)}</span>
-              <span>${escapeHtml(r.mode)} · d${r.draftVersion}/r${r.reportVersion}</span>
+    function setCanvasOpen(open) {
+      app.canvasOpen = open;
+      $("canvasPane").classList.toggle("hidden-pane", !open);
+      $("btnToggleCanvas").textContent = open ? "◨ Thu Canvas" : "◨ Mở Canvas";
+    }
+
+    function openModal(id) { $(id).classList.add("open"); }
+    function closeModal(id) { $(id).classList.remove("open"); }
+
+    document.querySelectorAll("[data-close]").forEach((btn) => {
+      btn.onclick = () => closeModal(btn.dataset.close);
+    });
+    document.querySelectorAll(".modal-backdrop").forEach((bd) => {
+      bd.onclick = (e) => { if (e.target === bd) bd.classList.remove("open"); };
+    });
+
+    function relTime(iso) {
+      const diff = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+      if (diff < 60) return "vừa xong";
+      if (diff < 3600) return Math.floor(diff / 60) + " phút";
+      if (diff < 86400) return Math.floor(diff / 3600) + " giờ";
+      return Math.floor(diff / 86400) + " ngày";
+    }
+
+    function statusDotClass(st) {
+      if (!st) return "";
+      if (st === "NEEDS_REPAIR") return "err";
+      if (st === "FINAL_APPROVED" || st === "EXPORTED") return "ok";
+      if (st.startsWith("AWAITING")) return "warn";
+      return "";
+    }
+
+    // =================================================================
+    // Sidebar Conversations Rendering (Pin, Bump-to-top, Rename, Delete)
+    // =================================================================
+    async function loadConversations() {
+      app.conversations = await api("/api/conversations");
+      renderSidebar();
+    }
+
+    function renderSidebar() {
+      const query = $("convSearch").value.trim().toLowerCase();
+      const filtered = app.conversations.filter((c) =>
+        !query || c.title.toLowerCase().includes(query) || (c.runStatus || "").toLowerCase().includes(query)
+      );
+      const pinned = filtered.filter((c) => c.pinned);
+      const recent = filtered.filter((c) => !c.pinned);
+
+      const renderGroup = (label, items) => {
+        if (items.length === 0) return "";
+        return `<div class="section-label">${label}</div>` + items.map((c) => `
+          <div class="conv-item ${c.id === app.activeConvId ? "active" : ""}" data-cid="${esc(c.id)}">
+            <span class="status-dot ${statusDotClass(c.runStatus)}"></span>
+            <div class="conv-main">
+              <div class="conv-title">${c.pinned ? "📌 " : ""}${esc(c.title)}</div>
+              <div class="conv-sub">
+                <span class="mode-mini ${c.mode === "live" ? "live" : ""}">${esc(c.mode)}</span>
+                <span>${esc(c.runStatus || (c.messageCount + " tin"))}</span>
+                <span>· ${relTime(c.updatedAt)}</span>
+              </div>
+            </div>
+            <div class="conv-actions">
+              <button class="icon-btn act-bump" data-id="${esc(c.id)}" title="Đẩy lên đầu">⬆</button>
+              <button class="icon-btn act-pin ${c.pinned ? "pinned" : ""}" data-id="${esc(c.id)}" data-pin="${c.pinned ? "1" : "0"}" title="${c.pinned ? "Bỏ ghim" : "Ghim lên trên"}">📌</button>
+              <button class="icon-btn act-rename" data-id="${esc(c.id)}" title="Đổi tên">✏️</button>
+              <button class="icon-btn danger act-del" data-id="${esc(c.id)}" title="Xóa cuộc trò chuyện">🗑</button>
             </div>
           </div>
-        `)
-        .join("");
-      container.querySelectorAll(".run-item").forEach((el) => {
-        el.onclick = () => selectRun(el.dataset.run);
+        `).join("");
+      };
+
+      const html = renderGroup("Đã ghim", pinned) + renderGroup("Lịch sử gần đây", recent);
+      $("convList").innerHTML = html || `<div style="padding:18px 10px;color:var(--muted);font-size:12.5px;text-align:center;">Chưa có cuộc trò chuyện nào.<br/>Bấm <strong>＋ Cuộc trò chuyện mới</strong> để bắt đầu.</div>`;
+
+      $("convList").querySelectorAll(".conv-item").forEach((el) => {
+        el.onclick = (e) => {
+          if (e.target.closest(".conv-actions")) return;
+          selectConversation(el.dataset.cid);
+        };
+      });
+      $("convList").querySelectorAll(".act-bump").forEach((b) => {
+        b.onclick = async (e) => {
+          e.stopPropagation();
+          await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ bump: true }),
+          });
+          await loadConversations();
+          toast("Đã đẩy cuộc trò chuyện lên đầu danh sách!");
+        };
+      });
+      $("convList").querySelectorAll(".act-pin").forEach((b) => {
+        b.onclick = async (e) => {
+          e.stopPropagation();
+          const nextPin = b.dataset.pin !== "1";
+          await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ pinned: nextPin }),
+          });
+          await loadConversations();
+          toast(nextPin ? "Đã ghim cuộc trò chuyện!" : "Đã bỏ ghim.");
+        };
+      });
+      $("convList").querySelectorAll(".act-rename").forEach((b) => {
+        b.onclick = async (e) => {
+          e.stopPropagation();
+          const cur = app.conversations.find((x) => x.id === b.dataset.id);
+          const nextTitle = prompt("Nhập tên mới cho cuộc trò chuyện:", cur?.title || "");
+          if (!nextTitle || !nextTitle.trim()) return;
+          await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ title: nextTitle.trim() }),
+          });
+          await loadConversations();
+          if (app.activeConvId === b.dataset.id) $("topConvTitle").textContent = nextTitle.trim();
+        };
+      });
+      $("convList").querySelectorAll(".act-del").forEach((b) => {
+        b.onclick = async (e) => {
+          e.stopPropagation();
+          if (!confirm("Xóa cuộc trò chuyện này khỏi lịch sử?")) return;
+          await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
+          if (app.activeConvId === b.dataset.id) {
+            app.activeConvId = null;
+            app.activeConv = null;
+            app.snapshot = null;
+            setCanvasOpen(false);
+          }
+          await loadConversations();
+          renderChat();
+          toast("Đã xóa cuộc trò chuyện.");
+        };
       });
     }
 
-    async function selectRun(runId) {
-      const data = await api("/api/runs/" + encodeURIComponent(runId));
-      state.currentRunId = runId;
-      state.snapshot = data.snapshot;
-      state.exportedDocs = data.exportedFiles || null;
-      renderSnapshot(data.snapshot, data.historyText);
-      refreshRunsList();
+    async function createNewConversation(modeOverride) {
+      const data = await api("/api/conversations", {
+        method: "POST",
+        body: JSON.stringify({ mode: modeOverride || app.mode }),
+      });
+      await loadConversations();
+      applyConversationPayload(data);
+      setCanvasOpen(false);
+      $("composerInput").focus();
+      return data.conversation;
     }
 
-    function renderSnapshot(snap, historyText) {
-      $("emptyState").classList.add("hidden");
-      $("runView").classList.remove("hidden");
+    async function selectConversation(id) {
+      const data = await api(`/api/conversations/${encodeURIComponent(id)}`);
+      applyConversationPayload(data);
+      if (data.snapshot) setCanvasOpen(true);
+      renderSidebar();
+    }
 
-      $("vTitle").textContent = snap.brief.topic;
-      $("vSub").textContent = `runId: ${snap.runId} · mode: ${snap.mode} · outline v${snap.outline?.version ?? 0} · draft v${snap.draft?.version ?? 0} · report v${snap.report?.reportVersion ?? 0}`;
-      $("vBudgetPill").textContent = `Budget: ${snap.budget.usedModelCalls}/${snap.budget.maxModelCalls} (tổng ${snap.budget.totalModelCalls})`;
+    function applyConversationPayload(data) {
+      app.activeConv = data.conversation;
+      app.activeConvId = data.conversation.id;
+      app.snapshot = data.snapshot || null;
+      app.historyText = data.historyText || "";
+      app.exportedFiles = data.exportedFiles || null;
+      $("topConvTitle").textContent = data.conversation.title;
+      const pill = $("topStatusPill");
+      if (app.snapshot) {
+        pill.classList.remove("hidden");
+        pill.textContent = app.snapshot.status;
+        pill.className = "pill " + (
+          app.snapshot.status === "NEEDS_REPAIR" ? "err" :
+          app.snapshot.status === "FINAL_APPROVED" || app.snapshot.status === "EXPORTED" ? "ok" :
+          app.snapshot.status.startsWith("AWAITING") ? "warn" : "info"
+        );
+      } else {
+        pill.classList.add("hidden");
+      }
+      renderChat();
+      renderCanvas();
+    }
 
-      const statusPill = $("vStatusPill");
-      statusPill.textContent = snap.status;
-      statusPill.className = "pill " + (
-        snap.status === "NEEDS_REPAIR" ? "err" :
-        snap.status === "FINAL_APPROVED" || snap.status === "EXPORTED" ? "ok" :
-        snap.status.startsWith("AWAITING") ? "warn" : "info"
-      );
+    // =================================================================
+    // Center Chat Rendering
+    // =================================================================
+    function renderChat() {
+      const box = $("chatInner");
+      const conv = app.activeConv;
 
-      // Stepper
+      if (!conv || conv.messages.length === 0) {
+        box.innerHTML = `
+          <div class="hero">
+            <div class="hero-badge">✦ DeepSeek Harness · Tavily Search · Google Gemini 16:9</div>
+            <h2>Hôm nay bạn muốn làm video gì?</h2>
+            <p>
+              Trò chuyện trực tiếp với <strong>DeepSeek Harness</strong> để chốt góc nhìn creator, tự động kiểm chứng mọi số liệu (kể cả tiêu đề), chống trùng kịch bản cũ và tạo ảnh storyboard bằng <strong>Gemini</strong>.
+            </p>
+            <div class="starter-grid">
+              <div class="starter-card" id="stDemo">
+                <div class="st-ico">🌤️</div>
+                <div class="st-title">Demo: Vì sao bầu trời có màu xanh?</div>
+                <div class="st-desc">Chạy ngay kịch bản mẫu có số liệu 92% thiếu nguồn ở tiêu đề & đoạn trùng kịch bản cũ để kiểm chứng toàn bộ Harness.</div>
+              </div>
+              <div class="starter-card" id="stChat">
+                <div class="st-ico">💬</div>
+                <div class="st-title">Trò chuyện lấy Brief cùng DeepSeek</div>
+                <div class="st-desc">Nhắn chủ đề của bạn, DeepSeek sẽ hỏi từng bước về khán giả, thời lượng và góc nhìn riêng của creator.</div>
+              </div>
+              <div class="starter-card" id="stMissingAngle">
+                <div class="st-ico">❓</div>
+                <div class="st-title">Test Cổng 0: Thiếu góc nhìn creator</div>
+                <div class="st-desc">Kiểm chứng bất biến: thiếu góc nhìn riêng thì Harness dừng hỏi thêm và tuyệt đối chưa gọi Writer.</div>
+              </div>
+              <div class="starter-card" id="stBriefForm">
+                <div class="st-ico">📋</div>
+                <div class="st-title">Nhập Brief chi tiết bằng Form</div>
+                <div class="st-desc">Đính kèm file tài liệu nội bộ (.md/.txt) và kịch bản cũ để đối chiếu lặp ngay từ đầu.</div>
+              </div>
+            </div>
+          </div>
+        `;
+        $("stDemo").onclick = () => runPresetInActiveConv("demo");
+        $("stMissingAngle").onclick = () => runPresetInActiveConv("missing-angle");
+        $("stChat").onclick = () => {
+          $("composerInput").value = "Tôi muốn làm video YouTube giáo dục giải thích vì sao bầu trời có màu xanh";
+          $("composerInput").focus();
+        };
+        $("stBriefForm").onclick = () => openModal("modalBrief");
+        return;
+      }
+
+      const htmlParts = [];
+      for (const m of conv.messages) {
+        if (m.role === "user") {
+          htmlParts.push(`
+            <div class="msg-row user">
+              <div class="bubble">${renderMiniMd(m.content)}</div>
+            </div>
+          `);
+        } else {
+          htmlParts.push(`
+            <div class="msg-row assistant">
+              <div class="avatar">✦</div>
+              <div class="bubble">${renderMiniMd(m.content)}</div>
+            </div>
+          `);
+        }
+      }
+
+      // Live Brief Progress card when chatting before run starts
+      const b = conv.draftBrief || {};
+      if (!conv.runId && Object.keys(b).length > 0) {
+        const chip = (label, val) => val
+          ? `<span class="pill ok">✓ ${label}: ${esc(String(val).slice(0, 38))}</span>`
+          : `<span class="pill">○ ${label}</span>`;
+        htmlParts.push(`
+          <div class="inline-card">
+            <div class="row between">
+              <strong>📋 Tiến độ thu thập CreatorBrief</strong>
+              <span class="pill ${conv.briefReady ? "ok" : "warn"}">${conv.briefReady ? "Sẵn sàng chạy Harness" : "Đang bổ sung"}</span>
+            </div>
+            <div class="brief-chips">
+              ${chip("Chủ đề", b.topic)}
+              ${chip("Khán giả", b.audience)}
+              ${chip("Thời lượng", b.targetMinutes ? b.targetMinutes + " phút" : "")}
+              ${chip("Góc nhìn creator", b.creatorAngle)}
+            </div>
+            ${conv.briefReady ? `<button class="btn btn-primary" id="btnLaunchFromBrief">🚀 Khởi chạy Harness với Brief này (${app.mode.toUpperCase()})</button>` : ""}
+          </div>
+        `);
+      }
+
+      // Inline quick action card when run is active
+      if (app.snapshot) {
+        const s = app.snapshot;
+        htmlParts.push(`
+          <div class="inline-card">
+            <div class="row between">
+              <div>
+                <strong>⚡ Phiên Harness: <code>${esc(s.runId)}</code></strong>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px;">
+                  outline v${s.outline?.version ?? 0} · draft v${s.draft?.version ?? 0} · report v${s.report?.reportVersion ?? 0} · budget ${s.budget.usedModelCalls}/${s.budget.maxModelCalls}
+                </div>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btnOpenCanvasInline">◨ Mở Canvas chi tiết</button>
+            </div>
+          </div>
+        `);
+      }
+
+      if (app.busy) {
+        htmlParts.push(`
+          <div class="msg-row assistant">
+            <div class="avatar">✦</div>
+            <div class="typing"><span class="dot-anim"></span><span class="dot-anim"></span><span class="dot-anim"></span><span>Đang xử lý (${app.mode.toUpperCase()})...</span></div>
+          </div>
+        `);
+      }
+
+      box.innerHTML = htmlParts.join("");
+      const sc = $("chatScroll");
+      sc.scrollTop = sc.scrollHeight;
+
+      const launchBtn = $("btnLaunchFromBrief");
+      if (launchBtn) {
+        launchBtn.onclick = () => startRunInConversation(conv.finalBrief || conv.draftBrief);
+      }
+      const openC = $("btnOpenCanvasInline");
+      if (openC) openC.onclick = () => setCanvasOpen(true);
+    }
+
+    // =================================================================
+    // Right Canvas Inspector Rendering
+    // =================================================================
+    function renderCanvas() {
+      const snap = app.snapshot;
+      if (!snap) {
+        $("canvasTitle").textContent = "Harness Canvas";
+        $("canvasSub").textContent = "Chưa có phiên chạy nào gắn với cuộc trò chuyện này";
+        $("canvasStepper").innerHTML = "";
+        $("canvasBody").innerHTML = `<div class="card" style="color:var(--muted);font-size:13px;">Khi bạn khởi chạy một phiên Harness (từ chat, form brief hoặc nút Demo), toàn bộ Dàn ý, Kịch bản, Ảnh Gemini, Bảng Bằng Chứng và 4 File Bàn Giao sẽ hiển thị trực tiếp tại đây.</div>`;
+        return;
+      }
+
+      $("canvasTitle").textContent = snap.brief.topic;
+      $("canvasSub").textContent = `${snap.runId} · ${snap.mode.toUpperCase()} · outline v${snap.outline?.version ?? 0} / draft v${snap.draft?.version ?? 0} / report v${snap.report?.reportVersion ?? 0}`;
+      $("canvasBudget").textContent = `${snap.budget.usedModelCalls}/${snap.budget.maxModelCalls} calls`;
+
       const steps = [
-        ["AWAITING_BRIEF_ANGLE", "1. Chốt Brief"],
-        ["AWAITING_OUTLINE_APPROVAL", "2. Duyệt Dàn ý"],
-        ["AWAITING_FINAL_APPROVAL", "3. Kiểm chứng & Duyệt cuối"],
-        ["FINAL_APPROVED", "4. Đã duyệt cuối"],
-        ["EXPORTED", "5. Đã xuất 4 file"],
+        ["1. Brief", 0], ["2. Dàn ý", 1], ["3. Kiểm chứng", 2], ["4. Duyệt cuối", 3], ["5. Xuất 4 file", 4],
       ];
-      const order = {
+      const rank = {
         INITIALIZED: 0, AWAITING_BRIEF_ANGLE: 0, COLLECTING_SOURCES: 1, GENERATING_OUTLINE: 1,
         AWAITING_OUTLINE_APPROVAL: 1, WRITING_DRAFT: 2, DRAFT_READY_FOR_VERIFICATION: 2,
-        VERIFYING: 2, NEEDS_REPAIR: 2, AWAITING_FINAL_APPROVAL: 2, FINAL_APPROVED: 3, EXPORTED: 4
+        VERIFYING: 2, NEEDS_REPAIR: 2, AWAITING_FINAL_APPROVAL: 2, FINAL_APPROVED: 3, EXPORTED: 4,
       };
-      const curIdx = order[snap.status] ?? 0;
-      $("vStepper").innerHTML = steps.map(([st, label], idx) => {
-        let cls = "step";
-        if (snap.status === "NEEDS_REPAIR" && idx === 2) cls += " error";
-        else if (idx < curIdx) cls += " done";
-        else if (idx === curIdx) cls += " current";
+      const cur = rank[snap.status] ?? 0;
+      $("canvasStepper").innerHTML = steps.map(([label, idx]) => {
+        let cls = "step-chip";
+        if (snap.status === "NEEDS_REPAIR" && idx === 2) cls += " err";
+        else if (idx < cur) cls += " done";
+        else if (idx === cur) cls += " current";
         return `<span class="${cls}">${label}</span>`;
       }).join("");
 
-      const repairBanner = $("vRepairBanner");
+      const blocks = [];
+
       if (snap.status === "NEEDS_REPAIR" && snap.repairState) {
-        repairBanner.classList.remove("hidden");
-        repairBanner.innerHTML = `<strong>NEEDS_REPAIR [${escapeHtml(snap.repairState.step)}]:</strong> ${escapeHtml(snap.repairState.reason)}`;
-      } else {
-        repairBanner.classList.add("hidden");
-      }
-
-      // Gate 0: Missing angle
-      if (snap.status === "AWAITING_BRIEF_ANGLE") {
-        $("gateAngle").classList.remove("hidden");
-        const qs = snap.briefCheck?.questions || [];
-        $("angleQuestions").innerHTML = qs.map((q) => `<li><strong>${escapeHtml(q.id)}:</strong> ${escapeHtml(q.question)}</li>`).join("");
-      } else {
-        $("gateAngle").classList.add("hidden");
-      }
-
-      // Gate 1: Outline approval
-      if (snap.status === "AWAITING_OUTLINE_APPROVAL" && snap.outline) {
-        $("gateOutline").classList.remove("hidden");
-        $("outlineHeading").textContent = `Cổng 1: Duyệt Dàn Ý v${snap.outline.version} (${snap.outline.estimatedMinutes} phút)`;
-        $("outlineScenes").innerHTML = snap.outline.scenes.map((sc) => `
-          <div class="scene-card">
-            <div class="row" style="justify-content:space-between;">
-              <strong>${escapeHtml(sc.sceneId)} — ${escapeHtml(sc.purpose)}</strong>
-              <span class="pill">${sc.seconds}s</span>
-            </div>
-            <ul style="margin:6px 0 4px;padding-left:18px;font-size:13px;">
-              ${sc.keyPoints.map((kp) => `<li>${escapeHtml(kp)}</li>`).join("")}
-            </ul>
-            <div style="font-size:11px;color:var(--muted);">Nguồn gợi ý: ${escapeHtml(sc.passageIds.join(", ") || "Không")}</div>
+        blocks.push(`
+          <div class="alert-err">
+            <strong>⛔ NEEDS_REPAIR [${esc(snap.repairState.step)}]</strong>
+            <div style="font-size:12.5px;margin-top:4px;">${esc(snap.repairState.reason)}</div>
           </div>
-        `).join("");
-      } else {
-        $("gateOutline").classList.add("hidden");
+        `);
       }
 
-      // Workbench after draft exists
-      if (snap.draft) {
-        $("workbench").classList.remove("hidden");
-        $("draftTitle").textContent = `Draft v${snap.draft.version}: ${snap.draft.title}`;
-        $("draftDesc").textContent = snap.draft.description;
+      // Gate 0: Missing creatorAngle
+      if (snap.status === "AWAITING_BRIEF_ANGLE") {
+        const qs = snap.briefCheck?.questions || [];
+        blocks.push(`
+          <div class="card">
+            <h3>❓ Cổng 0: Bổ sung góc nhìn riêng của Creator</h3>
+            <ul style="margin:6px 0 12px;padding-left:18px;font-size:13px;color:var(--text-soft);">
+              ${qs.map((q) => `<li><strong>${esc(q.id)}:</strong> ${esc(q.question)}</li>`).join("")}
+            </ul>
+            <textarea class="field-input" id="cAngleInput" rows="3" placeholder="Nhập góc nhìn / thông điệp riêng bạn muốn khán giả nhớ nhất..."></textarea>
+            <div style="margin-top:10px;">
+              <button class="btn btn-success" id="btnCanvasAnswerAngle">✓ Gửi góc nhìn & tiếp tục</button>
+            </div>
+          </div>
+        `);
+      }
 
-        const visMap = new Map((snap.generatedVisuals || []).map((v) => [v.sceneId, v]));
-        $("draftScenes").innerHTML = snap.draft.scenes.map((sc) => {
-          const vis = visMap.get(sc.sceneId);
-          let imgHtml = `<div class="scene-placeholder">Chưa tạo ảnh cảnh ${escapeHtml(sc.sceneId)}<br/>Bấm "Tạo ảnh minh họa"</div>`;
-          if (vis && vis.filePath && !vis.error) {
-            const fileName = vis.filePath.split(/[\\/]/).pop();
-            imgHtml = `<img class="scene-img" src="/api/runs/${encodeURIComponent(snap.runId)}/images/${encodeURIComponent(fileName)}?t=${Date.now()}" alt="Scene ${escapeHtml(sc.sceneId)}" />`;
-          } else if (vis && vis.error) {
-            imgHtml = `<div class="scene-placeholder" style="color:#fca5a5;">Lỗi ảnh: ${escapeHtml(vis.error)}</div>`;
-          }
-          return `
-            <div class="scene-card">
-              <div class="scene-grid">
-                <div>
-                  <div class="row" style="justify-content:space-between;margin-bottom:6px;">
-                    <strong>Cảnh ${escapeHtml(sc.sceneId)}</strong>
-                    <span class="pill">${sc.seconds}s · Nguồn: ${escapeHtml(sc.passageIds.join(", ") || "—")}</span>
-                  </div>
-                  <p style="margin:0 0 8px;white-space:pre-line;font-size:13.5px;">${escapeHtml(sc.narration)}</p>
-                  <div style="font-size:12px;color:#93c5fd;"><strong>Visual Cue:</strong> ${escapeHtml(sc.visualCue)}</div>
+      // Gate 1: Outline Approval
+      if (snap.status === "AWAITING_OUTLINE_APPROVAL" && snap.outline) {
+        blocks.push(`
+          <div class="card">
+            <div class="row between" style="margin-bottom:10px;">
+              <h3 style="margin:0;">🧭 Cổng 1: Duyệt Dàn Ý v${snap.outline.version} (${snap.outline.estimatedMinutes} phút)</h3>
+              <button class="btn btn-success btn-sm" id="btnCanvasApproveOutline">✓ Duyệt & Viết kịch bản</button>
+            </div>
+            ${snap.outline.scenes.map((sc) => `
+              <div class="scene-card">
+                <div class="row between">
+                  <strong>${esc(sc.sceneId)} — ${esc(sc.purpose)}</strong>
+                  <span class="pill">${sc.seconds}s</span>
                 </div>
-                <div>${imgHtml}</div>
+                <ul style="margin:6px 0 4px;padding-left:18px;font-size:12.5px;color:var(--text-soft);">
+                  ${sc.keyPoints.map((kp) => `<li>${esc(kp)}</li>`).join("")}
+                </ul>
+                <div style="font-size:11px;color:var(--muted);">Nguồn gợi ý: ${esc(sc.passageIds.join(", ") || "—")}</div>
+              </div>
+            `).join("")}
+            <label class="field-label">Hoặc yêu cầu sửa dàn ý (revise outline)</label>
+            <div class="row">
+              <input class="field-input" id="cReviseOutlineNote" placeholder="Ví dụ: Thêm ví dụ hoàng hôn vào cảnh S03..." style="flex:1;" />
+              <button class="btn btn-warn btn-sm" id="btnCanvasReviseOutline">Sửa dàn ý</button>
+            </div>
+          </div>
+        `);
+      }
+
+      // Workbench tabs once draft exists
+      if (snap.draft) {
+        blocks.push(`
+          <div class="tab-strip">
+            <button class="tab-pill ${app.activeCanvasTab === "script" ? "active" : ""}" data-ctab="script">🎬 Kịch bản & Ảnh</button>
+            <button class="tab-pill ${app.activeCanvasTab === "evidence" ? "active" : ""}" data-ctab="evidence">🛡️ Bằng chứng</button>
+            <button class="tab-pill ${app.activeCanvasTab === "export" ? "active" : ""}" data-ctab="export">📦 4 File Xuất</button>
+            <button class="tab-pill ${app.activeCanvasTab === "history" ? "active" : ""}" data-ctab="history">🕒 Audit</button>
+          </div>
+        `);
+
+        if (app.activeCanvasTab === "script") {
+          const visMap = new Map((snap.generatedVisuals || []).map((v) => [v.sceneId, v]));
+          blocks.push(`
+            <div class="card">
+              <div class="row between" style="margin-bottom:10px;">
+                <div>
+                  <h3 style="margin:0;">Draft v${snap.draft.version}: ${esc(snap.draft.title)}</h3>
+                  <div style="font-size:12.5px;color:var(--muted);margin-top:4px;">${esc(snap.draft.description)}</div>
+                </div>
+                <button class="btn btn-primary btn-sm" id="btnCanvasGenImages">✨ Tạo ảnh (${app.mode.toUpperCase()})</button>
+              </div>
+              ${snap.draft.scenes.map((sc) => {
+                const vis = visMap.get(sc.sceneId);
+                let imgBlock = "";
+                if (vis && vis.filePath && !vis.error) {
+                  const fn = vis.filePath.split(/[\\/]/).pop();
+                  const srcUrl = `/api/runs/${encodeURIComponent(snap.runId)}/images/${encodeURIComponent(fn)}?t=${Date.now()}`;
+                  imgBlock = `<img class="scene-img" src="${srcUrl}" data-zoom="${srcUrl}" alt="Scene ${esc(sc.sceneId)}" />`;
+                } else if (vis && vis.error) {
+                  imgBlock = `<div class="alert-err" style="margin-top:8px;font-size:12px;">Lỗi ảnh ${esc(sc.sceneId)}: ${esc(vis.error)}</div>`;
+                }
+                return `
+                  <div class="scene-card">
+                    <div class="row between" style="margin-bottom:6px;">
+                      <strong>Cảnh ${esc(sc.sceneId)}</strong>
+                      <span class="pill">${sc.seconds}s · ${esc(sc.passageIds.join(", ") || "—")}</span>
+                    </div>
+                    <div style="font-size:13.5px;white-space:pre-line;line-height:1.6;">${esc(sc.narration)}</div>
+                    <div style="font-size:12px;color:var(--accent-2);margin-top:8px;"><strong>Visual Cue:</strong> ${esc(sc.visualCue)}</div>
+                    ${imgBlock}
+                  </div>
+                `;
+              }).join("")}
+              <label class="field-label">Sửa bản nháp theo phản hồi (revise draft — hủy duyệt cuối cũ & kiểm chứng lại)</label>
+              <div class="row">
+                <input class="field-input" id="cReviseDraftNote" value="Bỏ số liệu thiếu nguồn ở tiêu đề và viết lại đoạn trùng kịch bản cũ" style="flex:1;" />
+                <button class="btn btn-warn btn-sm" id="btnCanvasReviseDraft">Sửa nháp</button>
               </div>
             </div>
-          `;
-        }).join("");
-
-        // Evidence report
-        if (snap.report) {
-          $("reportHeading").textContent = `Bảng bằng chứng — report v${snap.report.reportVersion} / draft v${snap.report.draftVersion} (search=${snap.report.searchStatus})`;
-          $("assessmentsBody").innerHTML = snap.report.assessments.map((a) => {
-            const tierCls =
-              a.evidenceLevel === "two_plus_sources" ? "ok" :
-              a.evidenceLevel === "one_source" ? "info" :
-              a.evidenceLevel === "creator_view" ? "purple" : "warn";
-            const flags = [];
-            if (a.hasConflict) flags.push('<span class="pill err">MÂU THUẪN</span>');
-            if (a.internalOnly) flags.push('<span class="pill purple">NỘI BỘ</span>');
-            if (a.hasUnknownOrigin) flags.push('<span class="pill warn">XUẤT XỨ CHƯA RÕ</span>');
-            return `
-              <tr>
-                <td><code>${escapeHtml(a.claimId)}</code></td>
-                <td>${escapeHtml(a.location)}</td>
-                <td>${escapeHtml(a.text)}</td>
-                <td><span class="pill ${tierCls}">${escapeHtml(a.evidenceLabel)}</span></td>
-                <td>${flags.join(" ") || "—"}</td>
-              </tr>
-            `;
-          }).join("");
-
-          // Similarity section
-          if (snap.report.similarityNote) {
-            $("similaritySection").innerHTML = `<div class="pill info">So lặp kịch bản cũ: ${escapeHtml(snap.report.similarityNote)}</div>`;
-          } else if (snap.report.similarityFlags.length === 0) {
-            $("similaritySection").innerHTML = `<div class="pill ok">Không phát hiện đoạn lời thoại trùng lặp với kịch bản cũ.</div>`;
-          } else {
-            $("similaritySection").innerHTML = `
-              <h4 style="margin:0 0 8px;">Cảnh báo trùng kịch bản cũ (${snap.report.similarityFlags.length})</h4>
-              ${snap.report.similarityFlags.map((f) => `
-                <div class="warning-box">
-                  <div><strong>Cảnh ${escapeHtml(f.sceneId)}</strong> trùng với <code>${escapeHtml(f.previousFile)}</code> — Điểm <strong>${f.score.toFixed(2)}</strong> (${escapeHtml(f.matchType)})</div>
-                  <div style="font-size:12px;margin-top:4px;color:var(--muted);">Bản nháp: "${escapeHtml(f.draftExcerpt)}"</div>
-                </div>
-              `).join("")}
-            `;
-          }
-
-          // Open warnings decision form
-          const requiredWarnings = (snap.report.warnings || []).filter((w) => w.requiresDecision);
-          const existingDecs = new Map((snap.finalApproval?.decisions || []).map((d) => [d.warningId, d.reason]));
-          if (requiredWarnings.length === 0) {
-            $("openWarningsList").innerHTML = `<div class="pill ok">Không còn cảnh báo biên tập nào mở — sẵn sàng duyệt cuối ngay!</div>`;
-          } else {
-            $("openWarningsList").innerHTML = requiredWarnings.map((w) => `
-              <div class="warning-box">
-                <div style="font-size:13px;font-weight:600;"><code>${escapeHtml(w.warningId)}</code> — ${escapeHtml(w.message)}</div>
-                <label>Lý do creator xác nhận giữ (hoặc sang tab 1 bấm "Sửa bản nháp" để loại bỏ)</label>
-                <input class="decision-reason-input" data-wid="${escapeHtml(w.warningId)}" value="${escapeHtml(existingDecs.get(w.warningId) || "")}" placeholder="Nhập lý do rõ ràng nếu muốn giữ mục này..." />
-              </div>
-            `).join("");
-          }
-          $("btnApproveFinal").disabled = snap.status !== "AWAITING_FINAL_APPROVAL";
+          `);
         }
 
-        // Export preview
-        renderExportPreview();
-        $("historyText").textContent = historyText || "";
-      } else {
-        $("workbench").classList.add("hidden");
-      }
-    }
+        if (app.activeCanvasTab === "evidence" && snap.report) {
+          const r = snap.report;
+          const reqWarns = (r.warnings || []).filter((w) => w.requiresDecision);
+          const existingDecs = new Map((snap.finalApproval?.decisions || []).map((d) => [d.warningId, d.reason]));
 
-    function renderExportPreview(selectedFile = "script.md") {
-      if (!state.exportedDocs) {
-        $("exportTabs").classList.add("hidden");
-        $("exportPreview").textContent = "Chưa xuất file cho phiên này. Hãy duyệt cuối rồi bấm 'Xuất 4 file (export)'.";
-        return;
+          blocks.push(`
+            <div class="card">
+              <div class="row between" style="margin-bottom:10px;">
+                <h3 style="margin:0;">Report v${r.reportVersion} / Draft v${r.draftVersion}</h3>
+                <button class="btn btn-ghost btn-sm" id="btnCanvasRecheck">🔄 Test Recheck (Nguồn mâu thuẫn)</button>
+              </div>
+              <div style="overflow-x:auto;">
+                <table>
+                  <thead><tr><th>Mã</th><th>Vị trí</th><th>Phát biểu</th><th>Mức bằng chứng</th></tr></thead>
+                  <tbody>
+                    ${r.assessments.map((a) => {
+                      const cls =
+                        a.evidenceLevel === "two_plus_sources" ? "ok" :
+                        a.evidenceLevel === "one_source" ? "info" :
+                        a.evidenceLevel === "creator_view" ? "purple" : "warn";
+                      const extra = [
+                        a.hasConflict ? '<span class="pill err">MÂU THUẪN</span>' : "",
+                        a.internalOnly ? '<span class="pill purple">NỘI BỘ</span>' : "",
+                      ].join(" ");
+                      return `
+                        <tr>
+                          <td><code>${esc(a.claimId)}</code></td>
+                          <td>${esc(a.location)}</td>
+                          <td>${esc(a.text)}</td>
+                          <td><span class="pill ${cls}">${esc(a.evidenceLabel)}</span> ${extra}</td>
+                        </tr>
+                      `;
+                    }).join("")}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>🔁 So lặp kịch bản cũ</h3>
+              ${r.similarityNote
+                ? `<span class="pill info">${esc(r.similarityNote)}</span>`
+                : r.similarityFlags.length === 0
+                  ? `<span class="pill ok">✓ Không phát hiện đoạn trùng lặp vượt ngưỡng 0.60</span>`
+                  : r.similarityFlags.map((f) => `
+                    <div class="alert-warn">
+                      <div><strong>Cảnh ${esc(f.sceneId)}</strong> trùng <code>${esc(f.previousFile)}</code> — điểm <strong>${f.score.toFixed(2)}</strong> (${esc(f.matchType)})</div>
+                      <div style="font-size:12px;color:var(--muted);margin-top:4px;">"${esc(f.draftExcerpt)}"</div>
+                    </div>
+                  `).join("")
+              }
+            </div>
+
+            <div class="card">
+              <h3>✅ Cổng 2: Quyết định cảnh báo & Duyệt cuối</h3>
+              ${reqWarns.length === 0
+                ? `<div class="pill ok" style="margin-bottom:10px;">✓ Không còn cảnh báo biên tập nào mở — sẵn sàng duyệt cuối!</div>`
+                : reqWarns.map((w) => `
+                  <div class="alert-warn">
+                    <div style="font-size:12.5px;font-weight:700;"><code>${esc(w.warningId)}</code></div>
+                    <div style="font-size:12.5px;margin:4px 0 8px;">${esc(w.message)}</div>
+                    <input class="field-input c-dec-input" data-wid="${esc(w.warningId)}" value="${esc(existingDecs.get(w.warningId) || "")}" placeholder="Nhập lý do giữ mục này (hoặc sang tab Kịch bản bấm Sửa nháp)..." />
+                  </div>
+                `).join("")
+              }
+              <div class="row" style="margin-top:10px;">
+                <input class="field-input" id="cApprovedBy" value="creator" style="width:150px;" />
+                <button class="btn btn-success" id="btnCanvasApproveFinal" ${snap.status !== "AWAITING_FINAL_APPROVAL" ? "disabled" : ""}>✓ Duyệt cuối (v${snap.draft.version}/r${r.reportVersion})</button>
+              </div>
+            </div>
+          `);
+        }
+
+        if (app.activeCanvasTab === "export") {
+          const files = app.exportedFiles;
+          blocks.push(`
+            <div class="card">
+              <div class="row between" style="margin-bottom:12px;">
+                <div>
+                  <h3 style="margin:0;">Xuất đủ 4 tài liệu bàn giao</h3>
+                  <div style="font-size:12px;color:var(--muted);">Bắt buộc đã duyệt cuối đúng phiên bản.</div>
+                </div>
+                <div class="row">
+                  <label class="row" style="font-size:12px;cursor:pointer;">
+                    <input type="checkbox" id="cExportWithImages" checked style="width:auto;" /> Kèm ảnh
+                  </label>
+                  <button class="btn btn-success btn-sm" id="btnCanvasExport">📦 Xuất 4 file</button>
+                </div>
+              </div>
+              ${files ? `
+                <div class="tab-strip">
+                  ${["script.md", "evidence.md", "youtube-metadata.md", "run-report.json"].map((fn) => `
+                    <button class="tab-pill ${app.activeExportFile === fn ? "active" : ""}" data-ef="${fn}">${fn}</button>
+                  `).join("")}
+                </div>
+                <div class="row between" style="margin-bottom:8px;">
+                  <span class="pill ok">✓ Đã xuất thành công</span>
+                  <button class="btn btn-ghost btn-sm" id="btnCopyExport">📋 Copy nội dung</button>
+                </div>
+                <pre class="code-box">${esc(files[app.activeExportFile] || "")}</pre>
+              ` : `<div style="font-size:13px;color:var(--muted);">Chưa xuất file cho phiên này. Hãy duyệt cuối ở tab <strong>Bằng chứng</strong> rồi bấm <strong>Xuất 4 file</strong>.</div>`}
+            </div>
+          `);
+        }
+
+        if (app.activeCanvasTab === "history") {
+          blocks.push(`<pre class="code-box">${esc(app.historyText || "")}</pre>`);
+        }
       }
-      $("exportTabs").classList.remove("hidden");
-      $("exportTabs").querySelectorAll(".tab-btn").forEach((b) => {
-        b.classList.toggle("active", b.dataset.efile === selectedFile);
+
+      $("canvasBody").innerHTML = blocks.join("");
+
+      // Bind Canvas events
+      $("canvasBody").querySelectorAll("[data-ctab]").forEach((b) => {
+        b.onclick = () => { app.activeCanvasTab = b.dataset.ctab; renderCanvas(); };
       });
-      $("exportPreview").textContent = state.exportedDocs[selectedFile] || "";
-    }
-
-    // Sidebar tabs
-    $("sideTabBrief").onclick = () => {
-      $("sideTabBrief").classList.add("active");
-      $("sideTabChat").classList.remove("active");
-      $("panelBriefForm").classList.remove("hidden");
-      $("panelChat").classList.add("hidden");
-    };
-    $("sideTabChat").onclick = () => {
-      $("sideTabChat").classList.add("active");
-      $("sideTabBrief").classList.remove("active");
-      $("panelChat").classList.remove("hidden");
-      $("panelBriefForm").classList.add("hidden");
-    };
-
-    // Workbench tabs
-    document.querySelectorAll("[data-wtab]").forEach((btn) => {
-      btn.onclick = () => {
-        document.querySelectorAll("[data-wtab]").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        ["script", "evidence", "export", "history"].forEach((name) => {
-          $("wtab-" + name).classList.toggle("hidden", name !== btn.dataset.wtab);
-        });
-      };
-    });
-
-    // Export file tabs
-    $("exportTabs").querySelectorAll(".tab-btn").forEach((btn) => {
-      btn.onclick = () => renderExportPreview(btn.dataset.efile);
-    });
-
-    // Load fixture presets
-    async function fillFixture(name) {
-      const brief = await api("/api/fixtures/" + name);
-      $("fTopic").value = brief.topic || "";
-      $("fAudience").value = brief.audience || "";
-      $("fMinutes").value = brief.targetMinutes || 5;
-      $("fAngle").value = brief.creatorAngle || "";
-      $("fRefs").value = (brief.referenceFiles || []).join("\n");
-      $("fPrevScripts").value = (brief.previousScripts || []).join("\n");
-      toast("Đã nạp dữ liệu mẫu: " + name);
-    }
-
-    $("btnLoadDemo").onclick = () => fillFixture("demo");
-    $("btnLoadMissingAngle").onclick = () => fillFixture("missing-angle");
-    $("btnRefreshRuns").onclick = () => refreshRunsList();
-
-    $("btnQuickDemo").onclick = async () => {
-      await fillFixture("demo");
-      $("btnStartRun").click();
-    };
-
-    $("btnQuickDoctor").onclick = async () => {
-      const doc = await api("/api/doctor");
-      $("doctorBox").classList.remove("hidden");
-      $("doctorBox").textContent = doc.formatted;
-    };
-
-    $("btnStartRun").onclick = async () => {
-      try {
-        const brief = {
-          topic: $("fTopic").value.trim(),
-          audience: $("fAudience").value.trim(),
-          targetMinutes: Number($("fMinutes").value) || 5,
-          creatorAngle: $("fAngle").value.trim(),
-          referenceFiles: $("fRefs").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
-          previousScripts: $("fPrevScripts").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+      $("canvasBody").querySelectorAll("[data-ef]").forEach((b) => {
+        b.onclick = () => { app.activeExportFile = b.dataset.ef; renderCanvas(); };
+      });
+      $("canvasBody").querySelectorAll("[data-zoom]").forEach((img) => {
+        img.onclick = () => {
+          $("lightboxImg").src = img.dataset.zoom;
+          openModal("modalLightbox");
         };
-        const mode = $("modeSelect").value;
-        toast("Đang khởi tạo phiên (" + mode + ")...", "ok");
-        const data = await api("/api/runs", {
+      });
+
+      const bind = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
+
+      bind("btnCanvasAnswerAngle", async () => {
+        try {
+          const angle = $("cAngleInput").value.trim();
+          await runAction(`/api/runs/${encodeURIComponent(snap.runId)}/answer`, {
+            angle,
+            allowMockSearchFallback: app.fallbackSearch,
+          }, "Đã bổ sung góc nhìn creator!");
+        } catch (e) { toast(e.message, "err"); }
+      });
+
+      bind("btnCanvasApproveOutline", async () => {
+        try {
+          await runAction(`/api/runs/${encodeURIComponent(snap.runId)}/approve-outline`, {
+            version: snap.outline.version,
+          }, "Đã duyệt dàn ý & hoàn tất kiểm chứng!");
+        } catch (e) { toast(e.message, "err"); }
+      });
+
+      bind("btnCanvasReviseOutline", async () => {
+        try {
+          await runAction(`/api/runs/${encodeURIComponent(snap.runId)}/revise-outline`, {
+            note: $("cReviseOutlineNote").value.trim(),
+          }, "Đã cập nhật dàn ý phiên bản mới!");
+        } catch (e) { toast(e.message, "err"); }
+      });
+
+      bind("btnCanvasReviseDraft", async () => {
+        try {
+          await runAction(`/api/runs/${encodeURIComponent(snap.runId)}/revise-draft`, {
+            note: $("cReviseDraftNote").value.trim(),
+          }, "Đã sửa bản nháp & kiểm chứng lại!");
+        } catch (e) { toast(e.message, "err"); }
+      });
+
+      bind("btnCanvasRecheck", async () => {
+        try {
+          await runAction(`/api/runs/${encodeURIComponent(snap.runId)}/recheck`, {
+            sourcesFile: "fixtures/sources-conflict.json",
+          }, "Đã chạy Recheck với nguồn mâu thuẫn (duyệt cũ đã bị hủy)!");
+        } catch (e) { toast(e.message, "err"); }
+      });
+
+      bind("btnCanvasApproveFinal", async () => {
+        try {
+          const decisions = [];
+          $("canvasBody").querySelectorAll(".c-dec-input").forEach((inp) => {
+            const reason = inp.value.trim();
+            if (reason) decisions.push({ warningId: inp.dataset.wid, action: "keep", reason });
+          });
+          await runAction(`/api/runs/${encodeURIComponent(snap.runId)}/approve-final`, {
+            draftVersion: snap.draft.version,
+            reportVersion: snap.report.reportVersion,
+            approvedBy: $("cApprovedBy").value.trim() || "creator",
+            decisions,
+          }, "Duyệt cuối thành công! Bạn có thể xuất 4 file ngay.");
+          app.activeCanvasTab = "export";
+          renderCanvas();
+        } catch (e) { toast(e.message, "err"); }
+      });
+
+      bind("btnCanvasGenImages", async () => {
+        try {
+          toast("Đang tạo ảnh minh họa cảnh (" + app.mode.toUpperCase() + ")...");
+          await api(`/api/runs/${encodeURIComponent(snap.runId)}/generate-images`, {
+            method: "POST",
+            body: JSON.stringify({ mode: app.mode }),
+          });
+          await reloadActiveConversation();
+          toast("Đã sinh ảnh minh họa cho tất cả các cảnh!");
+        } catch (e) { toast(e.message, "err"); }
+      });
+
+      bind("btnCanvasExport", async () => {
+        try {
+          const withImages = $("cExportWithImages").checked;
+          toast("Đang xuất 4 file bàn giao...");
+          const data = await api(`/api/runs/${encodeURIComponent(snap.runId)}/export`, {
+            method: "POST",
+            body: JSON.stringify({ withImages, mode: app.mode }),
+          });
+          app.exportedFiles = data.exportedFiles;
+          await reloadActiveConversation();
+          toast("Đã xuất đủ 4 file tại: " + data.outDir);
+        } catch (e) { toast(e.message, "err"); }
+      });
+
+      bind("btnCopyExport", async () => {
+        if (!app.exportedFiles) return;
+        await navigator.clipboard.writeText(app.exportedFiles[app.activeExportFile] || "");
+        toast("Đã copy nội dung " + app.activeExportFile);
+      });
+    }
+
+    async function runAction(url, body, okMsg) {
+      app.busy = true;
+      renderChat();
+      try {
+        await api(url, { method: "POST", body: JSON.stringify(body) });
+        await reloadActiveConversation();
+        await loadConversations();
+        toast(okMsg);
+      } finally {
+        app.busy = false;
+        renderChat();
+      }
+    }
+
+    async function reloadActiveConversation() {
+      if (!app.activeConvId) return;
+      const data = await api(`/api/conversations/${encodeURIComponent(app.activeConvId)}`);
+      applyConversationPayload(data);
+    }
+
+    async function ensureActiveConversation() {
+      if (app.activeConvId) return app.activeConvId;
+      const c = await createNewConversation(app.mode);
+      return c.id;
+    }
+
+    async function sendChatMessage() {
+      const input = $("composerInput");
+      const content = input.value.trim();
+      if (!content || app.busy) return;
+      input.value = "";
+      input.style.height = "auto";
+      const cid = await ensureActiveConversation();
+      app.busy = true;
+      renderChat();
+      try {
+        const data = await api(`/api/conversations/${encodeURIComponent(cid)}/messages`, {
           method: "POST",
-          body: JSON.stringify({ brief, mode }),
+          body: JSON.stringify({ content, mode: app.mode }),
         });
-        await selectRun(data.snapshot.runId);
-        toast("Tạo phiên thành công: " + data.snapshot.status);
+        applyConversationPayload(data);
+        await loadConversations();
       } catch (e) {
         toast(e.message, "err");
+      } finally {
+        app.busy = false;
+        renderChat();
       }
-    };
+    }
 
-    $("btnAnswerAngle").onclick = async () => {
+    async function startRunInConversation(brief) {
+      const cid = await ensureActiveConversation();
+      app.busy = true;
+      renderChat();
       try {
-        const angle = $("answerAngleInput").value.trim();
-        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/answer`, {
-          method: "POST",
-          body: JSON.stringify({ angle }),
-        });
-        await selectRun(data.snapshot.runId);
-        toast("Đã bổ sung góc nhìn -> " + data.snapshot.status);
-      } catch (e) {
-        toast(e.message, "err");
-      }
-    };
-
-    $("btnApproveOutline").onclick = async () => {
-      try {
-        toast("Đang chạy Writer + Verifier + So lặp...", "ok");
-        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/approve-outline`, {
-          method: "POST",
-          body: JSON.stringify({ version: state.snapshot.outline.version }),
-        });
-        await selectRun(data.snapshot.runId);
-        toast("Hoàn tất viết & kiểm chứng -> " + data.snapshot.status);
-      } catch (e) {
-        toast(e.message, "err");
-      }
-    };
-
-    $("btnReviseOutline").onclick = async () => {
-      try {
-        const note = $("reviseOutlineNote").value.trim();
-        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/revise-outline`, {
-          method: "POST",
-          body: JSON.stringify({ note }),
-        });
-        await selectRun(data.snapshot.runId);
-        toast("Đã tạo dàn ý v" + data.snapshot.outline.version);
-      } catch (e) {
-        toast(e.message, "err");
-      }
-    };
-
-    $("btnReviseDraft").onclick = async () => {
-      try {
-        toast("Đang sửa bản nháp & kiểm chứng lại...", "ok");
-        const note = $("reviseDraftNote").value.trim();
-        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/revise-draft`, {
-          method: "POST",
-          body: JSON.stringify({ note }),
-        });
-        await selectRun(data.snapshot.runId);
-        toast("Hoàn tất draft v" + data.snapshot.draft.version + " / report v" + data.snapshot.report.reportVersion);
-      } catch (e) {
-        toast(e.message, "err");
-      }
-    };
-
-    $("btnRecheckConflict").onclick = async () => {
-      try {
-        toast("Đang nạp fixtures/sources-conflict.json & chạy recheck...", "ok");
-        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/recheck`, {
-          method: "POST",
-          body: JSON.stringify({ sourcesFile: "fixtures/sources-conflict.json" }),
-        });
-        await selectRun(data.snapshot.runId);
-        toast("Đã chạy recheck -> report v" + data.snapshot.report.reportVersion + " (duyệt cũ đã hủy)");
-      } catch (e) {
-        toast(e.message, "err");
-      }
-    };
-
-    $("btnApproveFinal").onclick = async () => {
-      try {
-        const decisions = [];
-        document.querySelectorAll(".decision-reason-input").forEach((inp) => {
-          const reason = inp.value.trim();
-          if (reason) {
-            decisions.push({ warningId: inp.dataset.wid, action: "keep", reason });
-          }
-        });
-        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/approve-final`, {
+        const data = await api(`/api/conversations/${encodeURIComponent(cid)}/start-run`, {
           method: "POST",
           body: JSON.stringify({
-            draftVersion: state.snapshot.draft.version,
-            reportVersion: state.snapshot.report.reportVersion,
-            approvedBy: $("approvedByInput").value.trim() || "creator",
-            decisions,
+            brief,
+            mode: app.mode,
+            allowMockSearchFallback: app.fallbackSearch,
           }),
         });
-        await selectRun(data.snapshot.runId);
-        toast("Đã duyệt cuối thành công! Chuyển sang tab 3 để Xuất 4 file.");
+        applyConversationPayload(data);
+        setCanvasOpen(true);
+        await loadConversations();
+        toast("Đã khởi chạy Harness -> " + data.snapshot.status);
       } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        app.busy = false;
+        renderChat();
+      }
+    }
+
+    async function runPresetInActiveConv(preset) {
+      const brief = await api("/api/fixtures/" + preset);
+      await createNewConversation(app.mode);
+      await startRunInConversation(brief);
+    }
+
+    // =================================================================
+    // Settings & Diagnostics
+    // =================================================================
+    async function loadSettings() {
+      const s = await api("/api/settings");
+      $("setModelBaseUrl").value = s.modelBaseUrl || "";
+      $("setModelName").value = s.modelName || "";
+      $("setGeminiModel").value = s.geminiImageModel || "";
+      $("setDeepSeekStatus").textContent = s.modelKeyStatus;
+      $("setDeepSeekStatus").className = "pill " + (s.hasModelKey ? "ok" : "warn");
+      $("setGeminiStatus").textContent = s.geminiKeyStatus;
+      $("setGeminiStatus").className = "pill " + (s.hasGeminiKey ? "ok" : "warn");
+      $("setSearchStatus").textContent = s.searchKeyStatus;
+      $("setSearchStatus").className = "pill " + (s.hasSearchKey ? "ok" : "warn");
+      $("settingsDoctorPre").textContent = s.doctor.formatted;
+      $("sidebarKeyDot").className = "status-dot " + (s.hasModelKey ? "ok" : "warn");
+      $("chkFallbackSearch").checked = app.fallbackSearch;
+      return s;
+    }
+
+    $("btnOpenSettings").onclick = async () => {
+      await loadSettings();
+      openModal("modalSettings");
+    };
+    $("btnToggleDoctorLog").onclick = () => $("settingsDoctorPre").classList.toggle("hidden");
+
+    $("chkFallbackSearch").onchange = () => {
+      app.fallbackSearch = $("chkFallbackSearch").checked;
+      localStorage.setItem("ysh_fallback_search", String(app.fallbackSearch));
+    };
+
+    $("btnSaveSettings").onclick = async () => {
+      try {
+        const res = await api("/api/settings", {
+          method: "POST",
+          body: JSON.stringify({
+            MODEL_BASE_URL: $("setModelBaseUrl").value.trim(),
+            MODEL_NAME: $("setModelName").value.trim(),
+            MODEL_API_KEY: $("setModelKey").value.trim(),
+            GEMINI_IMAGE_MODEL: $("setGeminiModel").value.trim(),
+            GEMINI_API_KEY: $("setGeminiKey").value.trim(),
+            SEARCH_API_KEY: $("setSearchKey").value.trim(),
+          }),
+        });
+        $("setModelKey").value = "";
+        $("setGeminiKey").value = "";
+        $("setSearchKey").value = "";
+        await loadSettings();
+        toast(res.message);
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    $("btnTestDeepSeek").onclick = async () => {
+      const el = $("deepSeekPingResult");
+      el.textContent = "Đang ping DeepSeek...";
+      try {
+        const res = await api("/api/settings/test-deepseek", { method: "POST" });
+        el.textContent = `✓ Kết nối OK (${res.latencyMs}ms · ${res.modelName})`;
+        el.style.color = "var(--ok)";
+        toast("DeepSeek Live hoạt động (" + res.latencyMs + "ms)!");
+      } catch (e) {
+        el.textContent = "✗ " + e.message;
+        el.style.color = "var(--err)";
         toast(e.message, "err");
       }
     };
 
-    $("btnGenImages").onclick = async () => {
+    // Brief Form Modal
+    async function fillBriefForm(preset) {
+      const b = await api("/api/fixtures/" + preset);
+      $("bfTopic").value = b.topic || "";
+      $("bfAudience").value = b.audience || "";
+      $("bfMinutes").value = b.targetMinutes || 5;
+      $("bfAngle").value = b.creatorAngle || "";
+      $("bfRefs").value = (b.referenceFiles || []).join("\n");
+      $("bfPrev").value = (b.previousScripts || []).join("\n");
+    }
+    $("btnOpenBriefForm").onclick = () => openModal("modalBrief");
+    $("btnFillDemoBrief").onclick = () => fillBriefForm("demo");
+    $("btnFillMissingAngle").onclick = () => fillBriefForm("missing-angle");
+    $("btnSubmitBriefForm").onclick = async () => {
+      const brief = {
+        topic: $("bfTopic").value.trim(),
+        audience: $("bfAudience").value.trim(),
+        targetMinutes: Number($("bfMinutes").value) || 5,
+        creatorAngle: $("bfAngle").value.trim(),
+        referenceFiles: $("bfRefs").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+        previousScripts: $("bfPrev").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+      };
+      closeModal("modalBrief");
+      await createNewConversation(app.mode);
+      await startRunInConversation(brief);
+    };
+
+    // Verifier Eval Modal
+    $("btnOpenEval").onclick = () => openModal("modalEval");
+    async function runEval(mode) {
+      $("evalPre").textContent = "Đang chạy đánh giá Verifier (" + mode + ")...";
       try {
-        const mode = $("modeSelect").value;
-        toast("Đang sinh ảnh storyboard (" + mode + ")...", "ok");
-        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/generate-images`, {
+        const res = await api("/api/eval-verifier", {
           method: "POST",
           body: JSON.stringify({ mode }),
         });
-        await selectRun(state.currentRunId);
-        toast("Đã tạo " + data.visuals.length + " hình ảnh cảnh!");
+        $("evalPre").textContent = res.markdown;
       } catch (e) {
-        toast(e.message, "err");
-      }
-    };
-
-    $("btnExportRun").onclick = async () => {
-      try {
-        const mode = $("modeSelect").value;
-        const withImages = $("chkWithImages").checked;
-        toast("Đang xuất 4 file bàn giao...", "ok");
-        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/export`, {
-          method: "POST",
-          body: JSON.stringify({ withImages, mode }),
-        });
-        state.exportedDocs = data.exportedFiles;
-        await selectRun(state.currentRunId);
-        renderExportPreview("script.md");
-        toast("Đã xuất đủ 4 file tại: " + data.outDir);
-      } catch (e) {
-        toast(e.message, "err");
-      }
-    };
-
-    $("btnResume").onclick = async () => {
-      try {
-        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/resume`, { method: "POST" });
-        await selectRun(data.snapshot.runId);
-        toast("Resume -> " + data.snapshot.status);
-      } catch (e) {
-        toast(e.message, "err");
-      }
-    };
-
-    // DeepSeek Chat Brief
-    async function sendChat() {
-      const msg = $("chatInput").value.trim();
-      if (!msg) return;
-      $("chatInput").value = "";
-      const log = $("chatLog");
-      log.innerHTML += `<div class="msg user">${escapeHtml(msg)}</div>`;
-      try {
-        const mode = $("modeSelect").value;
-        const data = await api("/api/chat", {
-          method: "POST",
-          body: JSON.stringify({ sessionId: state.chatSessionId, message: msg, mode }),
-        });
-        log.innerHTML += `<div class="msg assistant">${escapeHtml(data.reply)}</div>`;
-        log.scrollTop = log.scrollHeight;
-        if (data.ready && data.finalBrief) {
-          state.chatBrief = data.finalBrief;
-          $("chatReadyBox").classList.remove("hidden");
-        }
-      } catch (e) {
+        $("evalPre").textContent = "LỖI: " + e.message;
         toast(e.message, "err");
       }
     }
-    $("btnSendChat").onclick = sendChat;
-    $("chatInput").onkeydown = (e) => { if (e.key === "Enter") sendChat(); };
-    $("btnStartFromChat").onclick = async () => {
-      if (!state.chatBrief) return;
+    $("btnRunEvalMock").onclick = () => runEval("mock");
+    $("btnRunEvalLive").onclick = () => runEval("live");
+
+    // Global Controls
+    $("btnNewConv").onclick = () => createNewConversation(app.mode);
+    $("btnHideSidebar").onclick = () => $("sidebar").classList.add("collapsed");
+    $("btnShowSidebar").onclick = () => $("sidebar").classList.toggle("collapsed");
+    $("btnToggleTheme").onclick = () => applyTheme(app.theme === "dark" ? "light" : "dark");
+    $("btnToggleCanvas").onclick = () => setCanvasOpen(!app.canvasOpen);
+    $("btnCloseCanvas").onclick = () => setCanvasOpen(false);
+    $("segMock").onclick = () => applyMode("mock");
+    $("segLive").onclick = () => applyMode("live");
+    $("convSearch").oninput = () => renderSidebar();
+    $("btnSendMsg").onclick = sendChatMessage;
+    $("btnQuickDemoInline").onclick = () => runPresetInActiveConv("demo");
+    $("btnCanvasResume").onclick = async () => {
+      if (!app.snapshot) return;
       try {
-        const mode = $("modeSelect").value;
-        const data = await api("/api/runs", {
-          method: "POST",
-          body: JSON.stringify({ brief: state.chatBrief, mode }),
-        });
-        await selectRun(data.snapshot.runId);
-        toast("Đã tạo phiên từ hội thoại DeepSeek!");
-      } catch (e) {
-        toast(e.message, "err");
-      }
+        await runAction(`/api/runs/${encodeURIComponent(app.snapshot.runId)}/resume`, {}, "Đã chạy Resume!");
+      } catch (e) { toast(e.message, "err"); }
     };
 
-    // Verifier Eval
-    $("btnRunEval").onclick = async () => {
-      try {
-        const mode = $("modeSelect").value;
-        toast("Đang chạy chấm Verifier (" + mode + ")...", "ok");
-        const data = await api("/api/eval-verifier", {
-          method: "POST",
-          body: JSON.stringify({ mode }),
-        });
-        $("evalCard").classList.remove("hidden");
-        $("evalOutput").textContent = data.markdown;
-        toast("Hoàn tất chấm Verifier!");
-      } catch (e) {
-        toast(e.message, "err");
+    $("composerInput").addEventListener("input", () => {
+      const el = $("composerInput");
+      el.style.height = "auto";
+      el.style.height = Math.min(el.scrollHeight, 160) + "px";
+    });
+    $("composerInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendChatMessage();
       }
-    };
-    $("btnCloseEval").onclick = () => $("evalCard").classList.add("hidden");
+    });
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        createNewConversation(app.mode);
+      }
+    });
 
     // Boot
-    loadDoctor();
-    refreshRunsList();
+    (async () => {
+      applyTheme(app.theme);
+      applyMode(app.mode);
+      await loadSettings();
+      await loadConversations();
+      if (app.conversations.length > 0) {
+        await selectConversation(app.conversations[0].id);
+      } else {
+        renderChat();
+        renderCanvas();
+      }
+    })();
   </script>
 </body>
 </html>
