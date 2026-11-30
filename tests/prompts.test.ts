@@ -89,3 +89,12 @@ test("buildVerifierPrompt requires verifying title, description, and strict supp
   assert.ok(p.system.includes("conflicts"));
   assert.ok(p.user.includes("Tiêu đề có 92%"));
 });
+
+test("buildChatBriefPrompt serializes history and partial brief JSON", () => {
+  const p = buildChatBriefPrompt({
+    history: [{ role: "user", content: "Tôi muốn làm video về bầu trời xanh" }],
+    currentDraftBrief: { topic: "Bầu trời xanh" },
+  });
+  assert.ok(p.system.includes("DeepSeek Brief Harness"));
+  assert.ok(p.user.includes("Tôi muốn làm video về bầu trời xanh"));
+});
