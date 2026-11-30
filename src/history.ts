@@ -40,3 +40,29 @@ export function formatRunListTable(entries: RunListEntry[]): string {
   }
   return lines.join("\n");
 }
+
+export function formatRunVersionHistory(snapshot: RunSnapshot): string {
+  const lines = [
+    `=== LỊCH SỬ PHIÊN ${snapshot.runId} (${snapshot.status}) ===`,
+    `Ngân sách: cycle #${snapshot.budget.cycleId} (${snapshot.budget.usedModelCalls}/${snapshot.budget.maxModelCalls}), tổng=${snapshot.budget.totalModelCalls} (brief=${snapshot.budget.briefCalls}, outline=${snapshot.budget.outlineCalls}, writer=${snapshot.budget.writerCalls}, verifier=${snapshot.budget.verifierCalls})`,
+    "",
+    `Dàn ý đã tạo (${snapshot.outlineHistory.length}):`,
+    ...snapshot.outlineHistory.map(
+      (o) => `  - outline v${o.version}: ${o.scenes.length} cảnh (${o.estimatedMinutes} phút)${o.revisionNote ? ` — note: "${o.revisionNote}"` : ""}`,
+    ),
+    "",
+    `Bản nháp đã tạo (${snapshot.draftHistory.length}):`,
+    ...snapshot.draftHistory.map(
+      (d) => `  - draft v${d.version} (outline v${d.outlineVersion}): "${d.title}"${d.revisionNote ? ` — note: "${d.revisionNote}"` : ""}`,
+    ),
+    "",
+    `Báo cáo kiểm chứng (${snapshot.reportHistory.length}):`,
+    ...snapshot.reportHistory.map(
+      (r) => `  - report v${r.reportVersion} (draft v${r.draftVersion}): ${r.claims.length} claims, ${r.warnings.length} cảnh báo, ${r.errors.length} lỗi kỹ thuật, repairCount=${r.repairCount}`,
+    ),
+    "",
+    `Dòng sự kiện (${snapshot.events.length}):`,
+    ...snapshot.events.map((ev) => `  - [${ev.timestamp}] (${ev.status}) ${ev.type}: ${ev.detail}`),
+  ];
+  return lines.join("\n");
+}
