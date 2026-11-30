@@ -390,3 +390,70 @@ export class MockModelAdapter implements ModelAdapter {
 
     return { claims, evidenceLinks };
   }
+
+  private mockChatBrief(input: Record<string, unknown>): {
+    reply: string;
+    ready: boolean;
+    brief: Partial<CreatorBrief>;
+  } {
+    const history = (input.history as ChatTurnMessage[]) ?? [];
+    const current = (input.currentDraftBrief as Partial<CreatorBrief>) ?? {};
+    const lastUser = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
+
+    const updated: Partial<CreatorBrief> = { ...current };
+    if (!updated.topic && lastUser) {
+      updated.topic = lastUser.trim();
+    } else if (!updated.audience && lastUser) {
+      updated.audience = lastUser.trim();
+    } else if (!updated.targetMinutes && lastUser) {
+      const m = lastUser.match(/\d+(\.\d+)?/);
+      updated.targetMinutes = m ? Number(m[0]) : 5;
+    } else if (!updated.creatorAngle && lastUser) {
+      updated.creatorAngle = lastUser.trim();
+    }
+
+    if (!updated.topic) {
+      return {
+        reply: "Chào bạn! Bạn muốn làm video YouTube giáo dục về chủ đề gì?",
+        ready: false,
+        brief: updated,
+      };
+    }
+    if (!updated.audience) {
+      return {
+        reply: `Chủ đề "${updated.topic}" rất hay! Khán giả mục tiêu của bạn là ai?`,
+        ready: false,
+        brief: updated,
+      };
+    }
+    if (!updated.targetMinutes) {
+      return {
+        reply: "Video này dự kiến dài khoảng bao nhiêu phút?",
+        ready: false,
+        brief: updated,
+      };
+    }
+    if (!updated.creatorAngle) {
+      return {
+        reply:
+          "Góc nhìn riêng hoặc trải nghiệm cá nhân nào bạn muốn khán giả nhớ nhất sau video này?",
+        ready: false,
+        brief: updated,
+      };
+    }
+    return {
+      reply:
+        "Tuyệt vời! Tôi đã tổng hợp đủ brief cho video. Bạn có thể xác nhận để chạy harness ngay bây giờ.",
+      ready: true,
+      brief: {
+        ...updated,
+        creatorExperiences: updated.creatorExperiences ?? [],
+        referenceFiles: updated.referenceFiles ?? [],
+        previousScripts: updated.previousScripts ?? [],
+        constraints: updated.constraints ?? [],
+        researchQuestions: updated.researchQuestions ?? [],
+        keywords: updated.keywords ?? [],
+      },
+    };
+  }
+}
