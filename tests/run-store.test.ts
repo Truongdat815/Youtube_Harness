@@ -35,3 +35,10 @@ test("load throws descriptive Vietnamese error for missing runId", () => {
   const store = makeTempStore();
   assert.throws(() => store.load("missing-id"), /Không tìm thấy phiên/);
 });
+
+test("listRunIds returns sorted persisted run IDs", () => {
+  const store = makeTempStore();
+  store.createRun({ brief: SAMPLE_BRIEF, mode: "mock", runId: "run-b" });
+  store.createRun({ brief: SAMPLE_BRIEF, mode: "mock", runId: "run-a" });
+  assert.deepEqual(store.listRunIds(), ["run-a", "run-b"]);
+});
