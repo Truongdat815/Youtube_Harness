@@ -54,3 +54,13 @@ test("ingestReferenceFiles rejects non-.txt/.md extensions", () => {
     /định dạng \.txt hoặc \.md/,
   );
 });
+
+test("loadPreviousScripts reads demo .md and .txt scripts into paragraphs", () => {
+  const loaded = loadPreviousScripts([
+    "fixtures/previous-scripts/old-light-scattering.md",
+    "fixtures/previous-scripts/old-weather-myths.txt",
+  ]);
+  assert.equal(loaded.length, 2);
+  assert.ok(loaded[0].paragraphs.length >= 3);
+  assert.ok(loaded[1].paragraphs.length >= 3);
+});
