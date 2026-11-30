@@ -29,3 +29,15 @@ export const TechnicalErrorSchema = z.object({
   message: z.string().min(1),
 });
 export type TechnicalError = z.infer<typeof TechnicalErrorSchema>;
+
+export const EditorialWarningSchema = z.object({
+  warningId: z.string().min(1),
+  category: WarningCategorySchema,
+  location: z.string().min(1),
+  message: z.string().min(1),
+  claimId: z.string().optional(),
+  sourceIds: z.array(z.string()).optional(),
+  passageIds: z.array(z.string()).optional(),
+  requiresDecision: z.boolean(),
+});
+export type EditorialWarning = z.infer<typeof EditorialWarningSchema>;
