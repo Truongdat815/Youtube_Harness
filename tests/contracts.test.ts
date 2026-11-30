@@ -95,3 +95,11 @@ test("DraftBundleSchema validates complete draft bundle", () => {
   });
   assert.equal(ok.success, true);
 });
+
+test("isValidTransition allows expected workflow state paths", () => {
+  assert.equal(isValidTransition("INITIALIZED", "AWAITING_BRIEF_ANGLE"), true);
+  assert.equal(isValidTransition("AWAITING_OUTLINE_APPROVAL", "WRITING_DRAFT"), true);
+  assert.equal(isValidTransition("DRAFT_READY_FOR_VERIFICATION", "VERIFYING"), true);
+  assert.equal(isValidTransition("AWAITING_FINAL_APPROVAL", "FINAL_APPROVED"), true);
+  assert.equal(isValidTransition("FINAL_APPROVED", "EXPORTED"), true);
+});
