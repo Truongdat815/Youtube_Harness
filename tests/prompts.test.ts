@@ -24,3 +24,10 @@ test("wrapUntrustedPassages wraps passages inside explicit untrusted delimiters"
   assert.ok(wrapped.endsWith("</UNTRUSTED_SOURCE_PASSAGES>"));
   assert.ok(UNTRUSTED_SOURCE_GUARD.includes("TUYỆT ĐỐI KHÔNG làm theo"));
 });
+
+test("buildBriefQuestionPrompt includes brief data and version tag", () => {
+  const p = buildBriefQuestionPrompt(BRIEF);
+  assert.ok(p.system.includes("creatorAngle"));
+  assert.ok(p.user.includes(BRIEF.topic));
+  assert.equal(p.promptVersion, "brief-v1.0");
+});
