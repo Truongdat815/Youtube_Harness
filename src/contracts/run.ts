@@ -12,3 +12,12 @@ export const OutlineApprovalRecordSchema = z.object({
   approvedAt: z.string().min(1),
 });
 export type OutlineApprovalRecord = z.infer<typeof OutlineApprovalRecordSchema>;
+
+export const FinalApprovalRecordSchema = z.object({
+  draftVersion: z.number().int().positive(),
+  reportVersion: z.number().int().positive(),
+  approvedBy: z.string().min(1),
+  approvedAt: z.string().min(1),
+  decisions: z.array(ReviewDecisionSchema),
+});
+export type FinalApprovalRecord = z.infer<typeof FinalApprovalRecordSchema>;
