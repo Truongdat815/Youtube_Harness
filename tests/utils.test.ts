@@ -56,3 +56,12 @@ test("buildShingles produces expected 5-token shingles", () => {
   assert.equal(shingles.has("một hai ba bốn năm"), true);
   assert.equal(shingles.has("hai ba bốn năm sáu"), true);
 });
+
+test("computeJaccardSimilarity returns 1 for identical sets and 0 for disjoint sets", () => {
+  const a = new Set(["x", "y"]);
+  const b = new Set(["x", "y"]);
+  const c = new Set(["z"]);
+  assert.equal(computeJaccardSimilarity(a, b), 1);
+  assert.equal(computeJaccardSimilarity(a, c), 0);
+  assert.equal(computeJaccardSimilarity(new Set(["a", "b"]), new Set(["b", "c"])), 1 / 3);
+});
