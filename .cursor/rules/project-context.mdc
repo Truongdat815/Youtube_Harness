@@ -1,0 +1,21 @@
+---
+description: Core context, architecture, invariants, and Node 24 TypeScript rules for YouTube Script Harness
+globs:
+  - "src/**/*.ts"
+  - "tests/**/*.ts"
+  - "fixtures/**/*"
+  - "scripts/**/*"
+alwaysApply: true
+---
+
+# Cursor Rule — YouTube Script Harness
+
+1. **Source of truth:** Read `AGENTS.md` and `docs/ai-context/02-CODING-CONVENTIONS-AND-INVARIANTS.md` first.
+2. **TypeScript compatibility:** Node 24 native type stripping (`erasableSyntaxOnly: true`). Never use TS `enum`, `namespace`, or parameter properties. Always write `.ts` extensions in relative imports.
+3. **AI stack:** DeepSeek (`src/adapters/model.ts`) handles conversational brief intake and all harness LLM roles; Tavily (`src/adapters/search.ts`) handles live web search; Google Gemini (`src/adapters/gemini-image.ts`) handles 16:9 scene visual generation.
+4. **Hard harness invariants:**
+   - Never bypass outline approval (`AWAITING_OUTLINE_APPROVAL`) or final version-paired approval (`AWAITING_FINAL_APPROVAL`).
+   - Only `verdict === "supports"` increments supporting origin count; deduplicate by `originId`.
+   - Never expose `visibility: "internal"` sources to public search queries or `youtube-metadata.md`.
+   - Always record model budget BEFORE sending a model call and never auto-call models when `status === "NEEDS_REPAIR"`.
+5. **Verification gate:** Run `npm run typecheck` and `npm test` after every change.
