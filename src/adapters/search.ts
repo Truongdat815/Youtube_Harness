@@ -140,3 +140,86 @@ export class MockSearchAdapter implements SearchAdapter {
     return this.hits.slice(0, limit);
   }
 }
+
+export interface TavilyResultItem {
+  title?: string;
+  url?: string;
+  content?: string;
+  author?: string;
+}
+
+export interface TavilyApiResponse {
+  results?: TavilyResultItem[];
+}
+
+export class TavilySearchAdapter implements SearchAdapter {
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly defaultTimeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(
+    config: Pick<HarnessConfig, "searchApiKey" | "searchBaseUrl" | "searchTimeoutMs">,
+    fetchImpl: typeof fetch = fetch,
+  ) {
+    this.apiKey = config.searchApiKey;
+    this.baseUrl = config.searchBaseUrl;
+    this.defaultTimeoutMs = config.searchTimeoutMs;
+    this.fetchImpl = fetchImpl;
+  }
+
+  async search(
+    query: string,
+    options?: { maxResults?: number; timeoutMs?: number },
+  ): Promise<SearchHit[]> {
+    const timeoutMs = options?.timeoutMs ?? this.defaultTimeoutMs;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await this.fetchImpl(this.baseUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          api_key: this.apiKey,
+          query,
+          search_depth: "advanced",
+          max_results: options?.maxResults ?? 5,
+          include_answer: false,
+          include_raw_content: false,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => "");
+        throw new Error(`Tavily Search lỗi HTTP ${response.status}: ${errBody.slice(0, 200)}`);
+      }
+
+      const data = (await response.json()) as TavilyApiResponse;
+      const items = data.results ?? [];
+      return items
+        .filter((item) => Boolean(item.content && item.content.trim().length > 0))
+        .map((item) => {
+          const cleanUrl = item.url ? normalizeUrl(item.url) : undefined;
+          const domain = extractDomain(cleanUrl);
+          return {
+            title: (item.title ?? domain ?? "Nguồn web chưa có tiêu đề").trim(),
+            url: cleanUrl,
+            authorOrOrg: item.author?.trim() || domain || undefined,
+            originId: deriveOriginIdFromUrl(cleanUrl),
+            passageText: (item.content ?? "").trim(),
+          };
+        });
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new Error(`Tavily Search vượt quá thời gian chờ (${timeoutMs}ms) cho truy vấn: ${query}`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
