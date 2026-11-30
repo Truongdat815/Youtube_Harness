@@ -1,0 +1,18 @@
+{
+  "sources": [
+    {
+      "sourceId": "INT01",
+      "title": "Tài liệu nội bộ: creator-physics-note.md",
+      "authorOrOrg": "Creator (internal)",
+      "originId": "internal:creator-physics-note.md",
+      "visibility": "internal"
+    }
+  ],
+  "passages": [
+    {
+      "passageId": "IP01",
+      "sourceId": "INT01",
+      "text": "Các phân tử khí trong khí quyển tán xạ ánh sáng bước sóng ngắn hiệu quả hơn nhiều so với ánh sáng đỏ bước sóng dài."
+    }
+  ]
+}
