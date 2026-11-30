@@ -29,3 +29,13 @@ export function normalizeUrl(rawUrl: string): string {
     return rawUrl.trim();
   }
 }
+
+export function extractDomain(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
