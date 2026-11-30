@@ -91,3 +91,8 @@ test("getMissingLiveEnvVars checks GEMINI_API_KEY when required", () => {
   });
   assert.deepEqual(getMissingLiveEnvVars(cfg, { requireGemini: true }), ["GEMINI_API_KEY"]);
 });
+
+test("assertLiveEnvReady allows empty keys in mock mode", () => {
+  const cfg = loadConfig({ mode: "mock", env: {}, envFilePath: path.join(os.tmpdir(), "missing.env") });
+  assert.doesNotThrow(() => assertLiveEnvReady(cfg, { requireGemini: true }));
+});
