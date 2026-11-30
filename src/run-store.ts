@@ -18,3 +18,11 @@ export class RunStore {
   constructor(runsDir = "runs") {
     this.runsDir = path.resolve(runsDir);
   }
+
+  getSnapshotPath(runId: string): string {
+    return path.join(this.runsDir, `${runId}.json`);
+  }
+
+  exists(runId: string): boolean {
+    return fs.existsSync(this.getSnapshotPath(runId));
+  }
