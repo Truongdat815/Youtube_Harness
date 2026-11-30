@@ -14,3 +14,10 @@ const TEST_BRIEF = CreatorBriefSchema.parse({
   targetMinutes: 5,
   creatorAngle: "Giải thích trực quan",
 });
+
+test("extractJsonFromModelText extracts raw JSON and fenced JSON blocks", () => {
+  assert.deepEqual(extractJsonFromModelText('{"ok": true}'), { ok: true });
+  assert.deepEqual(extractJsonFromModelText('Here is JSON:\n```json\n{"a": 1}\n```'), { a: 1 });
+  assert.deepEqual(extractJsonFromModelText('prefix {"b": 2} suffix'), { b: 2 });
+  assert.throws(() => extractJsonFromModelText("no json here"));
+});
