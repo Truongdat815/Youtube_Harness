@@ -11,3 +11,22 @@ import { CreatorBriefSchema } from "../src/contracts.ts";
 import { RunStore } from "../src/run-store.ts";
 import { readJsonFile } from "../src/utils/fs.ts";
 import { ScriptHarnessWorkflow } from "../src/workflow.ts";
+
+test("DeepSeekBriefChatSession collects topic, audience, duration, and creatorAngle sequentially", async () => {
+  const session = new DeepSeekBriefChatSession(new MockModelAdapter());
+  const t1 = await session.sendUserMessage("Vì sao bầu trời có màu xanh?");
+  assert.equal(t1.ready, false);
+  assert.equal(t1.draftBrief.topic, "Vì sao bầu trời có màu xanh?");
+
+  const t2 = await session.sendUserMessage("Học sinh và người mới học vật lý");
+  assert.equal(t2.ready, false);
+
+  const t3 = await session.sendUserMessage("Khoảng 6 phút");
+  assert.equal(t3.ready, false);
+  assert.equal(t3.draftBrief.targetMinutes, 6);
+
+  const t4 = await session.sendUserMessage("Giải thích bằng hình ảnh trực quan từ trải nghiệm ngắm trời sau mưa");
+  assert.equal(t4.ready, true);
+  assert.ok(t4.finalBrief);
+  assert.equal(t4.finalBrief.targetMinutes, 6);
+});
