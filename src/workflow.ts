@@ -84,3 +84,42 @@ export class ScriptHarnessWorkflow {
     }
     return snapshot;
   }
+
+  async approveOutline(
+    runId: string,
+    outlineVersion: number,
+    approvedBy = "creator",
+  ): Promise<RunSnapshot> {
+    let snapshot = this.deps.store.load(runId);
+    if (snapshot.status !== "AWAITING_OUTLINE_APPROVAL") {
+      throw new Error(
+        `Phiên đang ở trạng thái ${snapshot.status}, không thể duyệt dàn ý lúc này.`,
+      );
+    }
+    if (!snapshot.outline || snapshot.outline.version !== outlineVersion) {
+      throw new Error(
+        `Sai phiên bản dàn ý: hiện tại là v${snapshot.outline?.version ?? 0}, lệnh truyền v${outlineVersion}.`,
+      );
+    }
+
+    snapshot.outlineApproval = {
+      outlineVersion,
+      approvedBy,
+      approvedAt: new Date().toISOString(),
+    };
+    this.deps.store.startNewBudgetCycle(snapshot, `Creator duyệt dàn ý v${outlineVersion}`);
+    snapshot = transitionRunStatus(
+      this.deps.store,
+      snapshot,
+      "WRITING_DRAFT",
+      "outline_approved",
+      `Đã duyệt dàn ý v${outlineVersion}, bắt đầu viết bản nháp.`,
+      { outlineVersion, approvedBy },
+    );
+
+    snapshot = await runDraftWritingStep(this.deps, snapshot);
+    if (snapshot.status === "DRAFT_READY_FOR_VERIFICATION") {
+      snapshot = await runVerificationStep(this.deps, snapshot);
+    }
+    return snapshot;
+  }
