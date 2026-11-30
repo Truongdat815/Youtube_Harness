@@ -64,3 +64,60 @@ export function checkFixtureIntegrity(baseDir = process.cwd()): DoctorCheckItem[
 
   return items;
 }
+
+export function runDoctorDiagnostics(options: {
+  env?: NodeJS.ProcessEnv;
+  envFilePath?: string;
+  baseDir?: string;
+} = {}): DoctorReport {
+  const baseDir = options.baseDir ?? process.cwd();
+  const envFilePath = options.envFilePath ?? path.resolve(baseDir, ".env");
+  const envFileExists = fs.existsSync(envFilePath);
+  const config: HarnessConfig = loadConfig({
+    mode: "live",
+    env: options.env,
+    envFilePath,
+  });
+
+  const majorNode = Number.parseInt(process.versions.node.split(".")[0] ?? "0", 10);
+  const modelReady = isConfiguredSecret(config.modelApiKey);
+  const searchReady = isConfiguredSecret(config.searchApiKey);
+  const geminiReady = isConfiguredSecret(config.geminiApiKey);
+
+  const checks: DoctorCheckItem[] = [
+    {
+      name: "runtime:node",
+      ok: majorNode >= 24,
+      detail: `Node.js v${process.versions.node} (yêu cầu >= 24)`,
+    },
+    {
+      name: "env:file",
+      ok: envFileExists,
+      detail: envFileExists ? `Tìm thấy ${envFilePath}` : `Chưa có file .env (copy từ .env.example)`,
+    },
+    {
+      name: "live:deepseek",
+      ok: modelReady,
+      detail: `MODEL_API_KEY=${maskSecretStatus(config.modelApiKey)}, MODEL_NAME=${config.modelName}, BASE=${config.modelBaseUrl}`,
+    },
+    {
+      name: "live:tavily",
+      ok: searchReady,
+      detail: `SEARCH_API_KEY=${maskSecretStatus(config.searchApiKey)}, BASE=${config.searchBaseUrl}`,
+    },
+    {
+      name: "live:gemini-image",
+      ok: geminiReady,
+      detail: `GEMINI_API_KEY=${maskSecretStatus(config.geminiApiKey)}, MODEL=${config.geminiImageModel}`,
+    },
+    ...checkFixtureIntegrity(baseDir),
+  ];
+
+  return {
+    nodeVersion: process.versions.node,
+    envFileExists,
+    liveReadyCore: majorNode >= 24 && modelReady && searchReady,
+    liveReadyGeminiImages: majorNode >= 24 && geminiReady,
+    checks,
+  };
+}
