@@ -76,3 +76,9 @@ test("sha256Short is deterministic with requested length", () => {
   assert.equal(sha256Short("hello", 12), sha256Short("hello", 12));
   assert.equal(sha256Short("hello", 12).length, 12);
 });
+
+test("normalizeUrl canonicalizes tracking query params, www, trailing slash, and fragment", () => {
+  const u1 = normalizeUrl("https://www.Science.NASA.gov/ems/03_behaviors/?utm_source=x&a=1#top");
+  const u2 = normalizeUrl("https://science.nasa.gov/ems/03_behaviors?a=1");
+  assert.equal(u1, u2);
+});
