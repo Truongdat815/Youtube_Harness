@@ -18,3 +18,15 @@ export const DraftBundleSchema = z.object({
   revisionNote: z.string().optional(),
 });
 export type DraftBundle = z.infer<typeof DraftBundleSchema>;
+
+export const GeneratedVisualSchema = z.object({
+  sceneId: z.string().min(1),
+  prompt: z.string().min(1),
+  provider: z.enum(["gemini", "mock"]),
+  model: z.string().min(1),
+  filePath: z.string().min(1),
+  mimeType: z.string().min(1),
+  createdAt: z.string().min(1),
+  error: z.string().optional(),
+});
+export type GeneratedVisual = z.infer<typeof GeneratedVisualSchema>;
