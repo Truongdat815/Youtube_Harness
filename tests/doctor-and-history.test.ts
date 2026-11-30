@@ -59,3 +59,11 @@ test("runDoctorDiagnostics marks fixtures OK even when live keys are absent", ()
   assert.equal(fixtureChecks.length, 3);
   assert.ok(fixtureChecks.every((c) => c.ok));
 });
+
+test("CLI doctor --json returns valid diagnostic report", async () => {
+  const res = await runCli(["doctor", "--json"]);
+  assert.equal(res.code, 0);
+  const parsed = JSON.parse(res.stdout);
+  assert.ok(Array.isArray(parsed.checks));
+  assert.ok(parsed.nodeVersion);
+});
