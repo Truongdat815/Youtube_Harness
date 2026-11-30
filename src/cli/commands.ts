@@ -91,6 +91,7 @@ export function getHelpText(): string {
     "  generate-images <run-id> --out <output-dir> [--mode mock|live]",
     "  chat [--mode mock|live] [--out brief.json] [--auto-start]",
     "  eval-verifier [--dataset fixtures/verifier-benchmark/dataset.json] [--mode mock|live] [--out output/verifier-eval]",
+    "  compare-baseline --brief <file.json> [--mode mock|live] [--out output/comparison]",
   ].join("\n");
 }
 
