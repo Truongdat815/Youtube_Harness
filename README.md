@@ -75,3 +75,16 @@ node scripts/demo-mock.mjs
 - [Kịch bản Demo 3–5 phút](docs/demo-3-5-min.md)
 - [Phiếu kiểm chứng nhu cầu 3 Creator](docs/creator-validation-sheet.md)
 - [Phân chia công việc nhóm 5 người](docs/team-division.md)
+
+### Tài liệu Ngữ cảnh & Đặc tả dành cho AI của team
+- **[AGENTS.md](AGENTS.md)** — Điểm vào ngữ cảnh chuẩn cho mọi AI (Antigravity, Codex, Cursor, Claude Code, Copilot)
+- [Ngữ cảnh tổng thể & Lộ trình](docs/ai-context/00-PROJECT-CONTEXT.md)
+- [Bản đồ Công cụ & Model AI (DeepSeek, Gemini Image, Tavily)](docs/ai-context/01-AI-TOOLS-AND-MODELS.md)
+- [Quy tắc Code & 15 Bất biến Hệ thống](docs/ai-context/02-CODING-CONVENTIONS-AND-INVARIANTS.md)
+- [Bản đồ Module & API Nội bộ](docs/ai-context/03-MODULE-MAP-AND-API.md)
+- [Nhật ký Quyết định Kiến trúc (ADR)](docs/ai-context/04-DECISION-LOG-ADR.md)
+- [Chiến lược Kiểm thử & Đánh giá Verifier](docs/ai-context/05-TESTING-AND-EVAL-GUIDE.md)
+- [Bộ Prompt Mồi cho 5 Thành viên](docs/ai-context/06-TEAMMATE-AI-PROMPTS.md)
+- [Đặc tả Data Contracts](docs/specs/DATA-CONTRACTS-SPEC.md)
+- [Đặc tả CLI & 4 File Đầu ra](docs/specs/CLI-AND-EXPORT-SPEC.md)
+- [Đặc tả Prompt & Chống Prompt Injection](docs/specs/PROMPTS-AND-SAFETY-SPEC.md)
