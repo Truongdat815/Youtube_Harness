@@ -54,3 +54,32 @@ test("DeepSeekModelAdapter calls /chat/completions with Bearer auth and json_obj
   assert.deepEqual(seenBody.response_format, { type: "json_object" });
   assert.deepEqual(res, { ready: true, missingFields: [], questions: [] });
 });
+
+test("DeepSeekModelAdapter uses temperature=0 for deterministic verifier role", async () => {
+  let seenTemp = -1;
+  const fakeFetch: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { temperature: number };
+    seenTemp = body.temperature;
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: '{"claims":[],"evidenceLinks":[]}' } }] }),
+      { status: 200 },
+    );
+  };
+
+  const adapter = new DeepSeekModelAdapter(
+    {
+      modelApiKey: "ds-key",
+      modelName: "deepseek-chat",
+      modelBaseUrl: "https://api.deepseek.com/v1",
+      modelTimeoutMs: 5000,
+    },
+    fakeFetch,
+  );
+  await adapter.generate("verifier", {
+    brief: TEST_BRIEF,
+    draft: { version: 1, outlineVersion: 1, title: "T", description: "D", scenes: [] },
+    sources: [],
+    passages: [],
+  });
+  assert.equal(seenTemp, 0);
+});
