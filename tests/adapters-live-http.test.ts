@@ -239,3 +239,16 @@ test("GeminiImageAdapter routes imagen-* models to :predict endpoint", async () 
   assert.ok(visual.filePath.endsWith("S01.jpg"));
   assert.deepEqual(fs.readFileSync(visual.filePath), jpgBytes);
 });
+
+test("MockImageAdapter writes SVG storyboard image for scene", async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "mock-img-"));
+  const adapter = new MockImageAdapter();
+  const visual = await adapter.generateSceneImage({
+    brief: TEST_BRIEF,
+    scene: { sceneId: "S03", narration: "Hoàng hôn", visualCue: "Sunset orange sky", seconds: 45, passageIds: [] },
+    outputDir: outDir,
+  });
+  assert.equal(visual.provider, "mock");
+  assert.equal(fs.existsSync(visual.filePath), true);
+  assert.ok(fs.readFileSync(visual.filePath, "utf8").includes("SCENE S03"));
+});
