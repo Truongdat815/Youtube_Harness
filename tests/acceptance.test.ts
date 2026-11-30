@@ -280,3 +280,21 @@ test("Acceptance 11: CLI tắt ngay sau snapshot Writer -> resume chạy verifie
   assert.equal(resumed.budget.writerCalls, 1);
   assert.equal(resumed.budget.verifierCalls, 1);
 });
+
+test("Acceptance 12: Chạm giới hạn lượt gọi model -> lưu NEEDS_REPAIR, mở lại CLI không tạo lượt gọi tự động", async () => {
+  const { workflow, model } = createTestHarness({
+    maxModelCallsPerCycle: 1, // outline approve starts new cycle with max 1 -> Writer uses 1, Verifier hits cap!
+  });
+  const s1 = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  assert.equal(s2.status, "NEEDS_REPAIR");
+  assert.equal(s2.budget.usedModelCalls, 1);
+  assert.equal(s2.repairState?.step, "verifying");
+  const totalCallsBeforeResume = model.getCallCount();
+
+  // Resuming a NEEDS_REPAIR run MUST NOT make any automatic model calls
+  const s3 = await workflow.resume(s1.runId);
+  assert.equal(s3.status, "NEEDS_REPAIR");
+  assert.equal(model.getCallCount(), totalCallsBeforeResume);
+  assert.equal(s3.budget.usedModelCalls, 1);
+});
