@@ -45,3 +45,9 @@ export function loadDotEnvFile(envFilePath = path.resolve(process.cwd(), ".env")
   const raw = fs.readFileSync(envFilePath, "utf8");
   return parseDotEnv(raw);
 }
+
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  if (!value) return fallback;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
