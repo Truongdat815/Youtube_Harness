@@ -12,3 +12,12 @@ test("compareParagraphPair detects exact match across punctuation and casing", (
   assert.equal(res.matchType, "exact");
   assert.equal(res.score, 1);
 });
+
+test("compareParagraphPair detects 5-token Jaccard overlap above 0.60", () => {
+  const p1 = "Khi ánh sáng mặt trời đi vào bầu khí quyển Trái Đất nó chạm vào hàng tỷ phân tử khí nitơ và oxy siêu nhỏ khiến ánh sáng xanh bị tán xạ mạnh ra khắp mọi hướng";
+  const p2 = "Khi ánh sáng mặt trời đi vào bầu khí quyển Trái Đất nó chạm vào hàng tỷ phân tử khí nitơ và oxy siêu nhỏ khiến ánh sáng xanh lam bị tán xạ mạnh ra xung quanh";
+  const res = compareParagraphPair(p1, p2);
+  assert.equal(res.matched, true);
+  assert.equal(res.matchType, "jaccard");
+  assert.ok(res.score >= 0.6);
+});
