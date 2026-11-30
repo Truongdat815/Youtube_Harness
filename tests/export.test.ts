@@ -172,3 +172,16 @@ test("renderYoutubeMetadataMarkdown deduplicates public originId and hides inter
   assert.ok(md.includes("00:00 Cảnh S01"));
   assert.ok(md.includes("00:45 Cảnh S02"));
 });
+
+test("buildRunReportJson captures version pair, approvals, budget, and exported file list", () => {
+  const payload = buildRunReportJson(makeApprovedSnapshot(), [
+    "script.md",
+    "evidence.md",
+    "youtube-metadata.md",
+    "run-report.json",
+  ]);
+  assert.equal(payload.versions.draftVersion, 2);
+  assert.equal(payload.versions.reportVersion, 3);
+  assert.equal(payload.exportedFiles.length, 4);
+  assert.equal(payload.generatedVisuals.length, 1);
+});
