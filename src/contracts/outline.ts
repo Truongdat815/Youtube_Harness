@@ -8,3 +8,11 @@ export const OutlineSceneSchema = z.object({
   passageIds: z.array(z.string().min(1)),
 });
 export type OutlineScene = z.infer<typeof OutlineSceneSchema>;
+
+export const OutlineSchema = z.object({
+  version: z.number().int().positive(),
+  scenes: z.array(OutlineSceneSchema).min(1),
+  estimatedMinutes: z.number().positive(),
+  revisionNote: z.string().optional(),
+});
+export type Outline = z.infer<typeof OutlineSchema>;
