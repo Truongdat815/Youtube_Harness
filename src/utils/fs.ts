@@ -19,3 +19,12 @@ export function writeJsonAtomic(filePath: string, data: unknown): void {
   const serialized = JSON.stringify(data, null, 2) + "\n";
   writeFileAtomic(filePath, serialized);
 }
+
+export function readJsonFile<T = unknown>(filePath: string): T {
+  const raw = fs.readFileSync(filePath, "utf8");
+  return JSON.parse(raw) as T;
+}
+
+export function readTextFile(filePath: string): string {
+  return fs.readFileSync(filePath, "utf8");
+}
