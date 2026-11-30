@@ -86,7 +86,7 @@ export const DEFAULT_MOCK_SEARCH_HITS: SearchHit[] = [
   },
   {
     title: "NOAA GML — Sunset Color Explanation",
-    url: "https://gml.noaa.gov/about/redsky.html#sunset",
+    url: "https://gml.noaa.gov/about/sunset.html",
     authorOrOrg: "NOAA GML",
     originId: "origin:noaa-sunset",
     passageText:
