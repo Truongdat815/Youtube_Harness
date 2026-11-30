@@ -67,3 +67,9 @@ test("CLI doctor --json returns valid diagnostic report", async () => {
   assert.ok(Array.isArray(parsed.checks));
   assert.ok(parsed.nodeVersion);
 });
+
+test("formatRunListTable handles empty run directory gracefully", () => {
+  const store = new RunStore(fs.mkdtempSync(path.join(os.tmpdir(), "empty-runs-")));
+  assert.deepEqual(listRunSummaries(store), []);
+  assert.ok(formatRunListTable([]).includes("Chưa có phiên"));
+});
