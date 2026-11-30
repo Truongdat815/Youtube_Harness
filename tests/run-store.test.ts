@@ -55,3 +55,11 @@ test("recordModelCallBeforeSend persists call counters before model execution", 
   assert.equal(reloaded.budget.verifierCalls, 1);
   assert.equal(reloaded.budget.outlineCalls, 1);
 });
+
+test("recordModelCallBeforeSend refuses calls once maxModelCalls is reached", () => {
+  const store = makeTempStore();
+  const snap = store.createRun({ brief: SAMPLE_BRIEF, mode: "mock", runId: "run-cap", maxModelCalls: 1 });
+  assert.equal(store.recordModelCallBeforeSend(snap, "writer"), true);
+  assert.equal(store.recordModelCallBeforeSend(snap, "verifier"), false);
+  assert.equal(store.load("run-cap").budget.usedModelCalls, 1);
+});
