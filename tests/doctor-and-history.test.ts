@@ -48,3 +48,14 @@ test("runDoctorDiagnostics reports liveReadyCore and liveReadyGeminiImages when 
   assert.equal(formatted.includes("sk-real-deepseek-key"), false);
   assert.ok(formatted.includes("SẴN SÀNG"));
 });
+
+test("runDoctorDiagnostics marks fixtures OK even when live keys are absent", () => {
+  const report = runDoctorDiagnostics({
+    envFilePath: path.join(os.tmpdir(), "nonexistent.env"),
+    env: {},
+  });
+  assert.equal(report.liveReadyCore, false);
+  const fixtureChecks = report.checks.filter((c) => c.name.startsWith("fixture:"));
+  assert.equal(fixtureChecks.length, 3);
+  assert.ok(fixtureChecks.every((c) => c.ok));
+});
