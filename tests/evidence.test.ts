@@ -71,3 +71,16 @@ test("validateDraftSchemaAndRefs reports UNKNOWN_PASSAGE_ID and UNKNOWN_SCENE_ID
   assert.ok(res.errors.some((e) => e.code === "UNKNOWN_PASSAGE_ID" && e.location === "scenes.S01.passageIds"));
   assert.ok(res.errors.some((e) => e.code === "UNKNOWN_SCENE_ID" && e.location === "scenes.S02"));
 });
+
+test("validateVerifierSchemaAndRefs catches fabricated quote not in declared location", () => {
+  const res = validateVerifierSchemaAndRefs(
+    {
+      claims: [{ claimId: "C01", location: "title", text: "Câu này không hề có trong tiêu đề", kind: "fact" }],
+      evidenceLinks: [],
+    },
+    DRAFT,
+    SOURCES,
+    PASSAGES,
+  );
+  assert.ok(res.errors.some((e) => e.code === "QUOTE_NOT_FOUND_AT_LOCATION"));
+});
