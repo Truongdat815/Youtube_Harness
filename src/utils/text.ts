@@ -53,3 +53,10 @@ export function computeJaccardSimilarity(a: Set<string>, b: Set<string>): number
   const union = a.size + b.size - intersection;
   return union === 0 ? 0 : intersection / union;
 }
+
+export function splitParagraphs(input: string): string[] {
+  return normalizeUnicodeNfc(input)
+    .split(/\r?\n\s*\r?\n+/)
+    .map((p) => collapseWhitespace(p))
+    .filter((p) => p.length > 0);
+}
