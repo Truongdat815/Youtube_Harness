@@ -359,6 +359,34 @@ export async function executeCli(argv: string[], io: CliIo = DEFAULT_IO): Promis
         return 0;
       }
 
+      case "compare-baseline": {
+        const briefPath = getStringFlag(parsed.flags, "brief") ?? "fixtures/brief.json";
+        const mode = resolveMode(getStringFlag(parsed.flags, "mode") ?? "mock");
+        const outDir = getStringFlag(parsed.flags, "out") ?? "output/comparison";
+        const brief = CreatorBriefSchema.parse(readJsonFile(path.resolve(briefPath)));
+        const { workflow, model } = buildWorkflow(mode, runsDir, { requireSearch: true });
+        const s1 = await workflow.start({ brief, mode });
+        const s2 = await workflow.approveOutline(s1.runId, s1.outline!.version);
+        const directMetrics = summarizeReviewReport("Viết trực tiếp (draft v1)", s2.report!);
+        const s3 = await workflow.reviseDraft(
+          s1.runId,
+          "Bỏ số liệu thiếu nguồn ở tiêu đề và viết lại đoạn trùng kịch bản cũ",
+        );
+        const harnessMetrics = summarizeReviewReport("Sau Harness (draft v2)", s3.report!);
+        const comparison = buildBaselineComparison({
+          topic: brief.topic,
+          modelName: model.modelName,
+          directBaseline: directMetrics,
+          harnessRevised: harnessMetrics,
+        });
+        const mdPath = path.resolve(outDir, `comparison-${mode}.md`);
+        const jsonPath = path.resolve(outDir, `comparison-${mode}.json`);
+        writeFileAtomic(mdPath, renderBaselineComparisonMarkdown(comparison));
+        writeJsonAtomic(jsonPath, comparison);
+        io.stdout(jsonOutput ? JSON.stringify(comparison, null, 2) : renderBaselineComparisonMarkdown(comparison));
+        return 0;
+      }
+
       default:
         io.stderr(`Lệnh không tồn tại: "${parsed.command}". Dùng --help để xem hướng dẫn.`);
         return 1;
