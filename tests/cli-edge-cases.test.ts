@@ -52,3 +52,12 @@ test("CLI approve rejects missing --version or --draft-version/--report-version"
   assert.equal(r2.code, 1);
   assert.ok(r2.stderr.includes("--draft-version"));
 });
+
+test("CLI revise rejects missing --note or invalid target", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-rev-err-"));
+  const s = await runCli(["start", "--brief", "fixtures/brief.json", "--mode", "mock", "--runs-dir", runsDir, "--json"]);
+  const runId = JSON.parse(s.stdout).runId as string;
+
+  assert.equal((await runCli(["revise", runId, "draft", "--runs-dir", runsDir])).code, 1);
+  assert.equal((await runCli(["revise", runId, "unknown", "--note", "fix", "--runs-dir", runsDir])).code, 1);
+});
