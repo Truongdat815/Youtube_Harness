@@ -9,3 +9,27 @@
    - Endpoint mặc định: `https://api.tavily.com/search`
 3. **Google Gemini API Key** (`GEMINI_API_KEY`): dùng để tạo ảnh minh họa storyboard 16:9 cho từng cảnh từ `visualCue`.
    - Model mặc định: `gemini-2.5-flash-image` (có thể đổi sang `imagen-3.0-generate-002` trong `.env`).
+
+## 2. Khai báo file `.env`
+
+Tạo file `.env` ở thư mục gốc dự án (dựa theo `.env.example`):
+
+```env
+MODEL_API_KEY=sk-...
+MODEL_NAME=deepseek-chat
+MODEL_BASE_URL=https://api.deepseek.com/v1
+MODEL_TIMEOUT_MS=45000
+
+SEARCH_API_KEY=tvly-...
+SEARCH_BASE_URL=https://api.tavily.com/search
+SEARCH_TIMEOUT_MS=15000
+
+GEMINI_API_KEY=AIza...
+GEMINI_IMAGE_MODEL=gemini-2.5-flash-image
+GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta
+GEMINI_TIMEOUT_MS=60000
+
+RUNS_DIR=runs
+```
+
+> Hệ thống kiểm tra biến môi trường ngay trước khi chạy `--mode live` và báo đích danh tên biến còn thiếu nếu bạn quên cấu hình.
