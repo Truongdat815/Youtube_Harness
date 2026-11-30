@@ -5,3 +5,19 @@ export function generateRunId(now = new Date()): string {
   const rand = crypto.randomBytes(3).toString("hex");
   return `run-${stamp}-${rand}`;
 }
+
+export function formatSceneId(indexOneBased: number): string {
+  return `S${String(indexOneBased).padStart(2, "0")}`;
+}
+
+export function formatSourceId(indexOneBased: number, prefix = "SRC"): string {
+  return `${prefix}${String(indexOneBased).padStart(2, "0")}`;
+}
+
+export function formatPassageId(indexOneBased: number, prefix = "P"): string {
+  return `${prefix}${String(indexOneBased).padStart(2, "0")}`;
+}
+
+export function formatClaimId(indexOneBased: number): string {
+  return `C${String(indexOneBased).padStart(2, "0")}`;
+}
