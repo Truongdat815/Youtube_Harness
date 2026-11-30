@@ -25,3 +25,10 @@ test("answer rejects runs not in AWAITING_BRIEF_ANGLE status", async () => {
   const s1 = await workflow.start({ brief, mode: "mock" });
   await assert.rejects(() => workflow.answer(s1.runId, "Góc nhìn mới"), /AWAITING_BRIEF_ANGLE/);
 });
+
+test("answer rejects blank or too-short creator angle", async () => {
+  const { workflow } = setup();
+  const missing = CreatorBriefSchema.parse(readJsonFile("fixtures/brief-missing-angle.json"));
+  const s1 = await workflow.start({ brief: missing, mode: "mock" });
+  await assert.rejects(() => workflow.answer(s1.runId, "ok"), /tối thiểu 5 ký tự/);
+});
