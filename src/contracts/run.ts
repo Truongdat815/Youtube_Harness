@@ -42,3 +42,10 @@ export const RunEventSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 export type RunEvent = z.infer<typeof RunEventSchema>;
+
+export const RepairStateSchema = z.object({
+  step: z.string().min(1),
+  reason: z.string().min(1),
+  recordedAt: z.string().min(1),
+});
+export type RepairState = z.infer<typeof RepairStateSchema>;
