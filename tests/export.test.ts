@@ -163,3 +163,12 @@ test("renderEvidenceMarkdown escapes Markdown table pipes and lists internal pas
   assert.ok(md.includes("secret-notes.md"));
   assert.ok(md.includes("Chưa có dữ liệu đối chiếu"));
 });
+
+test("renderYoutubeMetadataMarkdown deduplicates public originId and hides internal sources", () => {
+  const md = renderYoutubeMetadataMarkdown(makeApprovedSnapshot());
+  assert.ok(md.includes("NASA Science"));
+  assert.equal(md.includes("NASA Mirror"), false);
+  assert.equal(md.includes("secret-notes.md"), false);
+  assert.ok(md.includes("00:00 Cảnh S01"));
+  assert.ok(md.includes("00:45 Cảnh S02"));
+});
