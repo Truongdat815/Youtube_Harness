@@ -26,3 +26,9 @@ export function normalizeForSimilarity(input: string): string {
   const withoutPunct = nfc.replace(/[^\p{L}\p{N}\s]/gu, " ");
   return collapseWhitespace(withoutPunct);
 }
+
+export function tokenizeByWhitespace(input: string): string[] {
+  const normalized = normalizeForSimilarity(input);
+  if (!normalized) return [];
+  return normalized.split(" ").filter(Boolean);
+}
