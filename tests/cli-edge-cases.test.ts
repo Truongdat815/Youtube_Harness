@@ -32,3 +32,9 @@ test("CLI show and resume reject missing run-id", async () => {
   assert.equal((await runCli(["resume"])).code, 1);
   assert.equal((await runCli(["history"])).code, 1);
 });
+
+test("CLI answer rejects missing --angle flag", async () => {
+  const res = await runCli(["answer", "run-123"]);
+  assert.equal(res.code, 1);
+  assert.ok(res.stderr.includes("--angle"));
+});
