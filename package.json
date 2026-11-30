@@ -8,7 +8,9 @@
     "typecheck": "tsc --noEmit",
     "cli": "node src/cli.ts",
     "eval:verifier": "node src/cli.ts eval-verifier",
-    "chat": "node src/cli.ts chat"
+    "chat": "node src/cli.ts chat",
+    "doctor": "node src/cli.ts doctor",
+    "demo": "node scripts/demo-mock.mjs"
   },
   "repository": {
     "type": "git",
