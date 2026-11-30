@@ -20,3 +20,12 @@ export const PassageSchema = z.object({
   contentHash: z.string().optional(),
 });
 export type Passage = z.infer<typeof PassageSchema>;
+
+export const SearchQueryLogSchema = z.object({
+  query: z.string().min(1),
+  attempts: z.number().int().min(1),
+  succeeded: z.boolean(),
+  sourceIds: z.array(z.string()),
+  errorMessage: z.string().optional(),
+});
+export type SearchQueryLog = z.infer<typeof SearchQueryLogSchema>;
