@@ -26,3 +26,9 @@ test("CLI start rejects invalid --mode value", async () => {
   assert.equal(res.code, 1);
   assert.ok(res.stderr.includes("--mode không hợp lệ"));
 });
+
+test("CLI show and resume reject missing run-id", async () => {
+  assert.equal((await runCli(["show"])).code, 1);
+  assert.equal((await runCli(["resume"])).code, 1);
+  assert.equal((await runCli(["history"])).code, 1);
+});
