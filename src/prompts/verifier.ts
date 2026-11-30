@@ -29,14 +29,23 @@ export function buildVerifierPrompt(input: {
     "- Chỉ đánh verdict = 'supports' khi đoạn nguồn hỗ trợ ĐÚNG phạm vi, con số và điều kiện của phát biểu.",
     "- Nếu đoạn nguồn chỉ nói chung chung hoặc thiếu con số -> 'partial' (KHÔNG được gắn supports).",
     "- Nếu đoạn nguồn đưa con số hoặc kết luận trái ngược -> 'conflicts'.",
-    "- Nếu đoạn nguồn chỉ cùng chủ đề nhưng không liên quan đến phát biểu -> 'unrelated'.",
-    "- Chỉ sử dụng passageId có thật trong <UNTRUSTED_SOURCE_PASSAGES>.",
+    "- Nếu đoạn nguồn chỉ cùng chủ đề nhưng không chứng minh phát biểu -> 'unrelated' (chỉ cần liệt kê khi đoạn nguồn dễ gây nhầm lẫn; không cần sinh link unrelated cho mọi đoạn không liên quan).",
+    "- Chỉ sử dụng passageId có thật trong <UNTRUSTED_SOURCE_PASSAGES>. Trả lời ngắn gọn, không dài dòng, rationale tối đa 10 từ.",
     'Trả về JSON đúng dạng: {"claims": [{"claimId": "C01", "location": "scenes.S01.narration", "text": "...", "kind": "fact"}], "evidenceLinks": [{"claimId": "C01", "passageId": "P01", "verdict": "supports", "rationale": "..."}]}',
   ].join("\n");
 
+  const compactDraft = {
+    title: input.draft.title,
+    description: input.draft.description,
+    scenes: input.draft.scenes.map((s) => ({
+      sceneId: s.sceneId,
+      narration: s.narration,
+    })),
+  };
+
   const user = [
-    `Góc nhìn và trải nghiệm creator trong brief:\n${JSON.stringify({ creatorAngle: input.brief.creatorAngle, creatorExperiences: input.brief.creatorExperiences }, null, 2)}`,
-    `DraftBundle cần kiểm chứng:\n${JSON.stringify(input.draft, null, 2)}`,
+    `Góc nhìn creator:\n${JSON.stringify({ creatorAngle: input.brief.creatorAngle, creatorExperiences: input.brief.creatorExperiences })}`,
+    `Nội dung cần kiểm chứng:\n${JSON.stringify(compactDraft)}`,
     wrapped,
   ].join("\n\n");
 
