@@ -27,3 +27,11 @@ test("compareParagraphPair skips paragraphs shorter than 12 tokens", () => {
   const res = compareParagraphPair(short, short);
   assert.equal(res.matched, false);
 });
+
+test("compareParagraphPair returns matched=false for distinct topics", () => {
+  const a = "Mặt trời chiếu sáng xuống đại dương và làm bốc hơi nước tạo thành mây trắng lơ lửng trên cao trong ngày hè.";
+  const b = "Lập trình TypeScript với Zod giúp kiểm tra kiểu dữ liệu đầu vào chặt chẽ và tránh lỗi runtime trong hệ thống CLI.";
+  const res = compareParagraphPair(a, b);
+  assert.equal(res.matched, false);
+  assert.equal(res.score, 0);
+});
