@@ -27,3 +27,15 @@ export const ExpectedLinkLabelSchema = z.object({
   expectedVerdict: EvidenceVerdictSchema,
 });
 export type ExpectedLinkLabel = z.infer<typeof ExpectedLinkLabelSchema>;
+
+export const VerifierBenchmarkDatasetSchema = z.object({
+  datasetName: z.string().min(1),
+  annotator: z.string().min(1),
+  brief: CreatorBriefSchema,
+  draft: DraftBundleSchema,
+  sources: z.array(SourceSchema),
+  passages: z.array(PassageSchema),
+  expectedClaims: z.array(ExpectedClaimSchema).min(1),
+  expectedLinks: z.array(ExpectedLinkLabelSchema).min(1),
+});
+export type VerifierBenchmarkDataset = z.infer<typeof VerifierBenchmarkDatasetSchema>;
