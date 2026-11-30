@@ -457,3 +457,144 @@ export class MockModelAdapter implements ModelAdapter {
     };
   }
 }
+
+interface OpenAIChatCompletionResponse {
+  choices?: Array<{
+    message?: {
+      content?: string | null;
+    };
+  }>;
+  error?: {
+    message?: string;
+  };
+}
+
+export class DeepSeekModelAdapter implements ModelAdapter {
+  readonly providerName = "deepseek";
+  readonly modelName: string;
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(
+    config: Pick<HarnessConfig, "modelApiKey" | "modelName" | "modelBaseUrl" | "modelTimeoutMs">,
+    fetchImpl: typeof fetch = fetch,
+  ) {
+    this.apiKey = config.modelApiKey;
+    this.modelName = config.modelName;
+    this.baseUrl = config.modelBaseUrl.replace(/\/+$/, "");
+    this.timeoutMs = config.modelTimeoutMs;
+    this.fetchImpl = fetchImpl;
+  }
+
+  private buildRolePrompt(role: ModelRole, input: Record<string, unknown>): {
+    system: string;
+    user: string;
+    temperature: number;
+  } {
+    switch (role) {
+      case "ask_brief": {
+        const p = buildBriefQuestionPrompt(input.brief as CreatorBrief);
+        return { system: p.system, user: p.user, temperature: 0.2 };
+      }
+      case "outline": {
+        const p = buildOutlinePrompt({
+          brief: input.brief as CreatorBrief,
+          sources: (input.sources as Source[]) ?? [],
+          passages: (input.passages as Passage[]) ?? [],
+          nextVersion: Number(input.nextVersion ?? 1),
+          revisionNote: input.revisionNote as string | undefined,
+        });
+        return { system: p.system, user: p.user, temperature: 0.3 };
+      }
+      case "writer": {
+        const p = buildWriterPrompt({
+          brief: input.brief as CreatorBrief,
+          outline: input.outline as Outline,
+          sources: (input.sources as Source[]) ?? [],
+          passages: (input.passages as Passage[]) ?? [],
+          nextVersion: Number(input.nextVersion ?? 1),
+          revisionNote: input.revisionNote as string | undefined,
+          previousDraft: input.previousDraft as DraftBundle | undefined,
+          technicalErrors: input.technicalErrors as TechnicalError[] | undefined,
+        });
+        return { system: p.system, user: p.user, temperature: 0.45 };
+      }
+      case "verifier": {
+        const p = buildVerifierPrompt({
+          brief: input.brief as CreatorBrief,
+          draft: input.draft as DraftBundle,
+          sources: (input.sources as Source[]) ?? [],
+          passages: (input.passages as Passage[]) ?? [],
+        });
+        return { system: p.system, user: p.user, temperature: 0.0 };
+      }
+      case "chat_brief": {
+        const p = buildChatBriefPrompt({
+          history: (input.history as ChatTurnMessage[]) ?? [],
+          currentDraftBrief: (input.currentDraftBrief as Partial<CreatorBrief>) ?? {},
+        });
+        return { system: p.system, user: p.user, temperature: 0.4 };
+      }
+    }
+  }
+
+  async generate(role: ModelRole, input: Record<string, unknown>): Promise<unknown> {
+    const { system, user, temperature } = this.buildRolePrompt(role, input);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: this.modelName,
+          temperature,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => "");
+        throw new Error(`DeepSeek API lỗi HTTP ${response.status}: ${errText.slice(0, 240)}`);
+      }
+
+      const payload = (await response.json()) as OpenAIChatCompletionResponse;
+      const content = payload.choices?.[0]?.message?.content;
+      if (!content) {
+        throw new Error(
+          `DeepSeek API không trả nội dung cho vai trò ${role}: ${payload.error?.message ?? "empty choices"}`,
+        );
+      }
+
+      return extractJsonFromModelText(content);
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new Error(`DeepSeek API vượt quá thời gian chờ (${this.timeoutMs}ms) cho vai trò ${role}`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+export function createModelAdapter(
+  config: HarnessConfig,
+  mockOptions?: MockModelOptions,
+): ModelAdapter {
+  if (config.mode === "live") {
+    return new DeepSeekModelAdapter(config);
+  }
+  return new MockModelAdapter(mockOptions);
+}
