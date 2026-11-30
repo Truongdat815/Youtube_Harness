@@ -156,3 +156,45 @@ test("Acceptance 08: Sau 2 vòng sửa vẫn còn ID nguồn sai hoặc JSON sai
   assert.equal(b2.status, "NEEDS_REPAIR");
   assert.ok(b2.report!.errors.some((e) => e.code === "SCHEMA_INVALID"));
 });
+
+test("Acceptance 09: Thiếu quyết định cảnh báo thì chặn duyệt; creator giữ kèm lý do thì duyệt và xuất được", async () => {
+  const { workflow, outDir } = createTestHarness({
+    modelOptions: { includeUnsupportedTitleStat: true, includeDuplicateParagraph: false },
+  });
+  const s1 = await workflow.start({ brief: loadFixtureBrief("fixtures/brief-no-history.json"), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  assert.equal(s2.status, "AWAITING_FINAL_APPROVAL");
+  assert.equal(s2.report!.warnings.length, 1);
+  const openWarning = s2.report!.warnings[0];
+
+  // Missing decision -> rejected, status remains AWAITING_FINAL_APPROVAL
+  assert.throws(
+    () =>
+      workflow.approveFinal({
+        runId: s1.runId,
+        draftVersion: s2.draft!.version,
+        reportVersion: s2.report!.reportVersion,
+        decisions: [],
+      }),
+    /Thiếu quyết định/,
+  );
+  assert.equal(workflow.show(s1.runId).status, "AWAITING_FINAL_APPROVAL");
+
+  // Provide reasoned keep decision -> approve & export succeed
+  const s3 = workflow.approveFinal({
+    runId: s1.runId,
+    draftVersion: s2.draft!.version,
+    reportVersion: s2.report!.reportVersion,
+    decisions: [
+      {
+        warningId: openWarning.warningId,
+        action: "keep",
+        reason: "Creator chấp nhận giữ tiêu đề thử nghiệm sau khi cân nhắc.",
+      },
+    ],
+  });
+  assert.equal(s3.status, "FINAL_APPROVED");
+  const { result } = await workflow.export(s1.runId, outDir);
+  assert.equal(fs.existsSync(result.files.evidence), true);
+  assert.ok(fs.readFileSync(result.files.evidence, "utf8").includes("Creator chấp nhận giữ tiêu đề"));
+});
