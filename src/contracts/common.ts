@@ -74,3 +74,11 @@ export type Visibility = z.infer<typeof VisibilitySchema>;
 
 export const ClaimKindSchema = z.enum(["fact", "creator_view"]);
 export type ClaimKind = z.infer<typeof ClaimKindSchema>;
+
+export const EvidenceVerdictSchema = z.enum([
+  "supports",
+  "partial",
+  "unrelated",
+  "conflicts",
+]);
+export type EvidenceVerdict = z.infer<typeof EvidenceVerdictSchema>;
