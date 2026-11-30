@@ -61,3 +61,30 @@ test("workflow.generateImages produces one storyboard image per draft scene", as
     assert.equal(fs.existsSync(v.filePath), true);
   }
 });
+
+test("workflow.export with withImages=true embeds relative image links in script.md", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "vis-exp-runs-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "vis-exp-out-"));
+  const workflow = new ScriptHarnessWorkflow({
+    store: new RunStore(runsDir),
+    model: new MockModelAdapter({ includeUnsupportedTitleStat: false, includeDuplicateParagraph: false }),
+    search: new MockSearchAdapter(),
+    imageAdapter: new MockImageAdapter(),
+    baseDir: process.cwd(),
+  });
+  const brief = CreatorBriefSchema.parse(readJsonFile("fixtures/brief-no-history.json"));
+  const s1 = await workflow.start({ brief, mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  workflow.approveFinal({
+    runId: s1.runId,
+    draftVersion: s2.draft!.version,
+    reportVersion: s2.report!.reportVersion,
+    decisions: [],
+  });
+
+  const { result } = await workflow.export(s1.runId, outDir, { withImages: true });
+  const scriptMd = fs.readFileSync(result.files.script, "utf8");
+  assert.ok(scriptMd.includes("![Hình minh họa cảnh S01](images/S01.svg)"));
+  const runReport = readJsonFile<{ generatedVisuals: unknown[] }>(result.files.runReport);
+  assert.equal(runReport.generatedVisuals.length, 4);
+});
