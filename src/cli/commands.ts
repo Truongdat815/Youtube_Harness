@@ -19,6 +19,11 @@ import {
   renderVerifierEvalMarkdown,
   runVerifierBenchmark,
 } from "../verifier-eval.ts";
+import {
+  buildBaselineComparison,
+  renderBaselineComparisonMarkdown,
+  summarizeReviewReport,
+} from "../benchmark-compare.ts";
 import { ScriptHarnessWorkflow } from "../workflow.ts";
 import {
   getBooleanFlag,
