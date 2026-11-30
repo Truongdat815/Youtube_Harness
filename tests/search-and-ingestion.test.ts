@@ -132,3 +132,23 @@ test("collectSourcesForBrief marks searchStatus=incomplete after retry fails", a
   assert.equal(out.searchLogs[0].succeeded, false);
   assert.ok(out.searchLogs[0].errorMessage?.includes("timeout"));
 });
+
+test("collectSourcesForBrief enforces max 8 public sources", async () => {
+  const manyHits = Array.from({ length: 12 }, (_, idx) => ({
+    title: `Source ${idx + 1}`,
+    url: `https://example.org/doc-${idx + 1}`,
+    originId: `origin:doc-${idx + 1}`,
+    passageText: `Đoạn nội dung độc lập số ${idx + 1} về tán xạ ánh sáng trong tự nhiên.`,
+  }));
+  const brief = CreatorBriefSchema.parse({
+    topic: "Tán xạ",
+    audience: "Phổ thông",
+    targetMinutes: 5,
+    creatorAngle: "Góc nhìn",
+  });
+  const out = await collectSourcesForBrief({
+    brief,
+    searchAdapter: new MockSearchAdapter({ fixtureHits: manyHits }),
+  });
+  assert.equal(out.sources.filter((s) => s.visibility === "public").length, 8);
+});
