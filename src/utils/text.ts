@@ -64,3 +64,14 @@ export function splitParagraphs(input: string): string[] {
 export function sha256Short(input: string, length = 12): string {
   return crypto.createHash("sha256").update(input, "utf8").digest("hex").slice(0, length);
 }
+
+export function containsNormalizedQuote(haystack: string, needle: string): boolean {
+  const normHaystack = normalizeForQuoteCheck(haystack);
+  const normNeedle = normalizeForQuoteCheck(needle);
+  if (!normNeedle) return false;
+  if (normHaystack.includes(normNeedle)) return true;
+  // Secondary check ignoring trailing/internal punctuation variance
+  const alphaHaystack = normalizeForSimilarity(haystack);
+  const alphaNeedle = normalizeForSimilarity(needle);
+  return alphaNeedle.length > 0 && alphaHaystack.includes(alphaNeedle);
+}
