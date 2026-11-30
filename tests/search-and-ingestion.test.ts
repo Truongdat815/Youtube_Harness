@@ -98,3 +98,20 @@ test("deduplicateSourcesAndOrigins merges originId for near-identical reposts", 
   );
   assert.equal(sources[1].originId, "origin:orig");
 });
+
+test("collectSourcesForBrief retries once on transient timeout and marks complete", async () => {
+  const brief = CreatorBriefSchema.parse({
+    topic: "Vì sao bầu trời có màu xanh?",
+    audience: "Học sinh",
+    targetMinutes: 5,
+    creatorAngle: "Trực quan",
+    researchQuestions: ["Cơ chế tán xạ Rayleigh"],
+  });
+  const adapter = new MockSearchAdapter({
+    failOnceQueries: ["Vì sao bầu trời có màu xanh?"],
+  });
+  const out = await collectSourcesForBrief({ brief, searchAdapter: adapter });
+  assert.equal(out.searchStatus, "complete");
+  assert.equal(out.searchLogs[0].attempts, 2);
+  assert.equal(out.searchLogs[0].succeeded, true);
+});
