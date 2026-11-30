@@ -115,3 +115,23 @@ export class RunStore {
       metadata,
     });
   }
+
+  recordModelCallBeforeSend(snapshot: RunSnapshot, role: ModelRole): boolean {
+    if (snapshot.budget.usedModelCalls >= snapshot.budget.maxModelCalls) {
+      return false;
+    }
+    snapshot.budget.usedModelCalls += 1;
+    snapshot.budget.totalModelCalls += 1;
+    if (role === "writer") snapshot.budget.writerCalls += 1;
+    if (role === "verifier") snapshot.budget.verifierCalls += 1;
+    if (role === "outline") snapshot.budget.outlineCalls += 1;
+    if (role === "ask_brief" || role === "chat_brief") snapshot.budget.briefCalls += 1;
+    this.appendEvent(snapshot, "model_call_reserved", `Ghi nhận lượt gọi model cho vai trò ${role}`, {
+      role,
+      cycleUsed: snapshot.budget.usedModelCalls,
+      cycleMax: snapshot.budget.maxModelCalls,
+      totalCalls: snapshot.budget.totalModelCalls,
+    });
+    this.save(snapshot);
+    return true;
+  }
