@@ -84,3 +84,20 @@ test("validateVerifierSchemaAndRefs catches fabricated quote not in declared loc
   );
   assert.ok(res.errors.some((e) => e.code === "QUOTE_NOT_FOUND_AT_LOCATION"));
 });
+
+test("validateVerifierSchemaAndRefs catches UNKNOWN_CLAIM_ID and UNKNOWN_PASSAGE_ID", () => {
+  const res = validateVerifierSchemaAndRefs(
+    {
+      claims: [{ claimId: "C01", location: "title", text: "92% người nhầm lẫn", kind: "fact" }],
+      evidenceLinks: [
+        { claimId: "C99", passageId: "P01", verdict: "supports" },
+        { claimId: "C01", passageId: "P99", verdict: "supports" },
+      ],
+    },
+    DRAFT,
+    SOURCES,
+    PASSAGES,
+  );
+  assert.ok(res.errors.some((e) => e.code === "UNKNOWN_CLAIM_ID"));
+  assert.ok(res.errors.some((e) => e.code === "UNKNOWN_PASSAGE_ID"));
+});
