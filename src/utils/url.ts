@@ -39,3 +39,13 @@ export function extractDomain(rawUrl: string | undefined): string | null {
     return null;
   }
 }
+
+import { sha256Short } from "./text.ts";
+
+export function deriveOriginIdFromUrl(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  const normalized = normalizeUrl(rawUrl);
+  const domain = extractDomain(normalized);
+  if (!domain) return null;
+  return `origin:${domain}:${sha256Short(normalized, 8)}`;
+}
