@@ -187,6 +187,7 @@ export class ScriptHarnessWorkflow {
     if (!snapshot.draft) {
       throw new Error("Chưa có bản nháp để kiểm chứng lại với nguồn mới.");
     }
+    const draftVersion = snapshot.draft.version;
 
     // Invalidate final approval immediately before any further processing
     snapshot = invalidateFinalApproval(
@@ -205,7 +206,7 @@ export class ScriptHarnessWorkflow {
     this.deps.store.appendEvent(
       snapshot,
       "sources_updated_for_recheck",
-      `Cập nhật ${normalized.sources.length} nguồn và ${normalized.passages.length} đoạn cho draft v${snapshot.draft.version}.`,
+      `Cập nhật ${normalized.sources.length} nguồn và ${normalized.passages.length} đoạn cho draft v${draftVersion}.`,
     );
     this.deps.store.save(snapshot);
 
@@ -214,7 +215,7 @@ export class ScriptHarnessWorkflow {
       snapshot,
       "VERIFYING",
       "recheck_started",
-      `Kiểm chứng lại draft v${snapshot.draft.version} trên bộ nguồn mới.`,
+      `Kiểm chứng lại draft v${draftVersion} trên bộ nguồn mới.`,
     );
 
     return runVerificationStep(this.deps, snapshot);
