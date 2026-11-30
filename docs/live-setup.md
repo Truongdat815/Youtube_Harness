@@ -33,3 +33,39 @@ RUNS_DIR=runs
 ```
 
 > Hệ thống kiểm tra biến môi trường ngay trước khi chạy `--mode live` và báo đích danh tên biến còn thiếu nếu bạn quên cấu hình.
+
+## 3. Quy trình chạy Live đầy đủ từ đầu đến cuối
+
+### Cách A: Trò chuyện lấy yêu cầu trực tiếp với DeepSeek Harness
+```bash
+npm run chat -- --mode live --out brief-live.json --auto-start
+```
+
+### Cách B: Chạy từ file brief có sẵn
+```bash
+# 1. Tạo phiên & lập dàn ý
+npm run cli -- start --brief fixtures/brief.json --mode live
+
+# 2. Xem dàn ý (thay <run-id> bằng mã trả về)
+npm run cli -- show <run-id>
+
+# 3. Duyệt dàn ý v1 -> DeepSeek Writer viết kịch bản -> DeepSeek Verifier kiểm chứng
+npm run cli -- approve <run-id> outline --version 1
+
+# 4. Xem bảng bằng chứng và cảnh báo biên tập
+npm run cli -- show <run-id>
+
+# 5. (Tùy chọn) Sửa theo phản hồi creator
+npm run cli -- revise <run-id> draft --note "Bỏ các khẳng định chưa đủ nguồn và viết gọn cảnh S02"
+
+# 6. Duyệt cuối (truyền decisions.json nếu còn cảnh báo biên tập muốn giữ kèm lý do)
+npm run cli -- approve <run-id> final --draft-version 1 --report-version 1 --decisions fixtures/decisions-empty.json
+
+# 7. Xuất đủ 4 tài liệu VÀ gọi Google Gemini API tạo hình minh họa cho tất cả các cảnh
+npm run cli -- export <run-id> --out output/live-run --with-images --mode live
+```
+
+### Đánh giá chất lượng Verifier bằng DeepSeek Live
+```bash
+npm run eval:verifier -- --mode live --out output/verifier-eval
+```
