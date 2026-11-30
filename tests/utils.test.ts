@@ -25,3 +25,10 @@ import {
   generateRunId,
   makeWarningId,
 } from "../src/utils/ids.ts";
+
+test("normalizeUnicodeNfc unifies NFD and NFC Vietnamese strings", () => {
+  const nfc = "bầu trời xanh".normalize("NFC");
+  const nfd = "bầu trời xanh".normalize("NFD");
+  assert.notEqual(nfc, nfd);
+  assert.equal(normalizeUnicodeNfc(nfd), nfc);
+});
