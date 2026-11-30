@@ -116,3 +116,14 @@ export function assessSingleClaim(
     hasUnknownOrigin,
   };
 }
+
+export function assessAllClaims(
+  claims: Claim[],
+  links: EvidenceLink[],
+  sources: Source[],
+  passages: Passage[],
+): ClaimAssessment[] {
+  const passageMap = new Map(passages.map((p) => [p.passageId, p]));
+  const sourceMap = new Map(sources.map((s) => [s.sourceId, s]));
+  return claims.map((c) => assessSingleClaim(c, links, passageMap, sourceMap));
+}
