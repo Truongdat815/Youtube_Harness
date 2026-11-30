@@ -223,3 +223,109 @@ export class TavilySearchAdapter implements SearchAdapter {
     }
   }
 }
+
+export interface SourceCollectionOutcome {
+  sources: Source[];
+  passages: Passage[];
+  searchStatus: SearchStatus;
+  searchLogs: SearchQueryLog[];
+}
+
+export async function collectSourcesForBrief(options: {
+  brief: CreatorBrief;
+  searchAdapter: SearchAdapter;
+  baseDir?: string;
+  maxQueries?: number;
+  maxPublicSources?: number;
+  maxRetries?: number;
+  timeoutMs?: number;
+}): Promise<SourceCollectionOutcome> {
+  const maxQueries = options.maxQueries ?? WORKFLOW_LIMITS.maxSearchQueries;
+  const maxPublicSources = options.maxPublicSources ?? WORKFLOW_LIMITS.maxSearchSources;
+  const maxRetries = options.maxRetries ?? WORKFLOW_LIMITS.maxSearchRetries;
+
+  const queries = buildPublicSearchQueries(options.brief, maxQueries);
+  const publicSources: Source[] = [];
+  const publicPassages: Passage[] = [];
+  const searchLogs: SearchQueryLog[] = [];
+  const seenNormalizedUrls = new Set<string>();
+  let anyQueryFailed = false;
+
+  for (const query of queries) {
+    let attempts = 0;
+    let succeeded = false;
+    let lastError: string | undefined;
+    const querySourceIds: string[] = [];
+
+    while (attempts <= maxRetries && !succeeded) {
+      attempts += 1;
+      try {
+        const remaining = maxPublicSources - publicSources.length;
+        if (remaining <= 0) {
+          succeeded = true;
+          break;
+        }
+        const hits = await options.searchAdapter.search(query, {
+          maxResults: remaining,
+          timeoutMs: options.timeoutMs,
+        });
+        for (const hit of hits) {
+          if (publicSources.length >= maxPublicSources) break;
+          const normUrl = hit.url ? normalizeUrl(hit.url) : undefined;
+          if (normUrl && seenNormalizedUrls.has(normUrl)) {
+            continue;
+          }
+          if (normUrl) seenNormalizedUrls.add(normUrl);
+
+          const sourceId = formatSourceId(publicSources.length + 1, "SRC");
+          const passageId = formatPassageId(publicPassages.length + 1, "P");
+          publicSources.push({
+            sourceId,
+            title: hit.title,
+            url: hit.url,
+            authorOrOrg: hit.authorOrOrg,
+            originId: hit.originId !== undefined ? hit.originId : deriveOriginIdFromUrl(normUrl),
+            visibility: "public",
+            retrievedAt: new Date().toISOString(),
+            normalizedUrl: normUrl,
+          });
+          publicPassages.push({
+            passageId,
+            sourceId,
+            text: hit.passageText,
+            contentHash: sha256Short(normalizeForSimilarity(hit.passageText), 16),
+          });
+          querySourceIds.push(sourceId);
+        }
+        succeeded = true;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    if (!succeeded) {
+      anyQueryFailed = true;
+    }
+
+    searchLogs.push({
+      query,
+      attempts,
+      succeeded,
+      sourceIds: querySourceIds,
+      errorMessage: succeeded ? undefined : lastError,
+    });
+  }
+
+  const internal = ingestReferenceFiles(options.brief.referenceFiles ?? [], options.baseDir);
+  const combined = deduplicateSourcesAndOrigins(
+    [...publicSources, ...internal.sources],
+    [...publicPassages, ...internal.passages],
+  );
+
+  return {
+    sources: combined.sources,
+    passages: combined.passages,
+    searchStatus: anyQueryFailed ? "incomplete" : "complete",
+    searchLogs,
+  };
+}
