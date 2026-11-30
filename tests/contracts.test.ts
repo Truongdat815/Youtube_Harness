@@ -41,3 +41,14 @@ test("SourceSchema allows nullable originId and strict visibility values", () =>
     false,
   );
 });
+
+test("OutlineSchema enforces SXX sceneId pattern", () => {
+  assert.equal(
+    OutlineSchema.safeParse({
+      version: 1,
+      estimatedMinutes: 5,
+      scenes: [{ sceneId: "BAD1", purpose: "p", keyPoints: ["k"], seconds: 30, passageIds: [] }],
+    }).success,
+    false,
+  );
+});
