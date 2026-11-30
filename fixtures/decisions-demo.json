@@ -1,0 +1,14 @@
+{
+  "decisions": [
+    {
+      "warningId": "W:unverified_claim:C01",
+      "action": "keep",
+      "reason": "Creator xác nhận giữ câu mở tiêu đề mang tính câu hỏi tu từ cho bản demo kiểm thử."
+    },
+    {
+      "warningId": "W:similarity_overlap:SIM01-S02-old-light-scattering.md",
+      "action": "keep",
+      "reason": "Creator xác nhận giữ đoạn giải thích nền vì là chuỗi video tiếp nối cùng series."
+    }
+  ]
+}
