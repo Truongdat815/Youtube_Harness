@@ -1,0 +1,9 @@
+{
+  "decisions": [
+    {
+      "warningId": "W:unverified_claim:C01",
+      "action": "keep",
+      "reason": "Chỉ mới quyết định 1 cảnh báo, còn thiếu cảnh báo trùng lặp."
+    }
+  ]
+}
