@@ -68,3 +68,6 @@ export const ALLOWED_TRANSITIONS: Record<RunStatus, readonly RunStatus[]> = {
 
 export const SearchStatusSchema = z.enum(["complete", "incomplete"]);
 export type SearchStatus = z.infer<typeof SearchStatusSchema>;
+
+export const VisibilitySchema = z.enum(["public", "internal"]);
+export type Visibility = z.infer<typeof VisibilitySchema>;
