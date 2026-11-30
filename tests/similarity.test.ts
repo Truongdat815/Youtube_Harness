@@ -48,3 +48,30 @@ test("checkDraftAgainstPreviousScripts reports note when no previous scripts exi
   assert.equal(res.flags.length, 0);
   assert.equal(res.note, "Chưa có dữ liệu đối chiếu");
 });
+
+test("checkDraftAgainstPreviousScripts catches demo duplicate scene against old-light-scattering.md", () => {
+  const prev = loadPreviousScripts([
+    "fixtures/previous-scripts/old-light-scattering.md",
+    "fixtures/previous-scripts/old-weather-myths.txt",
+  ]);
+  const draft: DraftBundle = {
+    version: 1,
+    outlineVersion: 1,
+    title: "T",
+    description: "D",
+    scenes: [
+      {
+        sceneId: "S02",
+        narration:
+          "Khi ánh sáng mặt trời đi vào bầu khí quyển Trái Đất, nó chạm vào hàng tỷ phân tử khí nitơ và oxy siêu nhỏ khiến ánh sáng xanh bị tán xạ mạnh ra khắp mọi hướng xung quanh chúng ta.",
+        visualCue: "V",
+        seconds: 60,
+        passageIds: [],
+      },
+    ],
+  };
+  const res = checkDraftAgainstPreviousScripts(draft, prev);
+  assert.equal(res.flags.length, 1);
+  assert.equal(res.flags[0].sceneId, "S02");
+  assert.equal(res.flags[0].previousFile, "old-light-scattering.md");
+});
