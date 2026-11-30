@@ -149,3 +149,10 @@ function makeApprovedSnapshot(): RunSnapshot {
     pendingRepairCount: 0,
   };
 }
+
+test("renderScriptMarkdown formats cumulative scene timestamps and embeds generated visual", () => {
+  const md = renderScriptMarkdown(makeApprovedSnapshot(), path.resolve("output"));
+  assert.ok(md.includes("## Cảnh S01 (00:00 · 45s)"));
+  assert.ok(md.includes("## Cảnh S02 (00:45 · 75s)"));
+  assert.ok(md.includes("![Hình minh họa cảnh S01](images/S01.png)"));
+});
