@@ -10,3 +10,7 @@ export function foldTypographicQuotes(input: string): string {
     .replace(/[\u2018\u2019\u201A]/g, "'")
     .replace(/[\u2013\u2014]/g, "-");
 }
+
+export function collapseWhitespace(input: string): string {
+  return input.replace(/\s+/g, " ").trim();
+}
