@@ -38,3 +38,12 @@ test("chunkReferenceText splits paragraphs and overly long blocks", () => {
   assert.equal(chunks.length, 4);
   assert.equal(chunks[0], "Đoạn 1 ngắn.");
 });
+
+test("ingestReferenceFiles loads .md file as internal source with passages", () => {
+  const { sources, passages } = ingestReferenceFiles([
+    "fixtures/reference-notes/creator-physics-note.md",
+  ]);
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].visibility, "internal");
+  assert.ok(passages.length >= 2);
+});
