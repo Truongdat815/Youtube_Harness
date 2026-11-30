@@ -90,3 +90,12 @@ export class RunStore {
     const raw = readJsonFile(filePath);
     return RunSnapshotSchema.parse(raw);
   }
+
+  listRunIds(): string[] {
+    if (!fs.existsSync(this.runsDir)) return [];
+    return fs
+      .readdirSync(this.runsDir)
+      .filter((name) => name.endsWith(".json") && !name.startsWith("."))
+      .map((name) => name.slice(0, -5))
+      .sort();
+  }
