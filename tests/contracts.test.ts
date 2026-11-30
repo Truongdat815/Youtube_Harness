@@ -82,3 +82,16 @@ test("ReviewDecisionSchema rejects empty or whitespace-only reason", () => {
     true,
   );
 });
+
+test("DraftBundleSchema validates complete draft bundle", () => {
+  const ok = DraftBundleSchema.safeParse({
+    version: 1,
+    outlineVersion: 1,
+    title: "Tiêu đề",
+    description: "Mô tả",
+    scenes: [
+      { sceneId: "S01", narration: "Lời thoại", visualCue: "Minh họa", seconds: 30, passageIds: ["P01"] },
+    ],
+  });
+  assert.equal(ok.success, true);
+});
