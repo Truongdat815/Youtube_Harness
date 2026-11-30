@@ -71,3 +71,6 @@ export type SearchStatus = z.infer<typeof SearchStatusSchema>;
 
 export const VisibilitySchema = z.enum(["public", "internal"]);
 export type Visibility = z.infer<typeof VisibilitySchema>;
+
+export const ClaimKindSchema = z.enum(["fact", "creator_view"]);
+export type ClaimKind = z.infer<typeof ClaimKindSchema>;
