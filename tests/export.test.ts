@@ -156,3 +156,10 @@ test("renderScriptMarkdown formats cumulative scene timestamps and embeds genera
   assert.ok(md.includes("## Cảnh S02 (00:45 · 75s)"));
   assert.ok(md.includes("![Hình minh họa cảnh S01](images/S01.png)"));
 });
+
+test("renderEvidenceMarkdown escapes Markdown table pipes and lists internal passages", () => {
+  const md = renderEvidenceMarkdown(makeApprovedSnapshot());
+  assert.ok(md.includes("Ánh sáng xanh \\| tán xạ mạnh hơn"));
+  assert.ok(md.includes("secret-notes.md"));
+  assert.ok(md.includes("Chưa có dữ liệu đối chiếu"));
+});
