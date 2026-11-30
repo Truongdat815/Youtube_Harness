@@ -33,3 +33,12 @@ export const BudgetStateSchema = z.object({
   briefCalls: z.number().int().min(0),
 });
 export type BudgetState = z.infer<typeof BudgetStateSchema>;
+
+export const RunEventSchema = z.object({
+  timestamp: z.string().min(1),
+  type: z.string().min(1),
+  status: RunStatusSchema,
+  detail: z.string().min(1),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+export type RunEvent = z.infer<typeof RunEventSchema>;
