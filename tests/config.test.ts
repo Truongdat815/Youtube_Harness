@@ -96,3 +96,11 @@ test("assertLiveEnvReady allows empty keys in mock mode", () => {
   const cfg = loadConfig({ mode: "mock", env: {}, envFilePath: path.join(os.tmpdir(), "missing.env") });
   assert.doesNotThrow(() => assertLiveEnvReady(cfg, { requireGemini: true }));
 });
+
+test("assertLiveEnvReady throws clear Vietnamese message listing missing env vars", () => {
+  const cfg = loadConfig({ mode: "live", env: {}, envFilePath: path.join(os.tmpdir(), "missing.env") });
+  assert.throws(
+    () => assertLiveEnvReady(cfg, { requireSearch: true, requireGemini: true }),
+    /MODEL_API_KEY.*SEARCH_API_KEY.*GEMINI_API_KEY/,
+  );
+});
