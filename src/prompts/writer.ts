@@ -34,7 +34,7 @@ export function buildWriterPrompt(input: {
     "- Giữ nguyên đúng danh sách sceneId từ dàn ý đã duyệt (S01, S02, ...).",
     "- Mỗi cảnh gồm: sceneId, narration (lời thoại tiếng Việt tự nhiên), visualCue (mô tả hình ảnh minh họa rõ ràng để tạo ảnh bằng Gemini), seconds, passageIds (chỉ dùng ID có thật trong danh sách nguồn).",
     "- Tạo title (tiêu đề YouTube hấp dẫn nhưng KHÔNG bịa số liệu thiếu nguồn) và description (mô tả video rõ ràng, không tiết lộ tài liệu nội bộ).",
-    "- Trả về JSON đúng dạng: {"version": number, "outlineVersion": number, "title": "...", "description": "...", "scenes": [{"sceneId": "S01", "narration": "...", "visualCue": "...", "seconds": 45, "passageIds": ["P01"]}]}",
+    '- Trả về JSON đúng dạng: {"version": number, "outlineVersion": number, "title": "...", "description": "...", "scenes": [{"sceneId": "S01", "narration": "...", "visualCue": "...", "seconds": 45, "passageIds": ["P01"]}]}',
   ].join("\n");
 
   const parts = [
