@@ -65,3 +65,9 @@ test("computeJaccardSimilarity returns 1 for identical sets and 0 for disjoint s
   assert.equal(computeJaccardSimilarity(a, c), 0);
   assert.equal(computeJaccardSimilarity(new Set(["a", "b"]), new Set(["b", "c"])), 1 / 3);
 });
+
+test("splitParagraphs splits blank-line separated paragraphs", () => {
+  const paras = splitParagraphs("Đoạn một\ncùng đoạn.\n\nĐoạn hai.\n\n\nĐoạn ba.");
+  assert.equal(paras.length, 3);
+  assert.equal(paras[0], "Đoạn một cùng đoạn.");
+});
