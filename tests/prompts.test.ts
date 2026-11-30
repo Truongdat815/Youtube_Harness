@@ -98,3 +98,19 @@ test("buildChatBriefPrompt serializes history and partial brief JSON", () => {
   assert.ok(p.system.includes("DeepSeek Brief Harness"));
   assert.ok(p.user.includes("Tôi muốn làm video về bầu trời xanh"));
 });
+
+test("buildGeminiVisualPrompt produces 16:9 storyboard visual instruction", () => {
+  const p = buildGeminiVisualPrompt({
+    brief: BRIEF,
+    scene: {
+      sceneId: "S02",
+      narration: "Tán xạ",
+      visualCue: "Air molecules scattering blue waves",
+      seconds: 60,
+      passageIds: [],
+    },
+  });
+  assert.ok(p.prompt.includes("16:9"));
+  assert.ok(p.prompt.includes("S02"));
+  assert.ok(p.prompt.includes("Air molecules scattering blue waves"));
+});
