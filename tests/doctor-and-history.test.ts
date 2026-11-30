@@ -32,3 +32,19 @@ test("maskSecretStatus masks real secrets and flags placeholders", () => {
   assert.equal(isConfiguredSecret("your_deepseek_api_key_here"), false);
   assert.equal(isConfiguredSecret(""), false);
 });
+
+test("runDoctorDiagnostics reports liveReadyCore and liveReadyGeminiImages when all keys are set", () => {
+  const report = runDoctorDiagnostics({
+    envFilePath: path.join(os.tmpdir(), "nonexistent.env"),
+    env: {
+      MODEL_API_KEY: "sk-real-deepseek-key",
+      SEARCH_API_KEY: "tvly-real-search-key",
+      GEMINI_API_KEY: "AIza-real-gemini-key",
+    },
+  });
+  assert.equal(report.liveReadyCore, true);
+  assert.equal(report.liveReadyGeminiImages, true);
+  const formatted = formatDoctorReport(report);
+  assert.equal(formatted.includes("sk-real-deepseek-key"), false);
+  assert.ok(formatted.includes("SẴN SÀNG"));
+});
