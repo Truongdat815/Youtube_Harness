@@ -32,3 +32,7 @@ test("normalizeUnicodeNfc unifies NFD and NFC Vietnamese strings", () => {
   assert.notEqual(nfc, nfd);
   assert.equal(normalizeUnicodeNfc(nfd), nfc);
 });
+
+test("foldTypographicQuotes normalizes smart quotes and dashes", () => {
+  assert.equal(foldTypographicQuotes("“NASA” — ‘Rayleigh’"), '"NASA" - \'Rayleigh\'');
+});
