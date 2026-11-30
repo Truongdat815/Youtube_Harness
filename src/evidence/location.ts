@@ -27,3 +27,13 @@ export function resolveDraftLocationText(
   }
   return { found: false, text: "" };
 }
+
+export function formatHumanLocation(location: string): string {
+  if (location === "title") return "Tiêu đề (title)";
+  if (location === "description") return "Mô tả (description)";
+  const match = location.match(/^scenes\.(S\d{2,})\.narration$/);
+  if (match && match[1]) {
+    return `Cảnh ${match[1]}`;
+  }
+  return location;
+}
