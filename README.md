@@ -63,6 +63,9 @@ node scripts/demo-mock.mjs
 | `generate-images <run-id> --out <dir> --mode mock\|live` | Tạo ảnh storyboard cho từng cảnh bằng Gemini API |
 | `eval-verifier --mode mock\|live` | Chấm Verifier trên bộ nhãn chuẩn do người gán |
 | `compare-baseline --brief <file> --mode mock\|live` | So sánh viết trực tiếp vs sau Harness trên cùng brief và nguồn |
+| `list` | Liệt kê tất cả các phiên đang lưu trong `runs/` |
+| `history <run-id>` | Xem toàn bộ lịch sử phiên bản dàn ý/bản nháp/báo cáo và dòng sự kiện |
+| `doctor` | Kiểm tra Node 24, trạng thái key DeepSeek/Tavily/Gemini và tính toàn vẹn fixtures |
 
 ## Tài liệu dự án
 
