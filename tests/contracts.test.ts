@@ -52,3 +52,22 @@ test("OutlineSchema enforces SXX sceneId pattern", () => {
     false,
   );
 });
+
+test("ClaimSchema validates allowed claim locations", () => {
+  assert.equal(
+    ClaimSchema.safeParse({ claimId: "C01", location: "title", text: "A", kind: "fact" }).success,
+    true,
+  );
+  assert.equal(
+    ClaimSchema.safeParse({ claimId: "C02", location: "description", text: "A", kind: "fact" }).success,
+    true,
+  );
+  assert.equal(
+    ClaimSchema.safeParse({ claimId: "C03", location: "scenes.S02.narration", text: "A", kind: "fact" }).success,
+    true,
+  );
+  assert.equal(
+    ClaimSchema.safeParse({ claimId: "C04", location: "scenes.S02.visualCue", text: "A", kind: "fact" }).success,
+    false,
+  );
+});
