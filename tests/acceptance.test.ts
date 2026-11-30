@@ -247,3 +247,36 @@ test("Acceptance 10: Đổi nguồn sau khi đã duyệt draft v2/report v1 -> g
   assert.equal(runReport.versions.draftVersion, 2);
   assert.equal(runReport.versions.reportVersion, s4.report!.reportVersion);
 });
+
+test("Acceptance 11: CLI tắt ngay sau snapshot Writer -> resume chạy verifier, tổng số lần gọi Writer = 1", async () => {
+  let simulatedCrash = true;
+  const { workflow, model, runsDir } = createTestHarness({
+    onCheckpoint: (stage) => {
+      if (stage === "after_writer_snapshot" && simulatedCrash) {
+        throw new Error("SIMULATED_CLI_EXIT_AFTER_WRITER");
+      }
+    },
+  });
+
+  const s1 = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  await assert.rejects(() => workflow.approveOutline(s1.runId, 1), /SIMULATED_CLI_EXIT_AFTER_WRITER/);
+  assert.equal(model.getCallCount("writer"), 1);
+  assert.equal(model.getCallCount("verifier"), 0);
+
+  // Reopen workflow with fresh store/instance pointing to same runsDir (simulating restarted CLI)
+  simulatedCrash = false;
+  const restartedModel = new MockModelAdapter();
+  const restartedWorkflow = new ScriptHarnessWorkflow({
+    store: new RunStore(runsDir),
+    model: restartedModel,
+    search: new MockSearchAdapter(),
+    baseDir: process.cwd(),
+  });
+
+  const resumed = await restartedWorkflow.resume(s1.runId);
+  assert.equal(resumed.status, "AWAITING_FINAL_APPROVAL");
+  assert.equal(restartedModel.getCallCount("writer"), 0);
+  assert.equal(restartedModel.getCallCount("verifier"), 1);
+  assert.equal(resumed.budget.writerCalls, 1);
+  assert.equal(resumed.budget.verifierCalls, 1);
+});
