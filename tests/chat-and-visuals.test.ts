@@ -40,3 +40,24 @@ test("DeepSeekBriefChatSession records full conversation history", async () => {
   assert.equal(state.history[0].role, "user");
   assert.equal(state.history[1].role, "assistant");
 });
+
+test("workflow.generateImages produces one storyboard image per draft scene", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "vis-runs-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "vis-out-"));
+  const workflow = new ScriptHarnessWorkflow({
+    store: new RunStore(runsDir),
+    model: new MockModelAdapter({ includeUnsupportedTitleStat: false, includeDuplicateParagraph: false }),
+    search: new MockSearchAdapter(),
+    imageAdapter: new MockImageAdapter(),
+    baseDir: process.cwd(),
+  });
+  const brief = CreatorBriefSchema.parse(readJsonFile("fixtures/brief-no-history.json"));
+  const s1 = await workflow.start({ brief, mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+
+  const visuals = await workflow.generateImages(s1.runId, outDir);
+  assert.equal(visuals.length, s2.draft!.scenes.length);
+  for (const v of visuals) {
+    assert.equal(fs.existsSync(v.filePath), true);
+  }
+});
