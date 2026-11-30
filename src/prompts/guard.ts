@@ -14,3 +14,26 @@ export function wrapUntrustedPassages(
   );
   return `<UNTRUSTED_SOURCE_PASSAGES>\n${lines.join("\n")}\n</UNTRUSTED_SOURCE_PASSAGES>`;
 }
+
+export function extractJsonFromModelText(rawText: string): unknown {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    throw new Error("Model trả về chuỗi rỗng, không thể đọc JSON.");
+  }
+
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Strip markdown json fences if model wrapped JSON
+    const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenceMatch && fenceMatch[1]) {
+      return JSON.parse(fenceMatch[1].trim());
+    }
+    const firstBrace = trimmed.indexOf("{");
+    const lastBrace = trimmed.lastIndexOf("}");
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error(`Không tìm thấy JSON hợp lệ trong phản hồi model: ${trimmed.slice(0, 160)}`);
+  }
+}
