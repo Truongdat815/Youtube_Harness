@@ -39,3 +39,45 @@ export interface MockModelOptions {
 
 const DEMO_DUPLICATE_PARAGRAPH =
   "Khi ánh sáng mặt trời đi vào bầu khí quyển Trái Đất, nó chạm vào hàng tỷ phân tử khí nitơ và oxy siêu nhỏ khiến ánh sáng xanh bị tán xạ mạnh ra khắp mọi hướng xung quanh chúng ta.";
+
+export class MockModelAdapter implements ModelAdapter {
+  readonly providerName = "mock-deepseek";
+  readonly modelName = "mock-deepseek-chat";
+  private readonly options: MockModelOptions;
+  private readonly roleCallCounts = new Map<ModelRole, number>();
+
+  constructor(options: MockModelOptions = {}) {
+    this.options = options;
+  }
+
+  getCallCount(role?: ModelRole): number {
+    if (role) return this.roleCallCounts.get(role) ?? 0;
+    let total = 0;
+    for (const c of this.roleCallCounts.values()) total += c;
+    return total;
+  }
+
+  async generate(role: ModelRole, input: Record<string, unknown>): Promise<unknown> {
+    const nextCount = (this.roleCallCounts.get(role) ?? 0) + 1;
+    this.roleCallCounts.set(role, nextCount);
+
+    if (this.options.customHandler) {
+      const overridden = this.options.customHandler(role, input, nextCount);
+      if (overridden !== undefined) return overridden;
+    }
+
+    switch (role) {
+      case "ask_brief":
+        return this.mockAskBrief(input.brief as CreatorBrief);
+      case "outline":
+        return this.mockOutline(input);
+      case "writer":
+        return this.mockWriter(input, nextCount);
+      case "verifier":
+        return this.mockVerifier(input);
+      case "chat_brief":
+        return this.mockChatBrief(input);
+      default:
+        throw new Error(`Vai trò model chưa hỗ trợ: ${String(role)}`);
+    }
+  }
