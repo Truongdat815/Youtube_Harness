@@ -18,3 +18,30 @@ npm run typecheck
 npm test
 node scripts/demo-mock.mjs
 ```
+
+## Cấu hình chế độ Live (DeepSeek + Tavily + Gemini)
+
+1. Sao chép file mẫu cấu hình:
+   ```bash
+   cp .env.example .env
+   ```
+2. Điền các API key thật của bạn vào `.env` (file `.env` đã nằm trong `.gitignore`):
+   - `MODEL_API_KEY`: API key của DeepSeek (`MODEL_NAME=deepseek-chat`, `MODEL_BASE_URL=https://api.deepseek.com/v1`)
+   - `SEARCH_API_KEY`: API key của Tavily Search
+   - `GEMINI_API_KEY`: API key của Google AI Studio để tạo hình ảnh minh họa cảnh (`GEMINI_IMAGE_MODEL=gemini-2.5-flash-image`)
+3. Chạy trò chuyện lấy yêu cầu với DeepSeek Harness:
+   ```bash
+   npm run chat -- --mode live --out my-brief.json --auto-start
+   ```
+4. Hoặc chạy trực tiếp từ file brief:
+   ```bash
+   npm run cli -- start --brief fixtures/brief.json --mode live
+   ```
+5. Tạo hình ảnh minh họa cảnh bằng Gemini API:
+   ```bash
+   npm run cli -- generate-images <run-id> --out output/live-run --mode live
+   ```
+6. Đánh giá Verifier bằng model thật (tách biệt với test mock):
+   ```bash
+   npm run eval:verifier -- --mode live --out output/verifier-eval
+   ```
