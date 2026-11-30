@@ -26,3 +26,50 @@ export class RunStore {
   exists(runId: string): boolean {
     return fs.existsSync(this.getSnapshotPath(runId));
   }
+
+  createRun(options: {
+    brief: CreatorBrief;
+    mode: RunMode;
+    runId?: string;
+    maxModelCalls?: number;
+  }): RunSnapshot {
+    const now = new Date().toISOString();
+    const runId = options.runId ?? generateRunId();
+    const snapshot: RunSnapshot = {
+      runId,
+      mode: options.mode,
+      status: "INITIALIZED",
+      createdAt: now,
+      updatedAt: now,
+      brief: options.brief,
+      sources: [],
+      passages: [],
+      searchStatus: "complete",
+      searchLogs: [],
+      outlineHistory: [],
+      draftHistory: [],
+      reportHistory: [],
+      generatedVisuals: [],
+      budget: {
+        cycleId: 1,
+        maxModelCalls: options.maxModelCalls ?? WORKFLOW_LIMITS.maxModelCallsPerCycle,
+        usedModelCalls: 0,
+        totalModelCalls: 0,
+        writerCalls: 0,
+        verifierCalls: 0,
+        outlineCalls: 0,
+        briefCalls: 0,
+      },
+      events: [
+        {
+          timestamp: now,
+          type: "run_created",
+          status: "INITIALIZED",
+          detail: `Khởi tạo phiên ${runId} ở chế độ ${options.mode}`,
+        },
+      ],
+      pendingRepairCount: 0,
+    };
+    this.save(snapshot);
+    return snapshot;
+  }
