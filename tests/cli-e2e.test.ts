@@ -234,3 +234,22 @@ test("CLI recheck updates sources, invalidates old approval, and blocks stale ex
   const blockedExport = await runCli(["export", runId, "--out", outDir, "--runs-dir", runsDir]);
   assert.equal(blockedExport.code, 1);
 });
+
+test("CLI generate-images and eval-verifier run cleanly in mock mode", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-img-runs-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-img-out-"));
+  const evalOut = fs.mkdtempSync(path.join(os.tmpdir(), "cli-eval-out-"));
+
+  const s = await runCli(["start", "--brief", "fixtures/brief.json", "--mode", "mock", "--runs-dir", runsDir, "--json"]);
+  const runId = JSON.parse(s.stdout).runId as string;
+  await runCli(["approve", runId, "outline", "--version", "1", "--runs-dir", runsDir]);
+
+  const imgRes = await runCli(["generate-images", runId, "--out", outDir, "--mode", "mock", "--runs-dir", runsDir]);
+  assert.equal(imgRes.code, 0);
+  assert.equal(fs.existsSync(path.join(outDir, "images", "S02.svg")), true);
+
+  const evalRes = await runCli(["eval-verifier", "--mode", "mock", "--out", evalOut]);
+  assert.equal(evalRes.code, 0);
+  assert.equal(fs.existsSync(path.join(evalOut, "verifier-eval-mock.json")), true);
+  assert.equal(fs.existsSync(path.join(evalOut, "verifier-eval-mock.md")), true);
+});
