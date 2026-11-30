@@ -1,0 +1,30 @@
+{
+  "topic": "Vì sao bầu trời có màu xanh?",
+  "audience": "Học sinh, sinh viên và người xem phổ thông yêu thích khoa học trực quan",
+  "targetMinutes": 5,
+  "creatorAngle": "Giải thích bằng hình ảnh trực quan không dùng công thức toán phức tạp, liên hệ từ trải nghiệm ngắm bầu trời sau cơn mưa lúc nhỏ.",
+  "creatorExperiences": [
+    "Hồi nhỏ mỗi lần trời quang sau cơn mưa rào, tôi luôn thắc mắc vì sao bầu trời không có màu tím hay phản chiếu màu xanh của biển."
+  ],
+  "referenceFiles": [
+    "fixtures/reference-notes/creator-physics-note.md"
+  ],
+  "previousScripts": [
+    "fixtures/previous-scripts/old-light-scattering.md",
+    "fixtures/previous-scripts/old-weather-myths.txt"
+  ],
+  "constraints": [
+    "Ngôn ngữ tiếng Việt gần gũi, dễ nghe khi đọc voice-over",
+    "Không đưa số liệu thiếu nguồn vào tiêu đề hoặc lời thoại"
+  ],
+  "researchQuestions": [
+    "Cơ chế tán xạ Rayleigh trong khí quyển Trái Đất",
+    "Vì sao mắt người nhìn thấy màu xanh lam thay vì màu tím và hoàng hôn có màu đỏ cam"
+  ],
+  "keywords": [
+    "tán xạ Rayleigh",
+    "bước sóng ngắn",
+    "NASA Science",
+    "NOAA GML"
+  ]
+}
