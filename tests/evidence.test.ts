@@ -131,3 +131,18 @@ test("assessAllClaims ignores partial, unrelated, and conflicts when counting su
   assert.equal(assessments[0].evidenceLevel, "no_source_found");
   assert.equal(assessments[0].hasConflict, true);
 });
+
+test("assessAllClaims classifies 2 distinct origins as two_plus_sources", () => {
+  const assessments = assessAllClaims(
+    [{ claimId: "C01", location: "scenes.S02.narration", text: "Phân tử không khí tán xạ", kind: "fact" }],
+    [
+      { claimId: "C01", passageId: "P01", verdict: "supports" },
+      { claimId: "C01", passageId: "P02", verdict: "supports" },
+      { claimId: "C01", passageId: "P03", verdict: "supports" },
+    ],
+    SOURCES,
+    PASSAGES,
+  );
+  assert.equal(assessments[0].supportingOriginCount, 2);
+  assert.equal(assessments[0].evidenceLevel, "two_plus_sources");
+});
