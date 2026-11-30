@@ -146,3 +146,30 @@ test("assessAllClaims classifies 2 distinct origins as two_plus_sources", () => 
   assert.equal(assessments[0].supportingOriginCount, 2);
   assert.equal(assessments[0].evidenceLevel, "two_plus_sources");
 });
+
+test("assessAllClaims flags internalOnly and unknownOrigin warnings", () => {
+  const assessments = assessAllClaims(
+    [
+      { claimId: "C01", location: "scenes.S01.narration", text: "A", kind: "fact" },
+      { claimId: "C02", location: "scenes.S02.narration", text: "B", kind: "fact" },
+    ],
+    [
+      { claimId: "C01", passageId: "IP01", verdict: "supports" },
+      { claimId: "C02", passageId: "P04", verdict: "supports" },
+    ],
+    SOURCES,
+    PASSAGES,
+  );
+  assert.equal(assessments[0].internalOnly, true);
+  assert.equal(assessments[1].hasUnknownOrigin, true);
+
+  const warnings = buildAllEditorialWarnings({
+    assessments,
+    sources: SOURCES,
+    searchStatus: "incomplete",
+    similarityFlags: [],
+  });
+  assert.ok(warnings.some((w) => w.category === "internal_only_evidence"));
+  assert.ok(warnings.some((w) => w.category === "unknown_source_origin"));
+  assert.ok(warnings.some((w) => w.category === "search_incomplete"));
+});
