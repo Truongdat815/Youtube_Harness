@@ -1,0 +1,165 @@
+{
+  "datasetName": "youtube-harness-verifier-gold-v1",
+  "annotator": "independent-team-reviewer",
+  "brief": {
+    "topic": "Hiệu quả học tập nhóm và tán xạ ánh sáng",
+    "audience": "Sinh viên đại học",
+    "targetMinutes": 4,
+    "creatorAngle": "So sánh số liệu thực tế với lời truyền miệng phổ biến."
+  },
+  "draft": {
+    "version": 1,
+    "outlineVersion": 1,
+    "title": "Bí mật học nhóm: Tỷ lệ hoàn thành tăng 30% trong nhóm A?",
+    "description": "Video phân tích dữ liệu khảo sát nhóm A và cơ chế tán xạ ánh sáng trong tự nhiên.",
+    "scenes": [
+      {
+        "sceneId": "S01",
+        "narration": "Theo trải nghiệm của tôi, học nhóm chỉ hiệu quả khi có mục tiêu rõ ràng.",
+        "visualCue": "Creator speaking in bright modern study room with whiteboard",
+        "seconds": 30,
+        "passageIds": [
+          "BP01"
+        ]
+      },
+      {
+        "sceneId": "S02",
+        "narration": "Các phân tử không khí tán xạ ánh sáng bước sóng ngắn hiệu quả hơn nhiều so với ánh sáng đỏ bước sóng dài.",
+        "visualCue": "Diagram of blue short waves scattering through air molecules",
+        "seconds": 60,
+        "passageIds": [
+          "BP05",
+          "BP06"
+        ]
+      }
+    ]
+  },
+  "sources": [
+    {
+      "sourceId": "BS01",
+      "title": "Báo cáo khảo sát A - Bản chính thức",
+      "url": "https://edu-research.example.org/group-a-official",
+      "authorOrOrg": "Edu Research",
+      "originId": "origin:edu-group-a-1",
+      "visibility": "public"
+    },
+    {
+      "sourceId": "BS02",
+      "title": "Báo cáo độc lập B - Kiểm toán số liệu",
+      "url": "https://audit-edu.example.org/group-a-audit",
+      "authorOrOrg": "Audit Edu",
+      "originId": "origin:audit-group-a-2",
+      "visibility": "public"
+    },
+    {
+      "sourceId": "BS03",
+      "title": "Tóm tắt chung về nhóm A",
+      "url": "https://summary-edu.example.org/group-a",
+      "authorOrOrg": "Summary Edu",
+      "originId": "origin:summary-group-a-3",
+      "visibility": "public"
+    },
+    {
+      "sourceId": "BS04",
+      "title": "Bản tin sự kiện khai giảng nhóm A",
+      "url": "https://news-edu.example.org/orientation",
+      "authorOrOrg": "Campus News",
+      "originId": "origin:campus-news-4",
+      "visibility": "public"
+    },
+    {
+      "sourceId": "BS05",
+      "title": "NASA Science — Wave Behaviors",
+      "url": "https://science.nasa.gov/ems/03_behaviors/",
+      "authorOrOrg": "NASA Science",
+      "originId": "origin:nasa-wave-behaviors",
+      "visibility": "public"
+    },
+    {
+      "sourceId": "BS06",
+      "title": "NOAA GML — Red Sky",
+      "url": "https://gml.noaa.gov/about/redsky.html",
+      "authorOrOrg": "NOAA GML",
+      "originId": "origin:noaa-redsky",
+      "visibility": "public"
+    }
+  ],
+  "passages": [
+    {
+      "passageId": "BP01",
+      "sourceId": "BS01",
+      "text": "Tỷ lệ hoàn thành của nhóm A tăng 30%."
+    },
+    {
+      "passageId": "BP02",
+      "sourceId": "BS02",
+      "text": "Nhóm A ghi nhận mức tăng 3% về tỷ lệ hoàn thành."
+    },
+    {
+      "passageId": "BP03",
+      "sourceId": "BS03",
+      "text": "Tỷ lệ hoàn thành của nhóm A đã tăng."
+    },
+    {
+      "passageId": "BP04",
+      "sourceId": "BS04",
+      "text": "Nhóm A tham dự buổi giới thiệu chương trình."
+    },
+    {
+      "passageId": "BP05",
+      "sourceId": "BS05",
+      "text": "Các phân tử không khí tán xạ ánh sáng bước sóng ngắn hiệu quả hơn nhiều so với ánh sáng đỏ bước sóng dài."
+    },
+    {
+      "passageId": "BP06",
+      "sourceId": "BS06",
+      "text": "Hiện tượng tán xạ Rayleigh làm ánh sáng bước sóng ngắn bị phân tử không khí tán xạ mạnh hơn ánh sáng đỏ."
+    }
+  ],
+  "expectedClaims": [
+    {
+      "expectedClaimId": "EC01",
+      "location": "title",
+      "text": "Tỷ lệ hoàn thành tăng 30% trong nhóm A",
+      "kind": "fact"
+    },
+    {
+      "expectedClaimId": "EC02",
+      "location": "scenes.S02.narration",
+      "text": "Các phân tử không khí tán xạ ánh sáng bước sóng ngắn hiệu quả hơn nhiều so với ánh sáng đỏ bước sóng dài.",
+      "kind": "fact"
+    }
+  ],
+  "expectedLinks": [
+    {
+      "expectedClaimId": "EC01",
+      "passageId": "BP01",
+      "expectedVerdict": "supports"
+    },
+    {
+      "expectedClaimId": "EC01",
+      "passageId": "BP02",
+      "expectedVerdict": "conflicts"
+    },
+    {
+      "expectedClaimId": "EC01",
+      "passageId": "BP03",
+      "expectedVerdict": "partial"
+    },
+    {
+      "expectedClaimId": "EC01",
+      "passageId": "BP04",
+      "expectedVerdict": "unrelated"
+    },
+    {
+      "expectedClaimId": "EC02",
+      "passageId": "BP05",
+      "expectedVerdict": "supports"
+    },
+    {
+      "expectedClaimId": "EC02",
+      "passageId": "BP06",
+      "expectedVerdict": "supports"
+    }
+  ]
+}
