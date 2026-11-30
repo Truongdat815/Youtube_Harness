@@ -152,3 +152,34 @@ test("collectSourcesForBrief enforces max 8 public sources", async () => {
   });
   assert.equal(out.sources.filter((s) => s.visibility === "public").length, 8);
 });
+
+test("TavilySearchAdapter sends valid POST request and normalizes results", async () => {
+  let capturedUrl = "";
+  let capturedBody: Record<string, unknown> = {};
+  const fakeFetch: typeof fetch = async (input, init) => {
+    capturedUrl = String(input);
+    capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        results: [
+          {
+            title: "NASA Science",
+            url: "https://www.science.nasa.gov/ems/03_behaviors/?utm_source=test",
+            content: "Rayleigh scattering scatters shorter blue wavelengths.",
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+
+  const adapter = new TavilySearchAdapter(
+    { searchApiKey: "tvly-key", searchBaseUrl: "https://api.tavily.com/search", searchTimeoutMs: 5000 },
+    fakeFetch,
+  );
+  const hits = await adapter.search("rayleigh scattering", { maxResults: 3 });
+  assert.equal(capturedUrl, "https://api.tavily.com/search");
+  assert.equal(capturedBody.api_key, "tvly-key");
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].url, "https://science.nasa.gov/ems/03_behaviors");
+});
