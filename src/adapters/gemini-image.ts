@@ -86,3 +86,159 @@ export class MockImageAdapter implements ImageAdapter {
     };
   }
 }
+
+interface GeminiGenerateContentResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{
+        text?: string;
+        inlineData?: {
+          mimeType?: string;
+          data?: string;
+        };
+      }>;
+    };
+  }>;
+  error?: { message?: string };
+}
+
+interface ImagenPredictResponse {
+  predictions?: Array<{
+    bytesBase64Encoded?: string;
+    mimeType?: string;
+  }>;
+  error?: { message?: string };
+}
+
+function extensionFromMimeType(mimeType: string): string {
+  if (mimeType.includes("jpeg") || mimeType.includes("jpg")) return ".jpg";
+  if (mimeType.includes("webp")) return ".webp";
+  return ".png";
+}
+
+export class GeminiImageAdapter implements ImageAdapter {
+  readonly providerName = "gemini" as const;
+  readonly modelName: string;
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(
+    config: Pick<HarnessConfig, "geminiApiKey" | "geminiImageModel" | "geminiBaseUrl" | "geminiTimeoutMs">,
+    fetchImpl: typeof fetch = fetch,
+  ) {
+    this.apiKey = config.geminiApiKey;
+    this.modelName = config.geminiImageModel;
+    this.baseUrl = config.geminiBaseUrl.replace(/\/+$/, "");
+    this.timeoutMs = config.geminiTimeoutMs;
+    this.fetchImpl = fetchImpl;
+  }
+
+  private async requestImageBytes(prompt: string): Promise<{ buffer: Buffer; mimeType: string }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      if (this.modelName.toLowerCase().startsWith("imagen")) {
+        const endpoint = `${this.baseUrl}/models/${encodeURIComponent(this.modelName)}:predict`;
+        const response = await this.fetchImpl(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": this.apiKey,
+          },
+          body: JSON.stringify({
+            instances: [{ prompt }],
+            parameters: { sampleCount: 1, aspectRatio: "16:9" },
+          }),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const text = await response.text().catch(() => "");
+          throw new Error(`Gemini Imagen API lỗi HTTP ${response.status}: ${text.slice(0, 240)}`);
+        }
+        const data = (await response.json()) as ImagenPredictResponse;
+        const pred = data.predictions?.[0];
+        if (!pred?.bytesBase64Encoded) {
+          throw new Error("Gemini Imagen API không trả dữ liệu ảnh base64.");
+        }
+        return {
+          buffer: Buffer.from(pred.bytesBase64Encoded, "base64"),
+          mimeType: pred.mimeType ?? "image/png",
+        };
+      }
+
+      const endpoint = `${this.baseUrl}/models/${encodeURIComponent(this.modelName)}:generateContent`;
+      const response = await this.fetchImpl(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": this.apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseModalities: ["TEXT", "IMAGE"],
+          },
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        throw new Error(`Gemini Image API lỗi HTTP ${response.status}: ${text.slice(0, 240)}`);
+      }
+
+      const data = (await response.json()) as GeminiGenerateContentResponse;
+      const parts = data.candidates?.[0]?.content?.parts ?? [];
+      const imagePart = parts.find((p) => p.inlineData?.data);
+      if (!imagePart?.inlineData?.data) {
+        throw new Error(
+          `Gemini Image API không trả về ảnh (inlineData trống): ${data.error?.message ?? "no image part"}`,
+        );
+      }
+      return {
+        buffer: Buffer.from(imagePart.inlineData.data, "base64"),
+        mimeType: imagePart.inlineData.mimeType ?? "image/png",
+      };
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new Error(`Gemini Image API vượt quá thời gian chờ (${this.timeoutMs}ms)`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async generateSceneImage(request: SceneVisualRequest): Promise<GeneratedVisual> {
+    const { prompt } = buildGeminiVisualPrompt({
+      brief: request.brief,
+      scene: request.scene,
+    });
+    const { buffer, mimeType } = await this.requestImageBytes(prompt);
+    const imagesDir = path.join(request.outputDir, "images");
+    ensureDir(imagesDir);
+    const ext = extensionFromMimeType(mimeType);
+    const filePath = path.join(imagesDir, `${request.scene.sceneId}${ext}`);
+    writeFileAtomic(filePath, buffer);
+
+    return {
+      sceneId: request.scene.sceneId,
+      prompt,
+      provider: "gemini",
+      model: this.modelName,
+      filePath,
+      mimeType,
+      createdAt: new Date().toISOString(),
+    };
+  }
+}
+
+export function createImageAdapter(config: HarnessConfig): ImageAdapter {
+  if (config.mode === "live" && config.geminiApiKey) {
+    return new GeminiImageAdapter(config);
+  }
+  return new MockImageAdapter();
+}
