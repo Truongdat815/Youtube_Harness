@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube Script Harness — Local Studio</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121a2e;
+      --panel-2: #18233d;
+      --border: #263456;
+      --text: #e6edf7;
+      --muted: #93a4c4;
+      --accent: #4f8cff;
+      --accent-2: #7c5cff;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 22px;
+      background: linear-gradient(90deg, #101932, #151f3b);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+    .brand small { color: var(--muted); display: block; font-size: 12px; }
+    .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    }
+    .pill.ok { border-color: rgba(34,197,94,0.4); color: #86efac; background: rgba(34,197,94,0.12); }
+    .pill.warn { border-color: rgba(245,158,11,0.45); color: #fcd34d; background: rgba(245,158,11,0.12); }
+    .pill.err { border-color: rgba(239,68,68,0.45); color: #fca5a5; background: rgba(239,68,68,0.14); }
+    .pill.purple { border-color: rgba(168,85,247,0.45); color: #d8b4fe; background: rgba(168,85,247,0.14); }
+    .pill.info { border-color: rgba(79,140,255,0.45); color: #93c5fd; background: rgba(79,140,255,0.14); }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 350px 1fr;
+      min-height: calc(100vh - 64px);
+    }
+    aside {
+      border-right: 1px solid var(--border);
+      background: #0e1527;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+      max-height: calc(100vh - 64px);
+    }
+    main {
+      padding: 20px 24px 48px;
+      overflow-y: auto;
+      max-height: calc(100vh - 64px);
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+    }
+    .card h2, .card h3 { margin: 0 0 10px; font-size: 15px; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+    .tab-btn {
+      background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
+      padding: 7px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+    }
+    .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button {
+      background: var(--accent); color: #fff; border: none; border-radius: 8px;
+      padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    button:hover { filter: brightness(1.08); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+    button.success { background: #16a34a; }
+    button.warn { background: #d97706; }
+    button.danger { background: #dc2626; }
+    button.sm { padding: 5px 10px; font-size: 12px; }
+
+    label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; font-weight: 600; }
+    input, textarea, select {
+      width: 100%; background: #0a1020; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 13px; font-family: inherit;
+    }
+    textarea { min-height: 66px; resize: vertical; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .run-item {
+      padding: 10px; border-radius: 9px; border: 1px solid var(--border);
+      background: var(--panel); cursor: pointer; margin-bottom: 8px;
+    }
+    .run-item:hover { border-color: var(--accent); }
+    .run-item.active { border-color: var(--accent); background: #162242; }
+    .run-item .meta { font-size: 11px; color: var(--muted); margin-top: 4px; display: flex; justify-content: space-between; }
+
+    .stepper {
+      display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px;
+    }
+    .step {
+      padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); color: var(--muted); background: var(--panel-2);
+    }
+    .step.done { border-color: rgba(34,197,94,0.4); color: #86efac; }
+    .step.current { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .step.error { background: rgba(239,68,68,0.2); border-color: var(--err); color: #fca5a5; }
+
+    .scene-card {
+      border: 1px solid var(--border); background: var(--panel-2);
+      border-radius: 10px; padding: 14px; margin-bottom: 12px;
+    }
+    .scene-grid {
+      display: grid; grid-template-columns: 1fr 280px; gap: 14px; align-items: start;
+    }
+    .scene-img {
+      width: 100%; border-radius: 8px; border: 1px solid var(--border); background: #090e1c;
+      aspect-ratio: 16 / 9; object-fit: cover; display: block;
+    }
+    .scene-placeholder {
+      width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; border: 1px dashed var(--border);
+      display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px;
+      text-align: center; padding: 10px;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-size: 12px; background: rgba(255,255,255,0.02); }
+
+    .warning-box {
+      border: 1px solid rgba(245,158,11,0.45);
+      background: rgba(245,158,11,0.08);
+      border-radius: 10px; padding: 12px; margin-bottom: 10px;
+    }
+    .error-box {
+      border: 1px solid rgba(239,68,68,0.5);
+      background: rgba(239,68,68,0.1);
+      border-radius: 10px; padding: 12px; margin-bottom: 10px;
+    }
+    .toast {
+      position: fixed; bottom: 18px; right: 20px; z-index: 50;
+      padding: 10px 16px; border-radius: 10px; font-size: 13px; font-weight: 600;
+      background: #172546; border: 1px solid var(--accent); color: #fff;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45); display: none; max-width: 460px;
+    }
+    .toast.err { background: #3b1318; border-color: var(--err); color: #fecaca; }
+    .toast.ok { background: #103221; border-color: var(--ok); color: #bbf7d0; }
+    .chat-box {
+      max-height: 260px; overflow-y: auto; background: #090f1e; border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px;
+    }
+    .msg { padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+    .msg.user { background: #1d3566; align-self: flex-end; max-width: 90%; }
+    .msg.assistant { background: #172036; align-self: flex-start; max-width: 95%; border: 1px solid var(--border); }
+    pre.doc-view {
+      background: #080d1a; border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px; overflow-x: auto; font-size: 12.5px; white-space: pre-wrap; max-height: 520px;
+    }
+    .hidden { display: none !important; }
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      aside, main { max-height: none; }
+      .scene-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div>
+        <h1>YouTube Script Harness Studio</h1>
+        <small>DeepSeek Harness · Tavily Search · Google Gemini Image · Local Web Tester</small>
+      </div>
+    </div>
+    <div class="controls">
+      <label style="margin:0;color:var(--muted)">Chế độ:</label>
+      <select id="modeSelect" style="width:auto;padding:5px 10px;">
+        <option value="mock">Mock (Offline, 0 API key)</option>
+        <option value="live">Live (DeepSeek + Tavily + Gemini)</option>
+      </select>
+      <span id="badgeCore" class="pill">Đang kiểm tra env...</span>
+      <span id="badgeGemini" class="pill">Gemini...</span>
+      <button class="secondary sm" id="btnRunEval">Chấm Verifier</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside>
+      <div class="tabs" style="margin-bottom:0;">
+        <button class="tab-btn active" id="sideTabBrief">Tạo Brief</button>
+        <button class="tab-btn" id="sideTabChat">Chat DeepSeek</button>
+      </div>
+
+      <div id="panelBriefForm" class="card" style="margin-bottom:0;">
+        <h3>Khởi tạo phiên mới</h3>
+        <div class="row" style="margin-bottom:8px;">
+          <button class="secondary sm" id="btnLoadDemo">Nạp Demo Bầu trời xanh</button>
+          <button class="secondary sm" id="btnLoadMissingAngle">Nạp Brief thiếu góc nhìn</button>
+        </div>
+        <label>Chủ đề (topic)</label>
+        <input id="fTopic" placeholder="Vì sao bầu trời có màu xanh?" />
+        <label>Khán giả mục tiêu (audience)</label>
+        <input id="fAudience" placeholder="Học sinh, sinh viên..." />
+        <label>Thời lượng dự kiến (phút)</label>
+        <input id="fMinutes" type="number" min="1" value="5" />
+        <label>Góc nhìn riêng của creator (creatorAngle — để trống để test cổng hỏi thêm)</label>
+        <textarea id="fAngle" placeholder="Giải thích trực quan không công thức phức tạp..."></textarea>
+        <label>Tài liệu nội bộ (mỗi dòng 1 đường dẫn .md/.txt)</label>
+        <textarea id="fRefs" style="min-height:42px;"></textarea>
+        <label>Kịch bản cũ để so lặp (mỗi dòng 1 đường dẫn .md/.txt)</label>
+        <textarea id="fPrevScripts" style="min-height:48px;"></textarea>
+        <div style="margin-top:10px;">
+          <button id="btnStartRun" style="width:100%;">Bắt đầu phiên (start)</button>
+        </div>
+      </div>
+
+      <div id="panelChat" class="card hidden" style="margin-bottom:0;">
+        <h3>DeepSeek Brief Harness (Chat)</h3>
+        <div id="chatLog" class="chat-box">
+          <div class="msg assistant">Chào bạn! Hãy nhập chủ đề video YouTube giáo dục bạn muốn làm (hoạt động ở cả Mock và Live DeepSeek).</div>
+        </div>
+        <div class="row">
+          <input id="chatInput" placeholder="Nhập câu trả lời của bạn..." style="flex:1;" />
+          <button id="btnSendChat">Gửi</button>
+        </div>
+        <div id="chatReadyBox" class="hidden" style="margin-top:10px;">
+          <div class="pill ok" style="margin-bottom:8px;">Đã thu thập đủ CreatorBrief!</div>
+          <button id="btnStartFromChat" class="success" style="width:100%;">Khởi tạo phiên từ Brief này</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:0;flex:1;">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+          <h3 style="margin:0;">Các phiên gần đây</h3>
+          <button class="secondary sm" id="btnRefreshRuns">Làm mới</button>
+        </div>
+        <div id="runsList"></div>
+      </div>
+    </aside>
+
+    <main>
+      <div id="emptyState" class="card">
+        <h2>Sẵn sàng kiểm thử YouTube Script Harness</h2>
+        <p style="color:var(--muted);">
+          Chọn <strong>Nạp Demo Bầu trời xanh</strong> ở cột trái rồi bấm <strong>Bắt đầu phiên</strong> để trải nghiệm trọn quy trình:
+          <em>Chốt Brief → Thu thập nguồn → Duyệt Dàn ý → Writer + Verifier + So lặp → Duyệt cuối kèm lý do → Xuất 4 file + Ảnh cảnh Gemini/Mock</em>.
+        </p>
+        <div class="row">
+          <button id="btnQuickDemo">Chạy nhanh Demo "Vì sao bầu trời có màu xanh?"</button>
+          <button class="secondary" id="btnQuickDoctor">Xem chẩn đoán hệ thống (Doctor)</button>
+        </div>
+        <pre id="doctorBox" class="doc-view hidden" style="margin-top:12px;"></pre>
+      </div>
+
+      <div id="evalCard" class="card hidden">
+        <div class="row" style="justify-content:space-between;">
+          <h3>Kết quả chấm Verifier (Human-Labeled Benchmark)</h3>
+          <button class="secondary sm" id="btnCloseEval">Đóng</button>
+        </div>
+        <pre id="evalOutput" class="doc-view"></pre>
+      </div>
+
+      <div id="runView" class="hidden">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div>
+              <h2 id="vTitle" style="margin-bottom:4px;">Run</h2>
+              <div id="vSub" style="font-size:12px;color:var(--muted);"></div>
+            </div>
+            <div class="row">
+              <span id="vStatusPill" class="pill info">STATUS</span>
+              <span id="vBudgetPill" class="pill">0/12 calls</span>
+              <button class="secondary sm" id="btnResume">Resume</button>
+            </div>
+          </div>
+          <div id="vStepper" class="stepper" style="margin-top:12px;"></div>
+          <div id="vRepairBanner" class="error-box hidden"></div>
+        </div>
+
+        <!-- Gate 0: Missing angle -->
+        <div id="gateAngle" class="card hidden">
+          <h3>Cổng 0: Thiếu góc nhìn riêng của Creator (AWAITING_BRIEF_ANGLE)</h3>
+          <ul id="angleQuestions" style="margin:6px 0 12px;padding-left:20px;"></ul>
+          <label>Trả lời bổ sung góc nhìn creator (--angle)</label>
+          <textarea id="answerAngleInput" placeholder="Ví dụ: Giải thích trực quan bằng trải nghiệm ngắm bầu trời sau mưa lúc nhỏ..."></textarea>
+          <div style="margin-top:10px;">
+            <button id="btnAnswerAngle" class="success">Gửi góc nhìn & tiếp tục</button>
+          </div>
+        </div>
+
+        <!-- Gate 1: Outline Approval -->
+        <div id="gateOutline" class="card hidden">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+            <h3 id="outlineHeading" style="margin:0;">Cổng 1: Duyệt Dàn Ý</h3>
+            <button id="btnApproveOutline" class="success">Duyệt dàn ý & Viết kịch bản</button>
+          </div>
+          <div id="outlineScenes"></div>
+          <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
+            <label>Hoặc yêu cầu sửa dàn ý (revise outline)</label>
+            <div class="row">
+              <input id="reviseOutlineNote" placeholder="Ví dụ: Thêm ví dụ hoàng hôn vào cảnh S03..." style="flex:1;" />
+              <button id="btnReviseOutline" class="warn">Sửa dàn ý</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Main Workbench Tabs after Draft exists -->
+        <div id="workbench" class="hidden">
+          <div class="tabs">
+            <button class="tab-btn active" data-wtab="script">1. Kịch bản & Ảnh cảnh</button>
+            <button class="tab-btn" data-wtab="evidence">2. Bằng chứng & Duyệt cuối</button>
+            <button class="tab-btn" data-wtab="export">3. Xuất 4 File bàn giao</button>
+            <button class="tab-btn" data-wtab="history">4. Lịch sử & Sự kiện</button>
+          </div>
+
+          <div id="wtab-script" class="card">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+              <div>
+                <h3 id="draftTitle" style="margin:0;"></h3>
+                <div id="draftDesc" style="font-size:13px;color:var(--muted);margin-top:4px;"></div>
+              </div>
+              <button id="btnGenImages" class="secondary">Tạo ảnh minh họa (Gemini / Mock)</button>
+            </div>
+            <div id="draftScenes"></div>
+            <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:10px;">
+              <label>Phản hồi sửa bản nháp (revise draft — sẽ hủy duyệt cuối cũ & kiểm chứng lại)</label>
+              <div class="row">
+                <input id="reviseDraftNote" value="Bỏ số liệu thiếu nguồn ở tiêu đề và viết lại đoạn trùng kịch bản cũ" style="flex:1;" />
+                <button id="btnReviseDraft" class="warn">Sửa bản nháp</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="wtab-evidence" class="card hidden">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+              <h3 id="reportHeading" style="margin:0;">Bảng mức độ bằng chứng</h3>
+              <button id="btnRecheckConflict" class="secondary sm">Test Recheck (Nạp nguồn mâu thuẫn)</button>
+            </div>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Mã</th>
+                    <th>Vị trí</th>
+                    <th>Phát biểu</th>
+                    <th>Mức bằng chứng</th>
+                    <th>Cờ</th>
+                  </tr>
+                </thead>
+                <tbody id="assessmentsBody"></tbody>
+              </table>
+            </div>
+
+            <div id="similaritySection" style="margin-top:16px;"></div>
+
+            <div id="decisionsSection" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
+              <h3>Cổng 2: Quyết định cảnh báo & Duyệt cuối (approve final)</h3>
+              <div id="openWarningsList"></div>
+              <div class="row" style="margin-top:10px;">
+                <input id="approvedByInput" value="creator" style="width:180px;" placeholder="Tên người duyệt" />
+                <button id="btnApproveFinal" class="success">Duyệt cuối phiên bản hiện tại</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="wtab-export" class="card hidden">
+            <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+              <div>
+                <h3 style="margin:0;">Xuất bộ 4 tài liệu bàn giao</h3>
+                <small style="color:var(--muted);">Chỉ xuất được sau khi duyệt cuối đúng cặp draftVersion / reportVersion.</small>
+              </div>
+              <div class="row">
+                <label style="margin:0;display:flex;align-items:center;gap:6px;cursor:pointer;">
+                  <input type="checkbox" id="chkWithImages" checked style="width:auto;" />
+                  Kèm sinh ảnh cảnh
+                </label>
+                <button id="btnExportRun" class="success">Xuất 4 file (export)</button>
+              </div>
+            </div>
+            <div id="exportTabs" class="tabs hidden">
+              <button class="tab-btn active" data-efile="script.md">script.md</button>
+              <button class="tab-btn" data-efile="evidence.md">evidence.md</button>
+              <button class="tab-btn" data-efile="youtube-metadata.md">youtube-metadata.md</button>
+              <button class="tab-btn" data-efile="run-report.json">run-report.json</button>
+            </div>
+            <pre id="exportPreview" class="doc-view">Chưa xuất file cho phiên này.</pre>
+          </div>
+
+          <div id="wtab-history" class="card hidden">
+            <h3>Lịch sử phiên bản & dòng sự kiện kiểm toán</h3>
+            <pre id="historyText" class="doc-view"></pre>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const state = {
+      currentRunId: null,
+      snapshot: null,
+      exportedDocs: null,
+      chatSessionId: "web-chat-" + Date.now(),
+      chatBrief: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function toast(msg, type = "ok") {
+      const el = $("toast");
+      el.textContent = msg;
+      el.className = "toast " + type;
+      el.style.display = "block";
+      clearTimeout(el._t);
+      el._t = setTimeout(() => (el.style.display = "none"), 4500);
+    }
+
+    async function api(url, options = {}) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || ("HTTP " + res.status));
+      }
+      return data;
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function loadDoctor() {
+      const doc = await api("/api/doctor");
+      const bCore = $("badgeCore");
+      const bGem = $("badgeGemini");
+      bCore.textContent = doc.liveReadyCore ? "Live DeepSeek+Tavily: SẴN SÀNG" : "Live Core: Chưa có .env (dùng Mock)";
+      bCore.className = "pill " + (doc.liveReadyCore ? "ok" : "warn");
+      bGem.textContent = doc.liveReadyGeminiImages ? "Gemini Image: SẴN SÀNG" : "Gemini Image: Mock SVG";
+      bGem.className = "pill " + (doc.liveReadyGeminiImages ? "ok" : "info");
+      return doc;
+    }
+
+    async function refreshRunsList() {
+      const runs = await api("/api/runs");
+      const container = $("runsList");
+      if (runs.length === 0) {
+        container.innerHTML = '<div style="color:var(--muted);font-size:12px;">Chưa có phiên nào. Hãy tạo phiên mới ở trên.</div>';
+        return;
+      }
+      container.innerHTML = runs
+        .slice()
+        .reverse()
+        .map((r) => `
+          <div class="run-item ${r.runId === state.currentRunId ? "active" : ""}" data-run="${escapeHtml(r.runId)}">
+            <div style="font-weight:600;font-size:13px;">${escapeHtml(r.topic)}</div>
+            <div class="meta">
+              <span>${escapeHtml(r.status)}</span>
+              <span>${escapeHtml(r.mode)} · d${r.draftVersion}/r${r.reportVersion}</span>
+            </div>
+          </div>
+        `)
+        .join("");
+      container.querySelectorAll(".run-item").forEach((el) => {
+        el.onclick = () => selectRun(el.dataset.run);
+      });
+    }
+
+    async function selectRun(runId) {
+      const data = await api("/api/runs/" + encodeURIComponent(runId));
+      state.currentRunId = runId;
+      state.snapshot = data.snapshot;
+      state.exportedDocs = data.exportedFiles || null;
+      renderSnapshot(data.snapshot, data.historyText);
+      refreshRunsList();
+    }
+
+    function renderSnapshot(snap, historyText) {
+      $("emptyState").classList.add("hidden");
+      $("runView").classList.remove("hidden");
+
+      $("vTitle").textContent = snap.brief.topic;
+      $("vSub").textContent = `runId: ${snap.runId} · mode: ${snap.mode} · outline v${snap.outline?.version ?? 0} · draft v${snap.draft?.version ?? 0} · report v${snap.report?.reportVersion ?? 0}`;
+      $("vBudgetPill").textContent = `Budget: ${snap.budget.usedModelCalls}/${snap.budget.maxModelCalls} (tổng ${snap.budget.totalModelCalls})`;
+
+      const statusPill = $("vStatusPill");
+      statusPill.textContent = snap.status;
+      statusPill.className = "pill " + (
+        snap.status === "NEEDS_REPAIR" ? "err" :
+        snap.status === "FINAL_APPROVED" || snap.status === "EXPORTED" ? "ok" :
+        snap.status.startsWith("AWAITING") ? "warn" : "info"
+      );
+
+      // Stepper
+      const steps = [
+        ["AWAITING_BRIEF_ANGLE", "1. Chốt Brief"],
+        ["AWAITING_OUTLINE_APPROVAL", "2. Duyệt Dàn ý"],
+        ["AWAITING_FINAL_APPROVAL", "3. Kiểm chứng & Duyệt cuối"],
+        ["FINAL_APPROVED", "4. Đã duyệt cuối"],
+        ["EXPORTED", "5. Đã xuất 4 file"],
+      ];
+      const order = {
+        INITIALIZED: 0, AWAITING_BRIEF_ANGLE: 0, COLLECTING_SOURCES: 1, GENERATING_OUTLINE: 1,
+        AWAITING_OUTLINE_APPROVAL: 1, WRITING_DRAFT: 2, DRAFT_READY_FOR_VERIFICATION: 2,
+        VERIFYING: 2, NEEDS_REPAIR: 2, AWAITING_FINAL_APPROVAL: 2, FINAL_APPROVED: 3, EXPORTED: 4
+      };
+      const curIdx = order[snap.status] ?? 0;
+      $("vStepper").innerHTML = steps.map(([st, label], idx) => {
+        let cls = "step";
+        if (snap.status === "NEEDS_REPAIR" && idx === 2) cls += " error";
+        else if (idx < curIdx) cls += " done";
+        else if (idx === curIdx) cls += " current";
+        return `<span class="${cls}">${label}</span>`;
+      }).join("");
+
+      const repairBanner = $("vRepairBanner");
+      if (snap.status === "NEEDS_REPAIR" && snap.repairState) {
+        repairBanner.classList.remove("hidden");
+        repairBanner.innerHTML = `<strong>NEEDS_REPAIR [${escapeHtml(snap.repairState.step)}]:</strong> ${escapeHtml(snap.repairState.reason)}`;
+      } else {
+        repairBanner.classList.add("hidden");
+      }
+
+      // Gate 0: Missing angle
+      if (snap.status === "AWAITING_BRIEF_ANGLE") {
+        $("gateAngle").classList.remove("hidden");
+        const qs = snap.briefCheck?.questions || [];
+        $("angleQuestions").innerHTML = qs.map((q) => `<li><strong>${escapeHtml(q.id)}:</strong> ${escapeHtml(q.question)}</li>`).join("");
+      } else {
+        $("gateAngle").classList.add("hidden");
+      }
+
+      // Gate 1: Outline approval
+      if (snap.status === "AWAITING_OUTLINE_APPROVAL" && snap.outline) {
+        $("gateOutline").classList.remove("hidden");
+        $("outlineHeading").textContent = `Cổng 1: Duyệt Dàn Ý v${snap.outline.version} (${snap.outline.estimatedMinutes} phút)`;
+        $("outlineScenes").innerHTML = snap.outline.scenes.map((sc) => `
+          <div class="scene-card">
+            <div class="row" style="justify-content:space-between;">
+              <strong>${escapeHtml(sc.sceneId)} — ${escapeHtml(sc.purpose)}</strong>
+              <span class="pill">${sc.seconds}s</span>
+            </div>
+            <ul style="margin:6px 0 4px;padding-left:18px;font-size:13px;">
+              ${sc.keyPoints.map((kp) => `<li>${escapeHtml(kp)}</li>`).join("")}
+            </ul>
+            <div style="font-size:11px;color:var(--muted);">Nguồn gợi ý: ${escapeHtml(sc.passageIds.join(", ") || "Không")}</div>
+          </div>
+        `).join("");
+      } else {
+        $("gateOutline").classList.add("hidden");
+      }
+
+      // Workbench after draft exists
+      if (snap.draft) {
+        $("workbench").classList.remove("hidden");
+        $("draftTitle").textContent = `Draft v${snap.draft.version}: ${snap.draft.title}`;
+        $("draftDesc").textContent = snap.draft.description;
+
+        const visMap = new Map((snap.generatedVisuals || []).map((v) => [v.sceneId, v]));
+        $("draftScenes").innerHTML = snap.draft.scenes.map((sc) => {
+          const vis = visMap.get(sc.sceneId);
+          let imgHtml = `<div class="scene-placeholder">Chưa tạo ảnh cảnh ${escapeHtml(sc.sceneId)}<br/>Bấm "Tạo ảnh minh họa"</div>`;
+          if (vis && vis.filePath && !vis.error) {
+            const fileName = vis.filePath.split(/[\\/]/).pop();
+            imgHtml = `<img class="scene-img" src="/api/runs/${encodeURIComponent(snap.runId)}/images/${encodeURIComponent(fileName)}?t=${Date.now()}" alt="Scene ${escapeHtml(sc.sceneId)}" />`;
+          } else if (vis && vis.error) {
+            imgHtml = `<div class="scene-placeholder" style="color:#fca5a5;">Lỗi ảnh: ${escapeHtml(vis.error)}</div>`;
+          }
+          return `
+            <div class="scene-card">
+              <div class="scene-grid">
+                <div>
+                  <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+                    <strong>Cảnh ${escapeHtml(sc.sceneId)}</strong>
+                    <span class="pill">${sc.seconds}s · Nguồn: ${escapeHtml(sc.passageIds.join(", ") || "—")}</span>
+                  </div>
+                  <p style="margin:0 0 8px;white-space:pre-line;font-size:13.5px;">${escapeHtml(sc.narration)}</p>
+                  <div style="font-size:12px;color:#93c5fd;"><strong>Visual Cue:</strong> ${escapeHtml(sc.visualCue)}</div>
+                </div>
+                <div>${imgHtml}</div>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        // Evidence report
+        if (snap.report) {
+          $("reportHeading").textContent = `Bảng bằng chứng — report v${snap.report.reportVersion} / draft v${snap.report.draftVersion} (search=${snap.report.searchStatus})`;
+          $("assessmentsBody").innerHTML = snap.report.assessments.map((a) => {
+            const tierCls =
+              a.evidenceLevel === "two_plus_sources" ? "ok" :
+              a.evidenceLevel === "one_source" ? "info" :
+              a.evidenceLevel === "creator_view" ? "purple" : "warn";
+            const flags = [];
+            if (a.hasConflict) flags.push('<span class="pill err">MÂU THUẪN</span>');
+            if (a.internalOnly) flags.push('<span class="pill purple">NỘI BỘ</span>');
+            if (a.hasUnknownOrigin) flags.push('<span class="pill warn">XUẤT XỨ CHƯA RÕ</span>');
+            return `
+              <tr>
+                <td><code>${escapeHtml(a.claimId)}</code></td>
+                <td>${escapeHtml(a.location)}</td>
+                <td>${escapeHtml(a.text)}</td>
+                <td><span class="pill ${tierCls}">${escapeHtml(a.evidenceLabel)}</span></td>
+                <td>${flags.join(" ") || "—"}</td>
+              </tr>
+            `;
+          }).join("");
+
+          // Similarity section
+          if (snap.report.similarityNote) {
+            $("similaritySection").innerHTML = `<div class="pill info">So lặp kịch bản cũ: ${escapeHtml(snap.report.similarityNote)}</div>`;
+          } else if (snap.report.similarityFlags.length === 0) {
+            $("similaritySection").innerHTML = `<div class="pill ok">Không phát hiện đoạn lời thoại trùng lặp với kịch bản cũ.</div>`;
+          } else {
+            $("similaritySection").innerHTML = `
+              <h4 style="margin:0 0 8px;">Cảnh báo trùng kịch bản cũ (${snap.report.similarityFlags.length})</h4>
+              ${snap.report.similarityFlags.map((f) => `
+                <div class="warning-box">
+                  <div><strong>Cảnh ${escapeHtml(f.sceneId)}</strong> trùng với <code>${escapeHtml(f.previousFile)}</code> — Điểm <strong>${f.score.toFixed(2)}</strong> (${escapeHtml(f.matchType)})</div>
+                  <div style="font-size:12px;margin-top:4px;color:var(--muted);">Bản nháp: "${escapeHtml(f.draftExcerpt)}"</div>
+                </div>
+              `).join("")}
+            `;
+          }
+
+          // Open warnings decision form
+          const requiredWarnings = (snap.report.warnings || []).filter((w) => w.requiresDecision);
+          const existingDecs = new Map((snap.finalApproval?.decisions || []).map((d) => [d.warningId, d.reason]));
+          if (requiredWarnings.length === 0) {
+            $("openWarningsList").innerHTML = `<div class="pill ok">Không còn cảnh báo biên tập nào mở — sẵn sàng duyệt cuối ngay!</div>`;
+          } else {
+            $("openWarningsList").innerHTML = requiredWarnings.map((w) => `
+              <div class="warning-box">
+                <div style="font-size:13px;font-weight:600;"><code>${escapeHtml(w.warningId)}</code> — ${escapeHtml(w.message)}</div>
+                <label>Lý do creator xác nhận giữ (hoặc sang tab 1 bấm "Sửa bản nháp" để loại bỏ)</label>
+                <input class="decision-reason-input" data-wid="${escapeHtml(w.warningId)}" value="${escapeHtml(existingDecs.get(w.warningId) || "")}" placeholder="Nhập lý do rõ ràng nếu muốn giữ mục này..." />
+              </div>
+            `).join("");
+          }
+          $("btnApproveFinal").disabled = snap.status !== "AWAITING_FINAL_APPROVAL";
+        }
+
+        // Export preview
+        renderExportPreview();
+        $("historyText").textContent = historyText || "";
+      } else {
+        $("workbench").classList.add("hidden");
+      }
+    }
+
+    function renderExportPreview(selectedFile = "script.md") {
+      if (!state.exportedDocs) {
+        $("exportTabs").classList.add("hidden");
+        $("exportPreview").textContent = "Chưa xuất file cho phiên này. Hãy duyệt cuối rồi bấm 'Xuất 4 file (export)'.";
+        return;
+      }
+      $("exportTabs").classList.remove("hidden");
+      $("exportTabs").querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.efile === selectedFile);
+      });
+      $("exportPreview").textContent = state.exportedDocs[selectedFile] || "";
+    }
+
+    // Sidebar tabs
+    $("sideTabBrief").onclick = () => {
+      $("sideTabBrief").classList.add("active");
+      $("sideTabChat").classList.remove("active");
+      $("panelBriefForm").classList.remove("hidden");
+      $("panelChat").classList.add("hidden");
+    };
+    $("sideTabChat").onclick = () => {
+      $("sideTabChat").classList.add("active");
+      $("sideTabBrief").classList.remove("active");
+      $("panelChat").classList.remove("hidden");
+      $("panelBriefForm").classList.add("hidden");
+    };
+
+    // Workbench tabs
+    document.querySelectorAll("[data-wtab]").forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll("[data-wtab]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        ["script", "evidence", "export", "history"].forEach((name) => {
+          $("wtab-" + name).classList.toggle("hidden", name !== btn.dataset.wtab);
+        });
+      };
+    });
+
+    // Export file tabs
+    $("exportTabs").querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.onclick = () => renderExportPreview(btn.dataset.efile);
+    });
+
+    // Load fixture presets
+    async function fillFixture(name) {
+      const brief = await api("/api/fixtures/" + name);
+      $("fTopic").value = brief.topic || "";
+      $("fAudience").value = brief.audience || "";
+      $("fMinutes").value = brief.targetMinutes || 5;
+      $("fAngle").value = brief.creatorAngle || "";
+      $("fRefs").value = (brief.referenceFiles || []).join("\n");
+      $("fPrevScripts").value = (brief.previousScripts || []).join("\n");
+      toast("Đã nạp dữ liệu mẫu: " + name);
+    }
+
+    $("btnLoadDemo").onclick = () => fillFixture("demo");
+    $("btnLoadMissingAngle").onclick = () => fillFixture("missing-angle");
+    $("btnRefreshRuns").onclick = () => refreshRunsList();
+
+    $("btnQuickDemo").onclick = async () => {
+      await fillFixture("demo");
+      $("btnStartRun").click();
+    };
+
+    $("btnQuickDoctor").onclick = async () => {
+      const doc = await api("/api/doctor");
+      $("doctorBox").classList.remove("hidden");
+      $("doctorBox").textContent = doc.formatted;
+    };
+
+    $("btnStartRun").onclick = async () => {
+      try {
+        const brief = {
+          topic: $("fTopic").value.trim(),
+          audience: $("fAudience").value.trim(),
+          targetMinutes: Number($("fMinutes").value) || 5,
+          creatorAngle: $("fAngle").value.trim(),
+          referenceFiles: $("fRefs").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+          previousScripts: $("fPrevScripts").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+        };
+        const mode = $("modeSelect").value;
+        toast("Đang khởi tạo phiên (" + mode + ")...", "ok");
+        const data = await api("/api/runs", {
+          method: "POST",
+          body: JSON.stringify({ brief, mode }),
+        });
+        await selectRun(data.snapshot.runId);
+        toast("Tạo phiên thành công: " + data.snapshot.status);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    $("btnAnswerAngle").onclick = async () => {
+      try {
+        const angle = $("answerAngleInput").value.trim();
+        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/answer`, {
+          method: "POST",
+          body: JSON.stringify({ angle }),
+        });
+        await selectRun(data.snapshot.runId);
+        toast("Đã bổ sung góc nhìn -> " + data.snapshot.status);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    $("btnApproveOutline").onclick = async () => {
+      try {
+        toast("Đang chạy Writer + Verifier + So lặp...", "ok");
+        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/approve-outline`, {
+          method: "POST",
+          body: JSON.stringify({ version: state.snapshot.outline.version }),
+        });
+        await selectRun(data.snapshot.runId);
+        toast("Hoàn tất viết & kiểm chứng -> " + data.snapshot.status);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    $("btnReviseOutline").onclick = async () => {
+      try {
+        const note = $("reviseOutlineNote").value.trim();
+        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/revise-outline`, {
+          method: "POST",
+          body: JSON.stringify({ note }),
+        });
+        await selectRun(data.snapshot.runId);
+        toast("Đã tạo dàn ý v" + data.snapshot.outline.version);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    $("btnReviseDraft").onclick = async () => {
+      try {
+        toast("Đang sửa bản nháp & kiểm chứng lại...", "ok");
+        const note = $("reviseDraftNote").value.trim();
+        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/revise-draft`, {
+          method: "POST",
+          body: JSON.stringify({ note }),
+        });
+        await selectRun(data.snapshot.runId);
+        toast("Hoàn tất draft v" + data.snapshot.draft.version + " / report v" + data.snapshot.report.reportVersion);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    $("btnRecheckConflict").onclick = async () => {
+      try {
+        toast("Đang nạp fixtures/sources-conflict.json & chạy recheck...", "ok");
+        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/recheck`, {
+          method: "POST",
+          body: JSON.stringify({ sourcesFile: "fixtures/sources-conflict.json" }),
+        });
+        await selectRun(data.snapshot.runId);
+        toast("Đã chạy recheck -> report v" + data.snapshot.report.reportVersion + " (duyệt cũ đã hủy)");
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    $("btnApproveFinal").onclick = async () => {
+      try {
+        const decisions = [];
+        document.querySelectorAll(".decision-reason-input").forEach((inp) => {
+          const reason = inp.value.trim();
+          if (reason) {
+            decisions.push({ warningId: inp.dataset.wid, action: "keep", reason });
+          }
+        });
+        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/approve-final`, {
+          method: "POST",
+          body: JSON.stringify({
+            draftVersion: state.snapshot.draft.version,
+            reportVersion: state.snapshot.report.reportVersion,
+            approvedBy: $("approvedByInput").value.trim() || "creator",
+            decisions,
+          }),
+        });
+        await selectRun(data.snapshot.runId);
+        toast("Đã duyệt cuối thành công! Chuyển sang tab 3 để Xuất 4 file.");
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    $("btnGenImages").onclick = async () => {
+      try {
+        const mode = $("modeSelect").value;
+        toast("Đang sinh ảnh storyboard (" + mode + ")...", "ok");
+        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/generate-images`, {
+          method: "POST",
+          body: JSON.stringify({ mode }),
+        });
+        await selectRun(state.currentRunId);
+        toast("Đã tạo " + data.visuals.length + " hình ảnh cảnh!");
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    $("btnExportRun").onclick = async () => {
+      try {
+        const mode = $("modeSelect").value;
+        const withImages = $("chkWithImages").checked;
+        toast("Đang xuất 4 file bàn giao...", "ok");
+        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/export`, {
+          method: "POST",
+          body: JSON.stringify({ withImages, mode }),
+        });
+        state.exportedDocs = data.exportedFiles;
+        await selectRun(state.currentRunId);
+        renderExportPreview("script.md");
+        toast("Đã xuất đủ 4 file tại: " + data.outDir);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    $("btnResume").onclick = async () => {
+      try {
+        const data = await api(`/api/runs/${encodeURIComponent(state.currentRunId)}/resume`, { method: "POST" });
+        await selectRun(data.snapshot.runId);
+        toast("Resume -> " + data.snapshot.status);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    // DeepSeek Chat Brief
+    async function sendChat() {
+      const msg = $("chatInput").value.trim();
+      if (!msg) return;
+      $("chatInput").value = "";
+      const log = $("chatLog");
+      log.innerHTML += `<div class="msg user">${escapeHtml(msg)}</div>`;
+      try {
+        const mode = $("modeSelect").value;
+        const data = await api("/api/chat", {
+          method: "POST",
+          body: JSON.stringify({ sessionId: state.chatSessionId, message: msg, mode }),
+        });
+        log.innerHTML += `<div class="msg assistant">${escapeHtml(data.reply)}</div>`;
+        log.scrollTop = log.scrollHeight;
+        if (data.ready && data.finalBrief) {
+          state.chatBrief = data.finalBrief;
+          $("chatReadyBox").classList.remove("hidden");
+        }
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+    $("btnSendChat").onclick = sendChat;
+    $("chatInput").onkeydown = (e) => { if (e.key === "Enter") sendChat(); };
+    $("btnStartFromChat").onclick = async () => {
+      if (!state.chatBrief) return;
+      try {
+        const mode = $("modeSelect").value;
+        const data = await api("/api/runs", {
+          method: "POST",
+          body: JSON.stringify({ brief: state.chatBrief, mode }),
+        });
+        await selectRun(data.snapshot.runId);
+        toast("Đã tạo phiên từ hội thoại DeepSeek!");
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+
+    // Verifier Eval
+    $("btnRunEval").onclick = async () => {
+      try {
+        const mode = $("modeSelect").value;
+        toast("Đang chạy chấm Verifier (" + mode + ")...", "ok");
+        const data = await api("/api/eval-verifier", {
+          method: "POST",
+          body: JSON.stringify({ mode }),
+        });
+        $("evalCard").classList.remove("hidden");
+        $("evalOutput").textContent = data.markdown;
+        toast("Hoàn tất chấm Verifier!");
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    };
+    $("btnCloseEval").onclick = () => $("evalCard").classList.add("hidden");
+
+    // Boot
+    loadDoctor();
+    refreshRunsList();
+  </script>
+</body>
+</html>
