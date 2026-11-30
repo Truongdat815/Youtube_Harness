@@ -82,3 +82,12 @@ test("getMissingLiveEnvVars reports missing MODEL_API_KEY and SEARCH_API_KEY", (
   const missing = getMissingLiveEnvVars(cfg);
   assert.deepEqual(missing, ["MODEL_API_KEY", "SEARCH_API_KEY"]);
 });
+
+test("getMissingLiveEnvVars checks GEMINI_API_KEY when required", () => {
+  const cfg = loadConfig({
+    mode: "live",
+    env: { MODEL_API_KEY: "ds", SEARCH_API_KEY: "tv" },
+    envFilePath: path.join(os.tmpdir(), "missing.env"),
+  });
+  assert.deepEqual(getMissingLiveEnvVars(cfg, { requireGemini: true }), ["GEMINI_API_KEY"]);
+});
