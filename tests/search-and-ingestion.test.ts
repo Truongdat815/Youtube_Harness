@@ -64,3 +64,37 @@ test("loadPreviousScripts reads demo .md and .txt scripts into paragraphs", () =
   assert.ok(loaded[0].paragraphs.length >= 3);
   assert.ok(loaded[1].paragraphs.length >= 3);
 });
+
+test("deduplicateSourcesAndOrigins merges originId for near-identical reposts", () => {
+  const { sources } = deduplicateSourcesAndOrigins(
+    [
+      {
+        sourceId: "S1",
+        title: "Original",
+        url: "https://origin.example.org/article",
+        originId: "origin:orig",
+        visibility: "public",
+      },
+      {
+        sourceId: "S2",
+        title: "Repost",
+        url: "https://repost.example.net/copy",
+        originId: null,
+        visibility: "public",
+      },
+    ],
+    [
+      {
+        passageId: "P1",
+        sourceId: "S1",
+        text: "Các phân tử khí nitơ và oxy trong khí quyển tán xạ ánh sáng xanh bước sóng ngắn hiệu quả hơn ánh sáng đỏ.",
+      },
+      {
+        passageId: "P2",
+        sourceId: "S2",
+        text: "Các phân tử khí nitơ và oxy trong khí quyển tán xạ ánh sáng xanh bước sóng ngắn hiệu quả hơn ánh sáng đỏ.",
+      },
+    ],
+  );
+  assert.equal(sources[1].originId, "origin:orig");
+});
