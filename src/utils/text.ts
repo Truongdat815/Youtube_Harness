@@ -43,3 +43,13 @@ export function buildShingles(tokens: string[], shingleSize = 5): Set<string> {
   }
   return shingles;
 }
+
+export function computeJaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 && b.size === 0) return 0;
+  let intersection = 0;
+  for (const item of a) {
+    if (b.has(item)) intersection += 1;
+  }
+  const union = a.size + b.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
