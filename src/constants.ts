@@ -5,3 +5,10 @@ export const WORKFLOW_LIMITS = {
   maxTechnicalRepairRounds: 2,
   maxModelCallsPerCycle: 12,
 } as const;
+
+export const SIMILARITY_DEFAULTS = {
+  shingleSize: 5,
+  minTokens: 12,
+  jaccardThreshold: 0.6,
+  repostDuplicateThreshold: 0.85,
+} as const;
