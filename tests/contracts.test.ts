@@ -22,3 +22,8 @@ test("CreatorBriefSchema parses valid brief and populates default optional array
   assert.deepEqual(parsed.referenceFiles, []);
   assert.deepEqual(parsed.previousScripts, []);
 });
+
+test("CreatorBriefSchema rejects empty topic or zero duration", () => {
+  assert.equal(CreatorBriefSchema.safeParse({ topic: "", audience: "A", targetMinutes: 5 }).success, false);
+  assert.equal(CreatorBriefSchema.safeParse({ topic: "Sky", audience: "A", targetMinutes: 0 }).success, false);
+});
