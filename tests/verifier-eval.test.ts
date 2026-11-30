@@ -10,3 +10,33 @@ import {
 const DATASET = VerifierBenchmarkDatasetSchema.parse(
   readJsonFile("fixtures/verifier-benchmark/dataset.json"),
 );
+
+test("scoreVerifierOutput reports 0 missed claims and 0 false-positive supports on perfect output", () => {
+  const report = scoreVerifierOutput(
+    DATASET,
+    {
+      claims: [
+        { claimId: "P1", location: "title", text: "Tỷ lệ hoàn thành tăng 30% trong nhóm A", kind: "fact" },
+        {
+          claimId: "P2",
+          location: "scenes.S02.narration",
+          text: "Các phân tử không khí tán xạ ánh sáng bước sóng ngắn hiệu quả hơn nhiều so với ánh sáng đỏ bước sóng dài.",
+          kind: "fact",
+        },
+      ],
+      evidenceLinks: [
+        { claimId: "P1", passageId: "BP01", verdict: "supports" },
+        { claimId: "P1", passageId: "BP02", verdict: "conflicts" },
+        { claimId: "P1", passageId: "BP03", verdict: "partial" },
+        { claimId: "P1", passageId: "BP04", verdict: "unrelated" },
+        { claimId: "P2", passageId: "BP05", verdict: "supports" },
+        { claimId: "P2", passageId: "BP06", verdict: "supports" },
+      ],
+    },
+    { modelName: "deepseek-chat", providerName: "deepseek" },
+  );
+  assert.equal(report.missedClaimsCount, 0);
+  assert.equal(report.falsePositiveSupportsCount, 0);
+  assert.equal(report.totalNonSupportPairs, 3);
+  assert.equal(report.errorCases.length, 0);
+});
