@@ -198,3 +198,30 @@ test("creator_view claims carry briefAttribution and do not trigger unverified_c
   });
   assert.equal(warnings.length, 0);
 });
+
+test("validateEditorialDecisions validates coverage of all required warnings", () => {
+  const report = {
+    warnings: [
+      {
+        warningId: "W:unverified_claim:C01",
+        category: "unverified_claim" as const,
+        location: "title",
+        message: "Thiếu nguồn",
+        requiresDecision: true,
+      },
+    ],
+  };
+  assert.equal(validateEditorialDecisions(report, []).valid, false);
+  assert.equal(
+    validateEditorialDecisions(report, [
+      { warningId: "W:unverified_claim:C01", action: "keep", reason: "Giữ theo ý creator" },
+    ]).valid,
+    true,
+  );
+  assert.equal(
+    validateEditorialDecisions(report, [
+      { warningId: "W:unknown:99", action: "keep", reason: "Sai ID" },
+    ]).valid,
+    false,
+  );
+});
