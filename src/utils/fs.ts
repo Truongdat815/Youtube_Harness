@@ -14,3 +14,8 @@ export function writeFileAtomic(filePath: string, content: string | Buffer): voi
   fs.writeFileSync(tempPath, content);
   fs.renameSync(tempPath, filePath);
 }
+
+export function writeJsonAtomic(filePath: string, data: unknown): void {
+  const serialized = JSON.stringify(data, null, 2) + "\n";
+  writeFileAtomic(filePath, serialized);
+}
