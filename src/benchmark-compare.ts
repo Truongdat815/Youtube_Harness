@@ -92,3 +92,48 @@ export async function evaluateDraftDirectSnapshot(input: {
     createdAt: new Date().toISOString(),
   });
 }
+
+export function buildBaselineComparison(input: {
+  topic: string;
+  modelName: string;
+  directBaseline: SideRunMetrics;
+  harnessRevised: SideRunMetrics;
+}): BaselineComparisonReport {
+  return {
+    topic: input.topic,
+    modelName: input.modelName,
+    comparedAt: new Date().toISOString(),
+    directBaseline: input.directBaseline,
+    harnessRevised: input.harnessRevised,
+    delta: {
+      supportedClaimsDiff:
+        input.harnessRevised.supportedClaims - input.directBaseline.supportedClaims,
+      unverifiedClaimsReduced:
+        input.directBaseline.unverifiedClaims - input.harnessRevised.unverifiedClaims,
+      similarityFlagsReduced:
+        input.directBaseline.similarityFlagCount - input.harnessRevised.similarityFlagCount,
+    },
+  };
+}
+
+export function renderBaselineComparisonMarkdown(report: BaselineComparisonReport): string {
+  const a = report.directBaseline;
+  const b = report.harnessRevised;
+  return [
+    `# So sánh Viết trực tiếp (Baseline) vs Script Harness`,
+    "",
+    `- **Chủ đề:** ${report.topic}`,
+    `- **Model:** \`${report.modelName}\``,
+    `- **Thời điểm đo:** ${report.comparedAt}`,
+    "",
+    "| Chỉ số | Viết trực tiếp (v1) | Sau Harness + Sửa (v2) | Chênh lệch |",
+    "|---|---:|---:|---:|",
+    `| Tổng phát biểu sự thật | ${a.totalClaims} | ${b.totalClaims} | ${b.totalClaims - a.totalClaims} |`,
+    `| Phát biểu có nguồn hỗ trợ | ${a.supportedClaims} | ${b.supportedClaims} | ${report.delta.supportedClaimsDiff} |`,
+    `| Phát biểu đạt 2+ nguồn | ${a.twoPlusSourceClaims} | ${b.twoPlusSourceClaims} | ${b.twoPlusSourceClaims - a.twoPlusSourceClaims} |`,
+    `| Phát biểu thiếu bằng chứng | ${a.unverifiedClaims} | ${b.unverifiedClaims} | -${report.delta.unverifiedClaimsReduced} |`,
+    `| Cảnh báo trùng kịch bản cũ | ${a.similarityFlagCount} | ${b.similarityFlagCount} | -${report.delta.similarityFlagsReduced} |`,
+    `| Số vòng sửa kỹ thuật | ${a.repairCount} | ${b.repairCount} | ${b.repairCount - a.repairCount} |`,
+    "",
+  ].join("\n");
+}
