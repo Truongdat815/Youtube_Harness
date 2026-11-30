@@ -94,3 +94,27 @@ export function ingestReferenceFiles(
 
   return { sources, passages };
 }
+
+export function loadPreviousScripts(
+  previousScriptPaths: string[],
+  baseDir = process.cwd(),
+): LoadedPreviousScript[] {
+  const loaded: LoadedPreviousScript[] = [];
+  for (const rawPath of previousScriptPaths) {
+    const resolved = resolveInputFilePath(rawPath, baseDir);
+    if (!isSupportedTextExtension(resolved)) {
+      throw new Error(`Kịch bản cũ phải có định dạng .txt hoặc .md: ${rawPath}`);
+    }
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`Không tìm thấy kịch bản cũ: ${rawPath}`);
+    }
+    const content = readTextFile(resolved);
+    loaded.push({
+      fileName: path.basename(resolved),
+      filePath: resolved,
+      content,
+      paragraphs: splitParagraphs(content),
+    });
+  }
+  return loaded;
+}
