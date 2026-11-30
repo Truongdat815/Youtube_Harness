@@ -65,3 +65,6 @@ export const ALLOWED_TRANSITIONS: Record<RunStatus, readonly RunStatus[]> = {
     "AWAITING_FINAL_APPROVAL",
   ],
 };
+
+export const SearchStatusSchema = z.enum(["complete", "incomplete"]);
+export type SearchStatus = z.infer<typeof SearchStatusSchema>;
