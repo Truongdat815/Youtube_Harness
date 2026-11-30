@@ -42,3 +42,26 @@ export function invalidateFinalApproval(
   }
   return snapshot;
 }
+
+export function markNeedsRepair(
+  store: RunStore,
+  snapshot: RunSnapshot,
+  step: string,
+  reason: string,
+): RunSnapshot {
+  snapshot.repairState = {
+    step,
+    reason,
+    recordedAt: new Date().toISOString(),
+  };
+  if (snapshot.status !== "NEEDS_REPAIR") {
+    assertValidTransition(snapshot.status, "NEEDS_REPAIR");
+    snapshot.status = "NEEDS_REPAIR";
+  }
+  store.appendEvent(snapshot, "needs_repair", `[${step}] ${reason}`, {
+    step,
+    budgetUsed: snapshot.budget.usedModelCalls,
+    budgetMax: snapshot.budget.maxModelCalls,
+  });
+  return store.save(snapshot);
+}
