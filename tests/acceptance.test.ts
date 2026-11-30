@@ -113,3 +113,17 @@ test("Acceptance 06: Tiêu đề có số liệu thiếu nguồn xuất hiện t
   assert.match(titleClaim.text, /92%/);
   assert.equal(titleClaim.evidenceLevel, "no_source_found");
 });
+
+test("Acceptance 07: Cảnh trùng kịch bản cũ báo đúng cảnh, file cũ và đoạn đối chiếu", async () => {
+  const { workflow } = createTestHarness({
+    modelOptions: { includeDuplicateParagraph: true },
+  });
+  const s1 = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  assert.ok(s2.report!.similarityFlags.length >= 1);
+  const flag = s2.report!.similarityFlags[0];
+  assert.equal(flag.sceneId, "S02");
+  assert.equal(flag.previousFile, "old-light-scattering.md");
+  assert.ok(flag.draftExcerpt.length > 20);
+  assert.ok(flag.previousExcerpt.length > 20);
+});
