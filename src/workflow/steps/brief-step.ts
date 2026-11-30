@@ -1,4 +1,4 @@
-import { BriefCheckResultSchema, type RunSnapshot } from "../../contracts.ts";
+import { BriefCheckResultSchema, type BriefCheckResult, type RunSnapshot } from "../../contracts.ts";
 import { BRIEF_ANGLE_QUESTIONS } from "../../constants.ts";
 import type { WorkflowDependencies } from "../types.ts";
 import { markNeedsRepair, transitionRunStatus } from "../guards.ts";
@@ -34,7 +34,7 @@ export async function runBriefCheckStep(
     );
   }
 
-  let checkResult = {
+  let checkResult: BriefCheckResult = {
     ready: false,
     missingFields: ["creatorAngle"],
     questions: [
