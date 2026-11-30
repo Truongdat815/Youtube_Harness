@@ -48,6 +48,7 @@ test("CLI returns exit code 1 on unknown command", async () => {
 
 test("CLI start --mode live fails early naming missing MODEL_API_KEY and SEARCH_API_KEY", async () => {
   const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-live-check-"));
+  const missingEnv = path.join(runsDir, "nonexistent.env");
   const res = await runCli([
     "start",
     "--brief",
@@ -56,6 +57,8 @@ test("CLI start --mode live fails early naming missing MODEL_API_KEY and SEARCH_
     "live",
     "--runs-dir",
     runsDir,
+    "--env-file",
+    missingEnv,
   ]);
   assert.equal(res.code, 1);
   assert.ok(res.stderr.includes("MODEL_API_KEY"));

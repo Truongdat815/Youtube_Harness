@@ -54,9 +54,9 @@ function resolveMode(raw?: string): RunMode {
 function buildWorkflow(
   mode: RunMode,
   runsDir?: string,
-  options: { requireSearch?: boolean; requireGemini?: boolean } = {},
+  options: { requireSearch?: boolean; requireGemini?: boolean; envFilePath?: string } = {},
 ) {
-  const config = loadConfig({ mode, runsDir });
+  const config = loadConfig({ mode, runsDir, envFilePath: options.envFilePath });
   assertLiveEnvReady(config, options);
   const store = new RunStore(config.runsDir);
   const model = createModelAdapter(config);
@@ -100,9 +100,14 @@ export function getHelpText(): string {
   ].join("\n");
 }
 
-export async function executeCli(argv: string[], io: CliIo = DEFAULT_IO): Promise<number> {
+export async function executeCli(
+  argv: string[],
+  io: CliIo = DEFAULT_IO,
+  cliOptions: { envFilePath?: string } = {},
+): Promise<number> {
   const parsed = parseCliArgs(argv);
   const runsDir = getStringFlag(parsed.flags, "runs-dir");
+  const envFilePath = getStringFlag(parsed.flags, "env-file") ?? cliOptions.envFilePath;
   const jsonOutput = getBooleanFlag(parsed.flags, "json");
 
   const emitSnapshot = (snapshot: unknown, detailed = false) => {
@@ -129,7 +134,7 @@ export async function executeCli(argv: string[], io: CliIo = DEFAULT_IO): Promis
         const mode = resolveMode(getStringFlag(parsed.flags, "mode"));
         const rawBrief = readJsonFile(path.resolve(briefPath));
         const brief = CreatorBriefSchema.parse(rawBrief);
-        const { workflow } = buildWorkflow(mode, runsDir, { requireSearch: true });
+        const { workflow } = buildWorkflow(mode, runsDir, { requireSearch: true, envFilePath });
         const snapshot = await workflow.start({ brief, mode });
         emitSnapshot(snapshot);
         return 0;
@@ -290,6 +295,7 @@ export async function executeCli(argv: string[], io: CliIo = DEFAULT_IO): Promis
         const { workflow } = buildWorkflow(mode, runsDir, {
           requireSearch: false,
           requireGemini: mode === "live",
+          envFilePath,
         });
         const visuals = await workflow.generateImages(runId, outDir);
         if (jsonOutput) {

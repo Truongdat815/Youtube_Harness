@@ -81,6 +81,7 @@ test("CLI export fails cleanly when run is not yet final approved", async () => 
 test("CLI generate-images --mode live fails cleanly when GEMINI_API_KEY is missing", async () => {
   const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-gem-err-"));
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-gem-out-"));
+  const missingEnv = path.join(runsDir, "nonexistent.env");
   const s = await runCli(["start", "--brief", "fixtures/brief.json", "--mode", "mock", "--runs-dir", runsDir, "--json"]);
   const runId = JSON.parse(s.stdout).runId as string;
   await runCli(["approve", runId, "outline", "--version", "1", "--runs-dir", runsDir]);
@@ -93,6 +94,8 @@ test("CLI generate-images --mode live fails cleanly when GEMINI_API_KEY is missi
     "live",
     "--runs-dir",
     runsDir,
+    "--env-file",
+    missingEnv,
   ]);
   assert.equal(res.code, 1);
   assert.ok(res.stderr.includes("GEMINI_API_KEY"));
