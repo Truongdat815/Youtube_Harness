@@ -360,3 +360,24 @@ test("Acceptance 14: Duyệt đủ hai điểm -> xuất đủ 4 file cùng phi�
   assert.equal(runReport.versions.draftVersion, 1);
   assert.equal(runReport.versions.reportVersion, 1);
 });
+
+test("Security Invariant: Nguồn internal hiện trong evidence.md nhưng không rò rỉ sang youtube-metadata.md", async () => {
+  const { workflow, outDir } = createTestHarness({
+    modelOptions: { includeUnsupportedTitleStat: false, includeDuplicateParagraph: false },
+  });
+  const s1 = await workflow.start({ brief: loadFixtureBrief(), mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  workflow.approveFinal({
+    runId: s1.runId,
+    draftVersion: s2.draft!.version,
+    reportVersion: s2.report!.reportVersion,
+    decisions: [],
+  });
+  const { result } = await workflow.export(s1.runId, outDir);
+  const evidenceMd = fs.readFileSync(result.files.evidence, "utf8");
+  const metaMd = fs.readFileSync(result.files.metadata, "utf8");
+  assert.ok(evidenceMd.includes("internal"));
+  assert.ok(evidenceMd.includes("creator-physics-note.md"));
+  assert.equal(metaMd.includes("creator-physics-note.md"), false);
+  assert.equal(metaMd.includes("internal"), false);
+});
