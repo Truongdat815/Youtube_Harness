@@ -10,7 +10,8 @@
     "eval:verifier": "node src/cli.ts eval-verifier",
     "chat": "node src/cli.ts chat",
     "doctor": "node src/cli.ts doctor",
-    "demo": "node scripts/demo-mock.mjs"
+    "demo": "node scripts/demo-mock.mjs",
+    "web": "node src/web/server.ts"
   },
   "repository": {
     "type": "git",
