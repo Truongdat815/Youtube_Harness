@@ -61,3 +61,9 @@ test("CLI revise rejects missing --note or invalid target", async () => {
   assert.equal((await runCli(["revise", runId, "draft", "--runs-dir", runsDir])).code, 1);
   assert.equal((await runCli(["revise", runId, "unknown", "--note", "fix", "--runs-dir", runsDir])).code, 1);
 });
+
+test("CLI recheck rejects missing --sources flag", async () => {
+  const res = await runCli(["recheck", "run-123"]);
+  assert.equal(res.code, 1);
+  assert.ok(res.stderr.includes("--sources"));
+});
