@@ -118,6 +118,76 @@ test("DeepSeekModelAdapter includes UNTRUSTED_SOURCE_PASSAGES delimiter for outl
   assert.ok(seenPrompts[0].includes("QUY TẮC BẢO MẬT DỮ LIỆU NGUỒN"));
 });
 
+test("DeepSeekModelAdapter gives reasoning/v4 models 16384 max_tokens and retries finish_reason=length once", async () => {
+  const seenMaxTokens: number[] = [];
+  const v4Fetch: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { max_tokens: number };
+    seenMaxTokens.push(body.max_tokens);
+    return new Response(
+      JSON.stringify({
+        choices: [{ finish_reason: "stop", message: { content: '{"version":1,"scenes":[]}' } }],
+      }),
+      { status: 200 },
+    );
+  };
+  const v4Adapter = new DeepSeekModelAdapter(
+    {
+      modelApiKey: "ds-key",
+      modelName: "deepseek/deepseek-v4.1-flash-1017-free",
+      modelBaseUrl: "https://api.tokenrouter.com/v1",
+      modelTimeoutMs: 5000,
+    },
+    v4Fetch,
+  );
+  await v4Adapter.generate("outline", {
+    brief: TEST_BRIEF,
+    sources: [],
+    passages: [],
+    nextVersion: 1,
+  });
+  assert.equal(seenMaxTokens[0], 16384);
+
+  // Standard model that hits finish_reason=length at 8192 retries once at 16384
+  const retryMaxTokens: number[] = [];
+  let attempt = 0;
+  const retryFetch: typeof fetch = async (_url, init) => {
+    attempt += 1;
+    const body = JSON.parse(String(init?.body ?? "{}")) as { max_tokens: number };
+    retryMaxTokens.push(body.max_tokens);
+    if (attempt === 1) {
+      return new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: "length", message: { content: '{"truncated":' } }],
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [{ finish_reason: "stop", message: { content: '{"version":1,"scenes":[]}' } }],
+      }),
+      { status: 200 },
+    );
+  };
+  const stdAdapter = new DeepSeekModelAdapter(
+    {
+      modelApiKey: "ds-key",
+      modelName: "deepseek-chat",
+      modelBaseUrl: "https://api.deepseek.com/v1",
+      modelTimeoutMs: 5000,
+    },
+    retryFetch,
+  );
+  const res = await stdAdapter.generate("outline", {
+    brief: TEST_BRIEF,
+    sources: [],
+    passages: [],
+    nextVersion: 1,
+  });
+  assert.deepEqual(res, { version: 1, scenes: [] });
+  assert.deepEqual(retryMaxTokens, [8192, 16384]);
+});
+
 test("DeepSeekModelAdapter throws clear error on HTTP 429 and timeout", async () => {
   const rateLimitFetch: typeof fetch = async () => new Response("rate limited", { status: 429 });
   const adapter = new DeepSeekModelAdapter(

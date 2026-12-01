@@ -223,3 +223,93 @@ test("Local Web Studio supports conversation create, chat, bump-to-top, pin, ren
     server.close();
   }
 });
+
+test("Local Web Studio serves SVG favicon and executes background jobs via HTTP 202 + /api/jobs", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "yt-web-bg-"));
+  const { server, url } = await startHarnessWebServer({
+    port: 0,
+    runsDir: path.join(tmpDir, "runs"),
+    outputBaseDir: path.join(tmpDir, "out"),
+    envFilePath: path.join(tmpDir, ".env"),
+  });
+
+  try {
+    // 1. Custom SVG favicon is served cleanly
+    const favRes = await fetch(`${url}/favicon.svg`);
+    assert.equal(favRes.status, 200);
+    assert.ok((favRes.headers.get("content-type") ?? "").includes("image/svg+xml"));
+    const favText = await favRes.text();
+    assert.ok(favText.includes("<svg") && favText.includes("</svg>"));
+
+    // 2. Create conversation and start a run in background mode
+    const convPayload = (await (
+      await fetch(`${url}/api/conversations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "mock" }),
+      })
+    ).json()) as { conversation: { id: string } };
+    const convId = convPayload.conversation.id;
+    const demoBrief = await (await fetch(`${url}/api/fixtures/demo`)).json();
+
+    const startRes = await fetch(`${url}/api/conversations/${convId}/start-run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "mock", brief: demoBrief, background: true }),
+    });
+    assert.equal(startRes.status, 202);
+    const startAccepted = (await startRes.json()) as { accepted: boolean; job: { id: string; status: string } };
+    assert.equal(startAccepted.accepted, true);
+    assert.ok(startAccepted.job.id.startsWith("job-"));
+
+    // Poll /api/jobs/:id until done
+    let finishedJob: { status: string; runId?: string; resultMessage?: string } | null = null;
+    for (let i = 0; i < 40; i++) {
+      const j = (await (await fetch(`${url}/api/jobs/${startAccepted.job.id}`)).json()) as {
+        status: string;
+        runId?: string;
+        resultMessage?: string;
+      };
+      if (j.status !== "running") {
+        finishedJob = j;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(finishedJob?.status, "done");
+    assert.ok(finishedJob?.runId);
+
+    // Conversation now has the persisted run & outline ready
+    const convAfter = (await (await fetch(`${url}/api/conversations/${convId}`)).json()) as {
+      snapshot: { runId: string; status: string; outline?: { version: number } };
+    };
+    assert.equal(convAfter.snapshot.status, "AWAITING_OUTLINE_APPROVAL");
+
+    // 3. Approve outline in background mode too
+    const approveRes = await fetch(`${url}/api/runs/${convAfter.snapshot.runId}/approve-outline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version: convAfter.snapshot.outline?.version ?? 1, background: true }),
+    });
+    assert.equal(approveRes.status, 202);
+    const approveAccepted = (await approveRes.json()) as { job: { id: string } };
+    let approveDone: { status: string } | null = null;
+    for (let i = 0; i < 40; i++) {
+      const j = (await (await fetch(`${url}/api/jobs/${approveAccepted.job.id}`)).json()) as { status: string };
+      if (j.status !== "running") {
+        approveDone = j;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(approveDone?.status, "done");
+
+    const finalConv = (await (await fetch(`${url}/api/conversations/${convId}`)).json()) as {
+      snapshot: { status: string; draft?: { version: number } };
+    };
+    assert.equal(finalConv.snapshot.status, "AWAITING_FINAL_APPROVAL");
+    assert.equal(finalConv.snapshot.draft?.version, 1);
+  } finally {
+    server.close();
+  }
+});

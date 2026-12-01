@@ -49,6 +49,48 @@ export interface WebServerOptions {
 const MAX_JSON_BODY_BYTES = 1 * 1024 * 1024; // 1 MB
 const ALLOWED_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".svg"]);
 const MAX_LEGACY_CHAT_SESSIONS = 50;
+const MAX_TRACKED_JOBS = 40;
+
+export interface BackgroundJob {
+  id: string;
+  convId?: string;
+  runId?: string;
+  kind: string;
+  title: string;
+  stage: string;
+  status: "running" | "done" | "error";
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+  resultMessage?: string;
+  error?: string;
+}
+
+const FAVICON_SVG = [
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">',
+  "  <defs>",
+  '    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">',
+  '      <stop offset="0%" stop-color="#0f172a"/>',
+  '      <stop offset="55%" stop-color="#1e1b4b"/>',
+  '      <stop offset="100%" stop-color="#1d4ed8"/>',
+  "    </linearGradient>",
+  '    <linearGradient id="play" x1="0" y1="0" x2="1" y2="1">',
+  '      <stop offset="0%" stop-color="#ff4d6d"/>',
+  '      <stop offset="100%" stop-color="#ff1f4b"/>',
+  "    </linearGradient>",
+  '    <linearGradient id="badge" x1="0" y1="0" x2="1" y2="1">',
+  '      <stop offset="0%" stop-color="#38bdf8"/>',
+  '      <stop offset="100%" stop-color="#34d399"/>',
+  "    </linearGradient>",
+  "  </defs>",
+  '  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)" stroke="#60a5fa" stroke-opacity="0.35" stroke-width="2"/>',
+  '  <rect x="10" y="16" width="38" height="28" rx="9" fill="url(#play)"/>',
+  '  <polygon points="25,23 25,37 37,30" fill="#ffffff"/>',
+  '  <circle cx="48" cy="46" r="11" fill="#0f172a"/>',
+  '  <circle cx="48" cy="46" r="9" fill="url(#badge)"/>',
+  '  <path d="M43.8 46.2l2.8 2.8 5.6-6.2" fill="none" stroke="#062e6f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  "</svg>",
+].join("\n");
 
 class HttpError extends Error {
   readonly status: number;
@@ -310,6 +352,100 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
   const store = new RunStore(runsDir);
   const convStore = new WebConversationStore(runsDir);
   const legacyChatSessions = new Map<string, DeepSeekBriefChatSession>();
+  const jobs = new Map<string, BackgroundJob>();
+  let jobSeq = 0;
+
+  const findConvIdForRun = (runId: string): string | undefined =>
+    convStore.list().find((c) => c.runId === runId)?.id;
+
+  const findRunningJobFor = (convId?: string, runId?: string): BackgroundJob | undefined => {
+    for (const job of jobs.values()) {
+      if (job.status !== "running") continue;
+      if (convId && job.convId === convId) return job;
+      if (runId && job.runId === runId) return job;
+    }
+    return undefined;
+  };
+
+  const pruneOldJobs = () => {
+    while (jobs.size > MAX_TRACKED_JOBS) {
+      let oldestCompletedId: string | undefined;
+      for (const [id, j] of jobs.entries()) {
+        if (j.status !== "running") {
+          oldestCompletedId = id;
+          break;
+        }
+      }
+      if (!oldestCompletedId) break;
+      jobs.delete(oldestCompletedId);
+    }
+  };
+
+  const enqueueBackgroundJob = (input: {
+    convId?: string;
+    runId?: string;
+    kind: string;
+    title: string;
+    stage: string;
+    work: (controls: {
+      setStage: (stage: string) => void;
+      setRunId: (runId: string) => void;
+    }) => Promise<string>;
+  }): BackgroundJob => {
+    const existingRunning = findRunningJobFor(input.convId, input.runId);
+    if (existingRunning) {
+      throw new HttpError(
+        409,
+        `Phiên này đang chạy ngầm (${existingRunning.stage}). Vui lòng đợi hoàn tất.`,
+      );
+    }
+    const now = new Date().toISOString();
+    const id = `job-${Date.now()}-${++jobSeq}`;
+    const job: BackgroundJob = {
+      id,
+      convId: input.convId,
+      runId: input.runId,
+      kind: input.kind,
+      title: input.title,
+      stage: input.stage,
+      status: "running",
+      startedAt: now,
+      updatedAt: now,
+    };
+    jobs.set(id, job);
+    pruneOldJobs();
+
+    void (async () => {
+      try {
+        const resultMessage = await input.work({
+          setStage: (stage: string) => {
+            job.stage = stage;
+            job.updatedAt = new Date().toISOString();
+          },
+          setRunId: (runId: string) => {
+            job.runId = runId;
+            job.updatedAt = new Date().toISOString();
+          },
+        });
+        const doneAt = new Date().toISOString();
+        job.status = "done";
+        job.stage = "Hoàn tất";
+        job.resultMessage = resultMessage;
+        job.updatedAt = doneAt;
+        job.finishedAt = doneAt;
+      } catch (err) {
+        const failAt = new Date().toISOString();
+        const raw = err instanceof Error ? err.message : String(err);
+        job.status = "error";
+        job.stage = "Thất bại";
+        job.error = humanizeError(raw);
+        job.updatedAt = failAt;
+        job.finishedAt = failAt;
+      }
+    })();
+
+    return job;
+  };
 
   const buildWorkflow = (
     mode: RunMode,
@@ -427,6 +563,35 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           "Referrer-Policy": "no-referrer",
         });
         res.end(html);
+        return;
+      }
+
+      if (method === "GET" && (pathname === "/favicon.svg" || pathname === "/favicon.ico")) {
+        res.writeHead(200, {
+          "Content-Type": "image/svg+xml; charset=utf-8",
+          "Cache-Control": "public, max-age=3600",
+          "Content-Security-Policy": "default-src 'none'; sandbox",
+          "X-Content-Type-Options": "nosniff",
+        });
+        res.end(FAVICON_SVG);
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/jobs") {
+        const list = [...jobs.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+        sendJson(res, 200, list);
+        return;
+      }
+
+      const jobMatch = pathname.match(/^\/api\/jobs\/([^/]+)$/);
+      if (method === "GET" && jobMatch) {
+        const jobId = decodeURIComponent(jobMatch[1]);
+        const job = jobs.get(jobId);
+        if (!job) {
+          sendJson(res, 404, { error: "Không tìm thấy tác vụ chạy ngầm." });
+          return;
+        }
+        sendJson(res, 200, job);
         return;
       }
 
@@ -699,77 +864,104 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             return;
           }
           const mode = parseMode(body.mode ?? initialConv.mode);
+          const runInBackground = body.background === true;
           // Validate env/model BEFORE mutating conversation so failed calls leave zero orphan user turns
           const { model } = buildWorkflow(mode, { requireSearch: false });
 
-          const historyForModel = [
-            ...initialConv.messages
-              .filter((m) => (m.role === "user" || m.role === "assistant") && !m.cardType)
-              .map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
-            { role: "user" as const, content },
-          ].slice(-24);
+          const executeMessageTurn = async (): Promise<WebConversation | null> => {
+            const latestBefore = convStore.get(convId);
+            if (!latestBefore) return null;
+            const historyForModel = [
+              ...latestBefore.messages
+                .filter((m) => (m.role === "user" || m.role === "assistant") && !m.cardType)
+                .map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+              { role: "user" as const, content },
+            ].slice(-24);
 
-          const rawReply = await model.generate("chat_brief", {
-            history: historyForModel,
-            currentDraftBrief: initialConv.draftBrief,
-          });
-          const parsedReply = z
-            .object({
-              reply: z.string().trim().min(1),
-              ready: z.boolean(),
-              brief: z.record(z.string(), z.unknown()),
-            })
-            .parse(rawReply);
-
-          const safePatch = sanitizeChatBriefPatch(parsedReply.brief);
-
-          // Atomically reload & commit both turns only if conversation still exists (never resurrects deleted chat)
-          const updatedConv = await convStore.withLock(() => {
-            const latest = convStore.get(convId);
-            if (!latest) return null;
-            const mergedBrief = { ...latest.draftBrief, ...safePatch };
-            const briefCheck = CreatorBriefSchema.safeParse(mergedBrief);
-            const hasAngle = Boolean(
-              briefCheck.success &&
-                briefCheck.data.creatorAngle &&
-                briefCheck.data.creatorAngle.trim().length >= 5,
-            );
-            const isReady = parsedReply.ready && briefCheck.success && hasAngle;
-            const replyText =
-              parsedReply.ready && !isReady
-                ? `${parsedReply.reply}\n\n(Lưu ý: Brief còn thiếu trường bắt buộc hoặc góc nhìn creator chưa đủ 5 ký tự — hãy bổ sung thêm nhé.)`
-                : parsedReply.reply;
-
-            return convStore.updateIfExists(convId, (c) => {
-              const now = new Date().toISOString();
-              c.mode = mode;
-              c.messages.push(
-                {
-                  id: `msg-${Date.now()}-u`,
-                  role: "user",
-                  content,
-                  timestamp: now,
-                },
-                {
-                  id: `msg-${Date.now()}-a`,
-                  role: "assistant",
-                  content: replyText,
-                  timestamp: new Date().toISOString(),
-                  cardType: isReady ? "brief_ready" : undefined,
-                },
-              );
-              c.draftBrief = mergedBrief;
-              c.briefReady = isReady;
-              c.finalBrief = isReady && briefCheck.success ? briefCheck.data : undefined;
-              if (c.title === "Cuộc trò chuyện mới") {
-                const candidate =
-                  (typeof safePatch.topic === "string" && safePatch.topic) || content;
-                c.title = candidate.slice(0, 80);
-              }
-              c.updatedAt = new Date().toISOString();
+            const rawReply = await model.generate("chat_brief", {
+              history: historyForModel,
+              currentDraftBrief: latestBefore.draftBrief,
             });
-          });
+            const parsedReply = z
+              .object({
+                reply: z.string().trim().min(1),
+                ready: z.boolean(),
+                brief: z.record(z.string(), z.unknown()),
+              })
+              .parse(rawReply);
 
+            const safePatch = sanitizeChatBriefPatch(parsedReply.brief);
+
+            // Atomically reload & commit both turns only if conversation still exists (never resurrects deleted chat)
+            return convStore.withLock(() => {
+              const latest = convStore.get(convId);
+              if (!latest) return null;
+              const mergedBrief = { ...latest.draftBrief, ...safePatch };
+              const briefCheck = CreatorBriefSchema.safeParse(mergedBrief);
+              const hasAngle = Boolean(
+                briefCheck.success &&
+                  briefCheck.data.creatorAngle &&
+                  briefCheck.data.creatorAngle.trim().length >= 5,
+              );
+              const isReady = parsedReply.ready && briefCheck.success && hasAngle;
+              const replyText =
+                parsedReply.ready && !isReady
+                  ? `${parsedReply.reply}\n\n(Lưu ý: Brief còn thiếu trường bắt buộc hoặc góc nhìn creator chưa đủ 5 ký tự — hãy bổ sung thêm nhé.)`
+                  : parsedReply.reply;
+
+              return convStore.updateIfExists(convId, (c) => {
+                const now = new Date().toISOString();
+                c.mode = mode;
+                c.messages.push(
+                  {
+                    id: `msg-${Date.now()}-u`,
+                    role: "user",
+                    content,
+                    timestamp: now,
+                  },
+                  {
+                    id: `msg-${Date.now()}-a`,
+                    role: "assistant",
+                    content: replyText,
+                    timestamp: new Date().toISOString(),
+                    cardType: isReady ? "brief_ready" : undefined,
+                  },
+                );
+                c.draftBrief = mergedBrief;
+                c.briefReady = isReady;
+                c.finalBrief = isReady && briefCheck.success ? briefCheck.data : undefined;
+                if (c.title === "Cuộc trò chuyện mới") {
+                  const candidate =
+                    (typeof safePatch.topic === "string" && safePatch.topic) || content;
+                  c.title = candidate.slice(0, 80);
+                }
+                c.updatedAt = new Date().toISOString();
+              });
+            });
+          };
+
+          if (runInBackground) {
+            const job = enqueueBackgroundJob({
+              convId,
+              runId: initialConv.runId ?? undefined,
+              kind: "chat_message",
+              title: initialConv.title === "Cuộc trò chuyện mới" ? content.slice(0, 60) : initialConv.title,
+              stage: "Đang xử lý hội thoại với DeepSeek...",
+              work: async () => {
+                const updated = await executeMessageTurn();
+                if (!updated) {
+                  throw new Error("Cuộc trò chuyện đã bị xóa trong lúc đang xử lý.");
+                }
+                return updated.briefReady
+                  ? "Brief đã đủ thông tin — bạn có thể bắt đầu lập dàn ý!"
+                  : "DeepSeek đã phản hồi xong.";
+              },
+            });
+            sendJson(res, 202, { accepted: true, job, pendingUserMessage: content });
+            return;
+          }
+
+          const updatedConv = await executeMessageTurn();
           if (!updatedConv) {
             sendJson(res, 404, { error: "Cuộc trò chuyện đã bị xóa trong lúc đang xử lý." });
             return;
@@ -787,6 +979,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           }
           const mode = parseMode(body.mode ?? initialConv.mode);
           const allowMockSearchFallback = Boolean(body.allowMockSearchFallback);
+          const runInBackground = body.background === true;
           const brief = CreatorBriefSchema.parse(
             body.brief ?? initialConv.finalBrief ?? initialConv.draftBrief,
           );
@@ -796,31 +989,59 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             allowMockSearchFallback,
           });
 
-          const snapshot = await workflow.start({ brief, mode });
+          const executeStartRun = async (onRunId?: (id: string) => void): Promise<WebConversation | null> => {
+            const snapshot = await workflow.start({ brief, mode });
+            onRunId?.(snapshot.runId);
+            return convStore.withLock(() =>
+              convStore.updateIfExists(convId, (c) => {
+                const now = new Date().toISOString();
+                c.mode = mode;
+                c.title = brief.topic.slice(0, 80);
+                c.runId = snapshot.runId;
+                c.draftBrief = { ...c.draftBrief, ...brief };
+                c.briefReady = true;
+                c.finalBrief = brief;
+                const fallbackNote = usedMockSearchFallback
+                  ? "\n*(Đang sử dụng bộ nguồn tham khảo cục bộ kết hợp với DeepSeek Live)*"
+                  : "";
+                c.messages.push({
+                  id: `msg-${Date.now()}-r`,
+                  role: "assistant",
+                  content: `${describeRunMilestone(snapshot)}${fallbackNote}`,
+                  timestamp: now,
+                  cardType: "run_update",
+                });
+                c.updatedAt = now;
+              }),
+            );
+          };
 
-          const updatedConv = await convStore.withLock(() =>
-            convStore.updateIfExists(convId, (c) => {
-              const now = new Date().toISOString();
-              c.mode = mode;
-              c.title = brief.topic.slice(0, 80);
-              c.runId = snapshot.runId;
-              c.draftBrief = { ...c.draftBrief, ...brief };
-              c.briefReady = true;
-              c.finalBrief = brief;
-              const fallbackNote = usedMockSearchFallback
-                ? "\n*(Đang sử dụng bộ nguồn tham khảo cục bộ kết hợp với DeepSeek Live)*"
-                : "";
-              c.messages.push({
-                id: `msg-${Date.now()}-r`,
-                role: "assistant",
-                content: `${describeRunMilestone(snapshot)}${fallbackNote}`,
-                timestamp: now,
-                cardType: "run_update",
-              });
-              c.updatedAt = now;
-            }),
-          );
+          if (runInBackground) {
+            const job = enqueueBackgroundJob({
+              convId,
+              kind: "start_run",
+              title: brief.topic.slice(0, 80),
+              stage: "Đang thu thập nguồn & lập dàn ý...",
+              work: async ({ setRunId }) => {
+                const updated = await executeStartRun(setRunId);
+                if (!updated) {
+                  throw new Error("Cuộc trò chuyện đã bị xóa trong lúc khởi tạo phiên.");
+                }
+                const snap = updated.runId && store.exists(updated.runId) ? store.load(updated.runId) : null;
+                return snap?.status === "AWAITING_OUTLINE_APPROVAL"
+                  ? `Đã lập xong dàn ý v${snap.outline?.version ?? 1} cho "${brief.topic}"!`
+                  : snap?.status === "AWAITING_BRIEF_ANGLE"
+                    ? "Cần bạn bổ sung thêm góc nhìn riêng trước khi lập dàn ý."
+                    : snap?.status === "NEEDS_REPAIR"
+                      ? `Phiên dừng an toàn: ${humanizeError(snap.repairState?.reason ?? "Cần thử lại")}`
+                      : "Đã hoàn tất khởi tạo phiên.";
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
 
+          const updatedConv = await executeStartRun();
           if (!updatedConv) {
             sendJson(res, 404, { error: "Cuộc trò chuyện đã bị xóa trong lúc khởi tạo phiên." });
             return;
@@ -946,11 +1167,28 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         if (method === "POST" && action === "answer") {
           const body = await readJsonBody(req);
           const existing = store.load(runId);
+          const angle = String(body.angle ?? "");
           const { workflow } = buildWorkflow(existing.mode, {
             requireSearch: true,
             allowMockSearchFallback: Boolean(body.allowMockSearchFallback),
           });
-          const snapshot = await workflow.answer(runId, String(body.angle ?? ""));
+          if (body.background === true) {
+            const job = enqueueBackgroundJob({
+              convId: findConvIdForRun(runId),
+              runId,
+              kind: "answer",
+              title: existing.brief.topic.slice(0, 80),
+              stage: "Đang bổ sung góc nhìn, thu thập nguồn & lập dàn ý...",
+              work: async () => {
+                const snapshot = await workflow.answer(runId, angle);
+                await syncConversationForRun(runId, snapshot);
+                return "Đã bổ sung góc nhìn và lập xong dàn ý!";
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
+          const snapshot = await workflow.answer(runId, angle);
           await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
@@ -959,12 +1197,28 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         if (method === "POST" && action === "approve-outline") {
           const body = await readJsonBody(req);
           const existing = store.load(runId);
+          const version = Number(body.version);
+          const approvedBy = String(body.approvedBy ?? "creator");
           const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
-          const snapshot = await workflow.approveOutline(
-            runId,
-            Number(body.version),
-            String(body.approvedBy ?? "creator"),
-          );
+          if (body.background === true) {
+            const job = enqueueBackgroundJob({
+              convId: findConvIdForRun(runId),
+              runId,
+              kind: "approve_outline",
+              title: existing.brief.topic.slice(0, 80),
+              stage: "Đang viết kịch bản chi tiết & kiểm chứng bằng chứng...",
+              work: async () => {
+                const snapshot = await workflow.approveOutline(runId, version, approvedBy);
+                await syncConversationForRun(runId, snapshot);
+                return snapshot.status === "AWAITING_FINAL_APPROVAL"
+                  ? `Đã viết xong bản nháp v${snapshot.draft?.version ?? 1} và kiểm chứng bằng chứng!`
+                  : `Đã cập nhật trạng thái phiên (${snapshot.status}).`;
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
+          const snapshot = await workflow.approveOutline(runId, version, approvedBy);
           await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
@@ -973,8 +1227,25 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         if (method === "POST" && action === "revise-outline") {
           const body = await readJsonBody(req);
           const existing = store.load(runId);
+          const note = String(body.note ?? "");
           const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
-          const snapshot = await workflow.reviseOutline(runId, String(body.note ?? ""));
+          if (body.background === true) {
+            const job = enqueueBackgroundJob({
+              convId: findConvIdForRun(runId),
+              runId,
+              kind: "revise_outline",
+              title: existing.brief.topic.slice(0, 80),
+              stage: "Đang lập lại dàn ý theo góp ý của bạn...",
+              work: async () => {
+                const snapshot = await workflow.reviseOutline(runId, note);
+                await syncConversationForRun(runId, snapshot);
+                return `Đã hoàn tất dàn ý v${snapshot.outline?.version ?? 1}!`;
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
+          const snapshot = await workflow.reviseOutline(runId, note);
           await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
@@ -983,8 +1254,25 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         if (method === "POST" && action === "revise-draft") {
           const body = await readJsonBody(req);
           const existing = store.load(runId);
+          const note = String(body.note ?? "");
           const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
-          const snapshot = await workflow.reviseDraft(runId, String(body.note ?? ""));
+          if (body.background === true) {
+            const job = enqueueBackgroundJob({
+              convId: findConvIdForRun(runId),
+              runId,
+              kind: "revise_draft",
+              title: existing.brief.topic.slice(0, 80),
+              stage: "Đang sửa kịch bản & chạy kiểm chứng lại...",
+              work: async () => {
+                const snapshot = await workflow.reviseDraft(runId, note);
+                await syncConversationForRun(runId, snapshot);
+                return `Đã sửa xong bản nháp v${snapshot.draft?.version ?? 1} và kiểm chứng lại!`;
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
+          const snapshot = await workflow.reviseDraft(runId, note);
           await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
@@ -996,6 +1284,22 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const sourcesFile = String(body.sourcesFile ?? "fixtures/sources-conflict.json");
           const updated = loadSourcesInputFile(sourcesFile, baseDir);
           const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
+          if (body.background === true) {
+            const job = enqueueBackgroundJob({
+              convId: findConvIdForRun(runId),
+              runId,
+              kind: "recheck",
+              title: existing.brief.topic.slice(0, 80),
+              stage: "Đang kiểm chứng lại kịch bản trên bộ nguồn mới...",
+              work: async () => {
+                const snapshot = await workflow.recheck(runId, updated);
+                await syncConversationForRun(runId, snapshot);
+                return `Đã hoàn tất kiểm chứng lại (Báo cáo v${snapshot.report?.reportVersion ?? 1})!`;
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
           const snapshot = await workflow.recheck(runId, updated);
           await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
@@ -1028,6 +1332,25 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             requireGemini: mode === "live",
           });
           const outDir = getRunOutputDir(outputBaseDir, runId);
+          if (body.background === true) {
+            const job = enqueueBackgroundJob({
+              convId: findConvIdForRun(runId),
+              runId,
+              kind: "generate_images",
+              title: existing.brief.topic.slice(0, 80),
+              stage: "Đang tạo ảnh minh họa 16:9 cho từng cảnh...",
+              work: async () => {
+                const visuals = await workflow.generateImages(runId, outDir);
+                const okCount = visuals.filter((v) => !v.error && v.filePath).length;
+                if (visuals.length > 0 && okCount === 0) {
+                  throw new Error(`Không tạo được ảnh nào (0/${visuals.length}). Xem chi tiết ở từng cảnh.`);
+                }
+                return `Đã tạo xong ${okCount}/${visuals.length} ảnh minh họa storyboard!`;
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
           const visuals = await workflow.generateImages(runId, outDir);
           sendJson(res, 200, { visuals });
           return;
@@ -1044,6 +1367,24 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             requireGemini: withImages && mode === "live",
           });
           const outDir = getRunOutputDir(outputBaseDir, runId);
+          if (body.background === true) {
+            const job = enqueueBackgroundJob({
+              convId: findConvIdForRun(runId),
+              runId,
+              kind: "export",
+              title: existing.brief.topic.slice(0, 80),
+              stage: withImages
+                ? "Đang tạo ảnh minh họa & xuất đủ 4 file bàn giao..."
+                : "Đang xuất đủ 4 file bàn giao...",
+              work: async () => {
+                const { snapshot } = await workflow.export(runId, outDir, { withImages });
+                await syncConversationForRun(runId, snapshot);
+                return "Đã xuất đủ 4 tài liệu bàn giao (script.md, evidence.md, youtube-metadata.md, run-report.json)!";
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
           const { snapshot, result } = await workflow.export(runId, outDir, { withImages });
           await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, {
@@ -1070,6 +1411,27 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
               existing.status === "COLLECTING_SOURCES" || existing.status === "INITIALIZED",
             allowMockSearchFallback: Boolean(body.allowMockSearchFallback),
           });
+          if (body.background === true) {
+            const job = enqueueBackgroundJob({
+              convId: findConvIdForRun(runId),
+              runId,
+              kind: "resume",
+              title: existing.brief.topic.slice(0, 80),
+              stage: "Đang tiếp tục phiên từ điểm lưu gần nhất...",
+              work: async () => {
+                const snapshot = await workflow.resume(runId);
+                if (
+                  snapshot.status !== existing.status ||
+                  snapshot.events.length !== existing.events.length
+                ) {
+                  await syncConversationForRun(runId, snapshot);
+                }
+                return "Đã cập nhật trạng thái phiên!";
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
           const snapshot = await workflow.resume(runId);
           if (
             snapshot.status !== existing.status ||

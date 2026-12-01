@@ -485,12 +485,27 @@ interface OpenAIChatCompletionResponse {
 }
 
 const ROLE_MAX_TOKENS: Record<ModelRole, number> = {
-  ask_brief: 800,
-  chat_brief: 1200,
-  outline: 2500,
-  writer: 4500,
-  verifier: 3500,
+  ask_brief: 2048,
+  chat_brief: 3072,
+  outline: 8192,
+  writer: 8192,
+  verifier: 8192,
 };
+
+const MAX_TOKENS_CEILING = 16384;
+const STANDARD_MAX_TOKENS_CAP = 8192;
+
+function computeInitialMaxTokens(modelName: string, role: ModelRole): number {
+  const base = ROLE_MAX_TOKENS[role];
+  const isReasoningModel = /reasoner|r1\b|thinking|v4/i.test(modelName);
+  if (!isReasoningModel) {
+    return base;
+  }
+  if (role === "outline" || role === "writer" || role === "verifier") {
+    return MAX_TOKENS_CEILING;
+  }
+  return Math.max(base, 4096);
+}
 
 export class DeepSeekModelAdapter implements ModelAdapter {
   readonly providerName = "deepseek";
@@ -577,74 +592,100 @@ export class DeepSeekModelAdapter implements ModelAdapter {
 
   async generate(role: ModelRole, input: Record<string, unknown>): Promise<unknown> {
     const { system, user, temperature } = this.buildRolePrompt(role, input);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    const isReasoner = /reasoner|r1\b/i.test(this.modelName);
-    const maxTokens = isReasoner
-      ? Math.max(ROLE_MAX_TOKENS[role] * 2, 4096)
-      : ROLE_MAX_TOKENS[role];
+    const initialMaxTokens = computeInitialMaxTokens(this.modelName, role);
 
-    try {
-      const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: this.modelName,
-          temperature,
-          max_tokens: maxTokens,
-          response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: user },
-          ],
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        const errText = redactSecret(await response.text().catch(() => ""), this.apiKey);
-        throw new Error(`DeepSeek API lỗi HTTP ${response.status}: ${errText.slice(0, 240)}`);
-      }
-
-      let payload: OpenAIChatCompletionResponse;
+    const callOnce = async (maxTokens: number): Promise<OpenAIChatCompletionResponse> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       try {
-        payload = (await response.json()) as OpenAIChatCompletionResponse;
-      } catch (parseErr) {
-        throw new Error(
-          `DeepSeek API trả về dữ liệu không phải JSON hợp lệ cho vai trò ${role}: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
-        );
-      }
-      const choice = payload.choices?.[0];
-      if (choice?.finish_reason === "length") {
-        throw new Error(
-          `Phản hồi DeepSeek API bị cắt cụt (finish_reason=length) cho vai trò ${role}.`,
-        );
-      }
-      if (choice?.finish_reason === "content_filter") {
-        throw new Error(
-          `Phản hồi DeepSeek API bị chặn bởi bộ lọc nội dung (finish_reason=content_filter) cho vai trò ${role}.`,
-        );
-      }
-      const content = choice?.message?.content;
-      if (!content || !content.trim()) {
-        const reason =
-          payload.error?.message ??
-          (payload.choices && payload.choices.length > 0 ? "empty message content" : "empty choices");
-        throw new Error(`DeepSeek API không trả nội dung cho vai trò ${role}: ${redactSecret(reason, this.apiKey)}`);
-      }
+        const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: this.modelName,
+            temperature,
+            max_tokens: maxTokens,
+            response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: user },
+            ],
+          }),
+          signal: controller.signal,
+        });
 
-      return extractJsonFromModelText(content);
-    } catch (error) {
-      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
-        throw new Error(`DeepSeek API vượt quá thời gian chờ (${this.timeoutMs}ms) cho vai trò ${role}`);
+        if (!response.ok) {
+          const errText = redactSecret(await response.text().catch(() => ""), this.apiKey);
+          const err = new Error(`DeepSeek API lỗi HTTP ${response.status}: ${errText.slice(0, 240)}`) as Error & {
+            httpStatus?: number;
+          };
+          err.httpStatus = response.status;
+          throw err;
+        }
+
+        try {
+          return (await response.json()) as OpenAIChatCompletionResponse;
+        } catch (parseErr) {
+          throw new Error(
+            `DeepSeek API trả về dữ liệu không phải JSON hợp lệ cho vai trò ${role}: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
+          );
+        }
+      } catch (error) {
+        if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+          throw new Error(`DeepSeek API vượt quá thời gian chờ (${this.timeoutMs}ms) cho vai trò ${role}`);
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
       }
-      throw error;
-    } finally {
-      clearTimeout(timer);
+    };
+
+    let usedMaxTokens = initialMaxTokens;
+    let payload: OpenAIChatCompletionResponse;
+    try {
+      payload = await callOnce(usedMaxTokens);
+    } catch (err) {
+      const httpStatus = (err as { httpStatus?: number })?.httpStatus;
+      const msg = err instanceof Error ? err.message : "";
+      // Some OpenAI-compatible gateways cap max_tokens at 8192; gracefully downgrade once if rejected
+      if (httpStatus === 400 && usedMaxTokens > STANDARD_MAX_TOKENS_CAP && /max_tokens/i.test(msg)) {
+        usedMaxTokens = STANDARD_MAX_TOKENS_CAP;
+        payload = await callOnce(usedMaxTokens);
+      } else {
+        throw err;
+      }
     }
+
+    let choice = payload.choices?.[0];
+    // If output hit length limit below ceiling (e.g. reasoning model emitting reasoning_content), retry once with ceiling
+    if (choice?.finish_reason === "length" && usedMaxTokens < MAX_TOKENS_CEILING) {
+      usedMaxTokens = MAX_TOKENS_CEILING;
+      payload = await callOnce(usedMaxTokens);
+      choice = payload.choices?.[0];
+    }
+
+    if (choice?.finish_reason === "length") {
+      throw new Error(
+        `Phản hồi DeepSeek API bị cắt cụt (finish_reason=length) cho vai trò ${role}.`,
+      );
+    }
+    if (choice?.finish_reason === "content_filter") {
+      throw new Error(
+        `Phản hồi DeepSeek API bị chặn bởi bộ lọc nội dung (finish_reason=content_filter) cho vai trò ${role}.`,
+      );
+    }
+    const content = choice?.message?.content;
+    if (!content || !content.trim()) {
+      const reason =
+        payload.error?.message ??
+        (payload.choices && payload.choices.length > 0 ? "empty message content" : "empty choices");
+      throw new Error(`DeepSeek API không trả nội dung cho vai trò ${role}: ${redactSecret(reason, this.apiKey)}`);
+    }
+
+    return extractJsonFromModelText(content);
   }
 }
 

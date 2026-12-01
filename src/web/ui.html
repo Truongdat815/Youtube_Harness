@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>YouTube Script Harness</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -327,7 +328,71 @@
       color: var(--text);
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 9px;
+    }
+    .brand-logo {
+      width: 26px;
+      height: 26px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 7px;
+      overflow: hidden;
+    }
+    .bg-job-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(168, 199, 250, 0.32);
+      background: rgba(168, 199, 250, 0.12);
+      color: var(--accent);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .bg-job-pill:hover {
+      background: rgba(168, 199, 250, 0.2);
+      border-color: rgba(168, 199, 250, 0.5);
+    }
+    .bg-spinner {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      animation: bgSpin 0.85s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes bgSpin {
+      to { transform: rotate(360deg); }
+    }
+    .bg-banner {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1px solid rgba(168, 199, 250, 0.28);
+      background: rgba(168, 199, 250, 0.09);
+      color: var(--text);
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+    .conv-running-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      margin-right: 5px;
+      vertical-align: middle;
     }
 
     /* Gemini-style Model/Mode Selector Pill */
@@ -897,7 +962,34 @@
           <button class="icon-btn hidden" id="btnExpandSidebar" title="Mở thanh bên">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
-          <div class="brand-title">Script Harness</div>
+          <div class="brand-title">
+            <span class="brand-logo" aria-hidden="true">
+              <svg viewBox="0 0 64 64" width="26" height="26">
+                <defs>
+                  <linearGradient id="brandBg" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#0f172a"/>
+                    <stop offset="55%" stop-color="#1e1b4b"/>
+                    <stop offset="100%" stop-color="#1d4ed8"/>
+                  </linearGradient>
+                  <linearGradient id="brandPlay" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#ff4d6d"/>
+                    <stop offset="100%" stop-color="#ff1f4b"/>
+                  </linearGradient>
+                  <linearGradient id="brandBadge" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#38bdf8"/>
+                    <stop offset="100%" stop-color="#34d399"/>
+                  </linearGradient>
+                </defs>
+                <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#brandBg)" stroke="#60a5fa" stroke-opacity="0.35" stroke-width="2"/>
+                <rect x="10" y="16" width="38" height="28" rx="9" fill="url(#brandPlay)"/>
+                <polygon points="25,23 25,37 37,30" fill="#ffffff"/>
+                <circle cx="48" cy="46" r="11" fill="#0f172a"/>
+                <circle cx="48" cy="46" r="9" fill="url(#brandBadge)"/>
+                <path d="M43.8 46.2l2.8 2.8 5.6-6.2" fill="none" stroke="#062e6f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span>Script Harness</span>
+          </div>
           <select id="modeSelect" class="mode-select" title="Chọn chế độ xử lý">
             <option value="mock">Chế độ Mock (Nhanh, Offline)</option>
             <option value="live">DeepSeek Live + Gemini</option>
@@ -905,6 +997,10 @@
         </div>
 
         <div class="tb-right">
+          <button id="bgJobsChip" class="bg-job-pill hidden" title="Bấm để mở phiên đang chạy ngầm">
+            <span class="bg-spinner"></span>
+            <span id="bgJobsChipText">Đang chạy ngầm...</span>
+          </button>
           <span id="topStatusChip" class="status-chip hidden"></span>
           <button class="btn-pill sm hidden" id="btnToggleCanvas">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
@@ -1137,7 +1233,144 @@
       exportWithImages: true,
       selectSeq: 0,
       busy: false,
+      jobs: [],
+      seenFinishedJobs: new Set(),
+      pendingUserMessages: new Map(),
+      jobPollTimer: null,
     };
+
+    function getRunningJobs() {
+      return (app.jobs || []).filter((j) => j.status === "running");
+    }
+
+    function getRunningJobFor(convId, runId) {
+      return getRunningJobs().find(
+        (j) => (convId && j.convId === convId) || (runId && j.runId === runId),
+      ) || null;
+    }
+
+    function getActiveRunningJob() {
+      return getRunningJobFor(app.activeConvId, app.snapshot?.runId);
+    }
+
+    function isActiveBusy() {
+      return app.busy || Boolean(getActiveRunningJob());
+    }
+
+    function formatElapsed(iso) {
+      const ts = new Date(iso).getTime();
+      if (!Number.isFinite(ts)) return "";
+      const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      if (sec < 60) return `${sec}s`;
+      return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+    }
+
+    function renderBgJobsBar() {
+      const running = getRunningJobs();
+      const chip = $("bgJobsChip");
+      const text = $("bgJobsChipText");
+      if (!chip || !text) return;
+      if (running.length === 0) {
+        chip.classList.add("hidden");
+        document.title = "YouTube Script Harness";
+        return;
+      }
+      const primary = running[0];
+      const countText = running.length > 1 ? ` (${running.length})` : "";
+      text.textContent = `Chạy ngầm${countText} · ${primary.stage.slice(0, 34)}`;
+      chip.classList.remove("hidden");
+      chip.onclick = () => {
+        if (primary.convId && primary.convId !== app.activeConvId) {
+          selectConversation(primary.convId).catch((err) => toast(err.message, "err"));
+        } else if (app.snapshot) {
+          setCanvasOpen(true);
+        }
+      };
+      document.title = `⏳ Đang chạy ngầm${countText} · YouTube Script Harness`;
+    }
+
+    function startJobPolling() {
+      if (app.jobPollTimer) return;
+      app.jobPollTimer = setInterval(() => {
+        syncBackgroundJobs(false).catch(() => {});
+      }, 1500);
+    }
+
+    function stopJobPolling() {
+      if (app.jobPollTimer) {
+        clearInterval(app.jobPollTimer);
+        app.jobPollTimer = null;
+      }
+    }
+
+    function registerAcceptedJob(job) {
+      if (!job || !job.id) return;
+      app.jobs = [job, ...app.jobs.filter((j) => j.id !== job.id)];
+      renderBgJobsBar();
+      renderSidebar();
+      renderAll();
+      startJobPolling();
+    }
+
+    async function syncBackgroundJobs(silentInit = false) {
+      const latestJobs = await api("/api/jobs");
+      const prevRunningIds = new Set(getRunningJobs().map((j) => j.id));
+      app.jobs = Array.isArray(latestJobs) ? latestJobs : [];
+
+      let needsConvReload = false;
+      let shouldReloadActive = false;
+      let shouldOpenCanvas = false;
+
+      for (const job of app.jobs) {
+        if (job.status === "running") continue;
+        if (app.seenFinishedJobs.has(job.id)) continue;
+        app.seenFinishedJobs.add(job.id);
+        if (job.convId) {
+          app.pendingUserMessages.delete(job.convId);
+        }
+        if (silentInit && !prevRunningIds.has(job.id)) {
+          continue;
+        }
+        needsConvReload = true;
+        const matchesActive =
+          (job.convId && job.convId === app.activeConvId) ||
+          (job.runId && app.snapshot && job.runId === app.snapshot.runId);
+        if (matchesActive) {
+          shouldReloadActive = true;
+          if (job.kind !== "chat_message") {
+            shouldOpenCanvas = true;
+          }
+        }
+        if (job.status === "done") {
+          toast(job.resultMessage || `Đã hoàn tất: ${job.title}`);
+        } else if (job.status === "error") {
+          toast(job.error || `Tác vụ "${job.title}" chưa hoàn tất.`, "err");
+        }
+      }
+
+      const runningNow = getRunningJobs();
+      if (runningNow.length > 0) {
+        startJobPolling();
+      } else {
+        stopJobPolling();
+      }
+
+      renderBgJobsBar();
+      if (needsConvReload) {
+        await loadConversations();
+      } else {
+        renderSidebar();
+      }
+      if (shouldReloadActive) {
+        await reloadActive();
+        if (shouldOpenCanvas && app.snapshot) {
+          setCanvasOpen(true);
+        }
+      } else if (getActiveRunningJob() || runningNow.length === 0) {
+        renderChat();
+        renderCanvas();
+      }
+    }
 
     const $ = (id) => document.getElementById(id);
 
@@ -1247,7 +1480,11 @@
       const renderItems = (title, items) => {
         if (!items.length) return "";
         return `<div class="sb-sec">${title}</div>` + items.map((c) => {
+          const runningJob = getRunningJobFor(c.id, c.runId);
           const [stLabel] = c.runStatus ? statusInfo(c.runStatus) : [relTime(c.updatedAt)];
+          const metaHtml = runningJob
+            ? `<span class="conv-running-dot"></span>${esc(runningJob.stage)}`
+            : esc(stLabel);
           return `
             <div class="conv-row ${c.id === app.activeConvId ? "active" : ""}" data-id="${esc(c.id)}">
               <svg class="chat-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -1255,7 +1492,7 @@
               </svg>
               <div class="conv-text">
                 <div class="conv-name">${esc(c.title)}</div>
-                <div class="conv-meta">${esc(stLabel)}</div>
+                <div class="conv-meta">${metaHtml}</div>
               </div>
               <div class="conv-hover-bar">
                 <button class="icon-btn sm act-bump" data-id="${esc(c.id)}" title="Đẩy lên đầu">
@@ -1416,7 +1653,9 @@
     // ============ CHAT RENDER (Gemini Home + Stream) ============
     function renderChat() {
       const conv = app.activeConv;
-      const isHome = !conv || (conv.messages.length === 0 && !app.busy);
+      const activeJob = getActiveRunningJob();
+      const pendingMsg = conv ? app.pendingUserMessages.get(conv.id) : null;
+      const isHome = !conv || (conv.messages.length === 0 && !pendingMsg && !isActiveBusy());
       $("chatCol").classList.toggle("home-mode", isHome);
 
       if (isHome) {
@@ -1459,6 +1698,10 @@
         }
       }
 
+      if (pendingMsg) {
+        parts.push(`<div class="msg user"><div class="msg-body">${md(pendingMsg)}</div></div>`);
+      }
+
       // Brief collection summary strip
       const b = conv.draftBrief || {};
       if (!conv.runId && Object.keys(b).length > 0) {
@@ -1477,7 +1720,7 @@
               ${mk("Thời lượng", b.targetMinutes ? b.targetMinutes + " phút" : "")}
               ${mk("Góc nhìn", b.creatorAngle)}
             </div>
-            ${conv.briefReady ? `<div><button class="btn-pill primary sm" id="btnStartFromBrief">Bắt đầu lập dàn ý</button></div>` : ""}
+            ${conv.briefReady ? `<div><button class="btn-pill primary sm" id="btnStartFromBrief" ${isActiveBusy() ? "disabled" : ""}>Bắt đầu lập dàn ý</button></div>` : ""}
           </div>
         `);
       }
@@ -1493,7 +1736,7 @@
                 <span class="status-chip ${tone}">${esc(stLabel)}</span>
               </div>
               <div class="row">
-                ${app.snapshot.status === "NEEDS_REPAIR" ? `<button class="btn-pill tonal sm" id="btnRetryInline">Thử lại</button>` : ""}
+                ${app.snapshot.status === "NEEDS_REPAIR" ? `<button class="btn-pill tonal sm" id="btnRetryInline" ${isActiveBusy() ? "disabled" : ""}>Thử lại</button>` : ""}
                 <button class="btn-pill primary sm" id="btnOpenCanvasInline">Mở Canvas</button>
               </div>
             </div>
@@ -1501,11 +1744,19 @@
         `);
       }
 
-      if (app.busy) {
+      if (activeJob) {
+        const elapsed = formatElapsed(activeJob.startedAt);
         parts.push(`
           <div class="thinking">
             <div class="spin-spark">${SPARKLE_SVG}</div>
-            <span>Đang suy luận và kiểm chứng...</span>
+            <span>Đang chạy ngầm: ${esc(activeJob.stage)}${elapsed ? ` (${elapsed})` : ""} — bạn có thể chuyển sang cuộc trò chuyện khác, kết quả sẽ tự cập nhật khi xong.</span>
+          </div>
+        `);
+      } else if (app.busy) {
+        parts.push(`
+          <div class="thinking">
+            <div class="spin-spark">${SPARKLE_SVG}</div>
+            <span>Đang gửi yêu cầu vào hàng đợi chạy ngầm...</span>
           </div>
         `);
       }
@@ -1523,7 +1774,7 @@
     }
 
     async function retryNeedsRepair(snap) {
-      if (!snap || app.busy) return;
+      if (!snap || isActiveBusy()) return;
       const step = snap.repairState?.step || "";
       if (snap.outline && snap.outlineApproval && (step === "writing_draft" || step === "verifying")) {
         await doRunAction(
@@ -1578,6 +1829,21 @@
       });
 
       const out = [];
+      const activeJob = getActiveRunningJob();
+      const canvasBusy = isActiveBusy();
+
+      if (activeJob) {
+        const elapsed = formatElapsed(activeJob.startedAt);
+        out.push(`
+          <div class="bg-banner">
+            <span class="bg-spinner"></span>
+            <div>
+              <div style="font-weight:600;">Đang chạy ngầm trên máy chủ${elapsed ? ` · ${elapsed}` : ""}</div>
+              <div style="font-size:12.5px;color:var(--text-2);">${esc(activeJob.stage)} Kết quả sẽ tự hiện lên ngay khi hoàn tất.</div>
+            </div>
+          </div>
+        `);
+      }
 
       // Retry banner if NEEDS_REPAIR — clean, calm, no scary code dump!
       if (snap.status === "NEEDS_REPAIR") {
@@ -1593,7 +1859,7 @@
             <div style="font-size:13px;color:var(--text-2);margin-bottom:10px;">
               Hệ thống đã dừng an toàn để không gọi lặp tốn ngân sách. Bạn có thể bấm thử lại hoặc chỉnh hướng dẫn rồi chạy tiếp.
             </div>
-            <button class="btn-pill primary sm" id="cBtnRetryRun" ${app.busy ? "disabled" : ""}>${retryLabel}</button>
+            <button class="btn-pill primary sm" id="cBtnRetryRun" ${canvasBusy ? "disabled" : ""}>${retryLabel}</button>
           </div>
         `);
       }
@@ -1610,7 +1876,7 @@
               </ul>
               <textarea class="inp" id="cAngleInp" rows="3" placeholder="Ví dụ: Giải thích bằng hình ảnh gần gũi từ trải nghiệm ngắm bầu trời sau cơn mưa..."></textarea>
               <div style="margin-top:12px;">
-                <button class="btn-pill primary" id="cBtnAnswer">Gửi góc nhìn và tiếp tục</button>
+                <button class="btn-pill primary" id="cBtnAnswer" ${canvasBusy ? "disabled" : ""}>Gửi góc nhìn và tiếp tục</button>
               </div>
             </div>
           `);
@@ -1620,7 +1886,7 @@
               <div class="row between" style="margin-bottom:10px;">
                 <h3 style="margin:0;">Dàn ý phiên bản ${snap.outline.version} (${snap.outline.estimatedMinutes} phút)</h3>
                 ${snap.status === "AWAITING_OUTLINE_APPROVAL"
-                  ? `<button class="btn-pill primary sm" id="cBtnApproveOutline">Duyệt dàn ý & Viết kịch bản</button>`
+                  ? `<button class="btn-pill primary sm" id="cBtnApproveOutline" ${canvasBusy ? "disabled" : ""}>Duyệt dàn ý & Viết kịch bản</button>`
                   : `<span class="status-chip ok">Đã duyệt</span>`}
               </div>
               ${snap.outline.scenes.map((sc) => `
@@ -1637,7 +1903,7 @@
               <label class="lbl">Muốn điều chỉnh dàn ý?</label>
               <div class="row">
                 <input class="inp" id="cReviseOutlineInp" placeholder="Nhập yêu cầu chỉnh sửa dàn ý..." style="flex:1;" />
-                <button class="btn-pill tonal sm" id="cBtnReviseOutline" ${app.busy ? "disabled" : ""}>Sửa dàn ý</button>
+                <button class="btn-pill tonal sm" id="cBtnReviseOutline" ${canvasBusy ? "disabled" : ""}>Sửa dàn ý</button>
               </div>
             </div>
           `);
@@ -1659,7 +1925,7 @@
                 <h3 style="margin:0;">${esc(snap.draft.title)}</h3>
                 <div style="font-size:12.5px;color:var(--muted);margin-top:3px;">${esc(snap.draft.description)}</div>
               </div>
-              <button class="btn-pill tonal sm" id="cBtnGenImages" ${app.busy ? "disabled" : ""}>Tạo ảnh minh họa</button>
+              <button class="btn-pill tonal sm" id="cBtnGenImages" ${canvasBusy ? "disabled" : ""}>Tạo ảnh minh họa</button>
             </div>
             ${snap.draft.scenes.map((sc) => {
               const vis = visMap.get(sc.sceneId);
@@ -1687,7 +1953,7 @@
             <label class="lbl">Sửa kịch bản theo phản hồi của bạn</label>
             <div class="row">
               <input class="inp" id="cReviseDraftInp" placeholder="Ví dụ: Bỏ số liệu thiếu nguồn ở tiêu đề và viết lại đoạn trùng kịch bản cũ" style="flex:1;" />
-              <button class="btn-pill tonal sm" id="cBtnReviseDraft" ${app.busy ? "disabled" : ""}>Sửa kịch bản</button>
+              <button class="btn-pill tonal sm" id="cBtnReviseDraft" ${canvasBusy ? "disabled" : ""}>Sửa kịch bản</button>
             </div>
           </div>
         `);
@@ -1782,7 +2048,7 @@
                 <label class="row" style="font-size:12.5px;color:var(--text-2);cursor:pointer;">
                   <input type="checkbox" id="cWithImg" ${app.exportWithImages ? "checked" : ""} style="width:auto;" /> Kèm ảnh
                 </label>
-                <button class="btn-pill primary sm" id="cBtnExport" ${!canExport || app.busy ? "disabled" : ""}>Xuất tài liệu</button>
+                <button class="btn-pill primary sm" id="cBtnExport" ${!canExport || canvasBusy ? "disabled" : ""}>Xuất tài liệu</button>
               </div>
             </div>
             ${files ? `
@@ -1866,49 +2132,41 @@
         }, "Đã duyệt cuối thành công");
       });
       on("cBtnGenImages", async () => {
-        if (app.busy) return;
-        app.busy = true;
-        renderCanvas();
+        if (isActiveBusy()) return;
         try {
-          toast("Đang tạo ảnh minh họa cho từng cảnh...");
           const res = await api(`/api/runs/${encodeURIComponent(snap.runId)}/generate-images`, {
             method: "POST",
-            body: JSON.stringify({ mode: snap.mode }),
+            body: JSON.stringify({ mode: snap.mode, background: true }),
           });
+          if (res.accepted && res.job) {
+            registerAcceptedJob(res.job);
+            toast("Đã đẩy tạo ảnh minh họa vào chạy ngầm — ảnh sẽ tự hiện khi xong.");
+            return;
+          }
           await reloadActive();
           const visuals = res.visuals || [];
           const okCount = visuals.filter((v) => !v.error && v.filePath).length;
-          if (visuals.length > 0 && okCount === 0) {
-            toast(`Không tạo được ảnh nào (0/${visuals.length}). Xem chi tiết lỗi ở từng cảnh.`, "err");
-          } else if (okCount < visuals.length) {
-            toast(`Tạo được ${okCount}/${visuals.length} ảnh minh họa (một số cảnh bị lỗi).`, "err");
-          } else {
-            toast(`Đã tạo xong ${okCount}/${visuals.length} ảnh minh họa`);
-          }
+          toast(`Đã tạo xong ${okCount}/${visuals.length} ảnh minh họa`);
         } catch (e) {
           toast(e.message, "err");
-        } finally {
-          app.busy = false;
-          renderCanvas();
         }
       });
       on("cBtnExport", async () => {
-        if (app.busy) return;
-        app.busy = true;
-        renderCanvas();
+        if (isActiveBusy()) return;
         try {
-          toast("Đang xuất 4 tài liệu bàn giao...");
-          await api(`/api/runs/${encodeURIComponent(snap.runId)}/export`, {
+          const res = await api(`/api/runs/${encodeURIComponent(snap.runId)}/export`, {
             method: "POST",
-            body: JSON.stringify({ withImages: app.exportWithImages, mode: snap.mode }),
+            body: JSON.stringify({ withImages: app.exportWithImages, mode: snap.mode, background: true }),
           });
+          if (res.accepted && res.job) {
+            registerAcceptedJob(res.job);
+            toast("Đang xuất 4 tài liệu bàn giao ở chế độ chạy ngầm...");
+            return;
+          }
           await reloadActive();
           toast("Đã xuất đủ 4 file bàn giao");
         } catch (e) {
           toast(e.message, "err");
-        } finally {
-          app.busy = false;
-          renderCanvas();
         }
       });
       on("cBtnCopy", async () => {
@@ -1923,12 +2181,20 @@
     }
 
     async function doRunAction(url, body, okMsg) {
-      if (app.busy) return;
+      if (isActiveBusy()) return;
       const targetConvId = app.activeConvId;
+      const isSyncOnly = url.endsWith("/approve-final");
+      const payloadBody = isSyncOnly ? body : { ...body, background: true };
       app.busy = true;
       renderAll();
       try {
-        await api(url, { method: "POST", body: JSON.stringify(body) });
+        const res = await api(url, { method: "POST", body: JSON.stringify(payloadBody) });
+        if (res.accepted && res.job) {
+          app.busy = false;
+          registerAcceptedJob(res.job);
+          toast("Đã chạy ngầm — kết quả sẽ tự động gửi lên khi hoàn tất.");
+          return;
+        }
         if (app.activeConvId === targetConvId) {
           await reloadActive();
         }
@@ -1960,22 +2226,31 @@
     async function sendMessage() {
       const inp = $("composerInput");
       const content = inp.value.trim();
-      if (!content || app.busy) return;
+      if (!content || isActiveBusy()) return;
       inp.value = "";
       inp.style.height = "auto";
       app.busy = true;
-      renderChat();
+      let cid = null;
       try {
-        const cid = await ensureConv();
+        cid = await ensureConv();
+        app.pendingUserMessages.set(cid, content);
+        renderChat();
         const data = await api(`/api/conversations/${encodeURIComponent(cid)}/messages`, {
           method: "POST",
-          body: JSON.stringify({ content, mode: app.mode }),
+          body: JSON.stringify({ content, mode: app.mode, background: true }),
         });
+        if (data.accepted && data.job) {
+          app.busy = false;
+          registerAcceptedJob(data.job);
+          return;
+        }
+        app.pendingUserMessages.delete(cid);
         if (app.activeConvId === cid) {
           applyPayload(data);
         }
         await loadConversations();
       } catch (e) {
+        if (cid) app.pendingUserMessages.delete(cid);
         inp.value = content;
         toast(e.message, "err");
       } finally {
@@ -1985,7 +2260,7 @@
     }
 
     async function startRunInConv(brief) {
-      if (app.busy) return;
+      if (isActiveBusy()) return;
       app.busy = true;
       renderAll();
       try {
@@ -1996,8 +2271,15 @@
             brief,
             mode: app.mode,
             allowMockSearchFallback: app.fallbackSearch,
+            background: true,
           }),
         });
+        if (data.accepted && data.job) {
+          app.busy = false;
+          registerAcceptedJob(data.job);
+          toast("Đã khởi chạy ngầm — dàn ý sẽ tự hiển thị ngay khi hoàn tất.");
+          return;
+        }
         if (app.activeConvId === cid) {
           applyPayload(data);
           setCanvasOpen(true);
@@ -2217,6 +2499,7 @@
         applyMode(app.mode);
         await loadSettings();
         await loadConversations();
+        await syncBackgroundJobs(true);
         renderAll();
       } catch (e) {
         toast(e.message || "Không thể tải dữ liệu khởi tạo.", "err");
