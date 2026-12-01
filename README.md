@@ -1,6 +1,8 @@
 # YouTube Script Harness — Trợ lý kịch bản YouTube tiếng Việt có kiểm chứng
 
-Hệ thống CLI local xây dựng theo kiến trúc **Agent Harness** cho quy trình sáng tạo kịch bản YouTube giáo dục tiếng Việt có kiểm chứng bằng chứng, chống trùng lặp kịch bản cũ, và sinh hình ảnh minh họa từng cảnh.
+> 📘 **Người dùng mới?** Xem ngay **[Hướng dẫn sử dụng chi tiết (`HUONG-DAN-SU-DUNG.md`)](HUONG-DAN-SU-DUNG.md)** — hướng dẫn trọn bộ cả **3 cách chạy**: **Local Web Studio** (`npm run web`), **CLI**, và **DeepSeek Harness Desktop Plugin (`dsh-plugin/`)**.
+
+Hệ thống local xây dựng theo kiến trúc **Agent Harness** cho quy trình sáng tạo kịch bản YouTube giáo dục tiếng Việt có kiểm chứng bằng chứng, chống trùng lặp kịch bản cũ, và sinh hình ảnh minh họa từng cảnh.
 
 ## Kiến trúc công nghệ (Live & Mock)
 
