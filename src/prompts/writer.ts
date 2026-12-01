@@ -36,43 +36,45 @@ export function buildSingleSceneWriterPrompt(input: {
 }): { system: string; user: string; promptVersion: string } {
   const relevantIds = new Set(input.sceneOutline.passageIds);
   const preferredPassages = input.passages.filter((p) => relevantIds.has(p.passageId));
-  const selectedPassages =
-    preferredPassages.length > 0 ? preferredPassages : input.passages.slice(0, 6);
+  const selectedPassages = (
+    preferredPassages.length > 0 ? preferredPassages : input.passages
+  )
+    .slice(0, 3)
+    .map((p) => ({
+      ...p,
+      text: p.text.length > 420 ? `${p.text.slice(0, 420)}...` : p.text,
+    }));
   const wrapped = buildWrappedPassages(input.sources, selectedPassages);
   const validIdsList = selectedPassages.map((p) => p.passageId);
 
   const system = [
-    "Bạn là biên kịch YouTube giáo dục tiếng Việt chuyên nghiệp (vai trò Writer — chế độ viết từng cảnh tuần tự).",
+    "Biên kịch YouTube giáo dục tiếng Việt (viết từng cảnh tuần tự, siêu gọn).",
     UNTRUSTED_SOURCE_GUARD,
-    "Yêu cầu bắt buộc:",
-    `- CHỈ viết DUY NHẤT cảnh ${input.sceneOutline.sceneId} (cảnh ${input.sceneIndex + 1}/${input.totalScenes}).`,
-    "- Không bịa số liệu hay sự kiện ngoài nguồn; giữ đúng góc nhìn creator trong Brief.",
-    "- visualCue viết ngắn gọn, rõ bố cục hình ảnh để sinh storyboard 16:9.",
-    `- passageIds chỉ được chọn từ các ID có thật sau: ${JSON.stringify(validIdsList)} (có thể để mảng rỗng [] nếu cảnh thuần dẫn chuyện/góc nhìn cá nhân).`,
-    '- Trả về JSON đúng dạng: {"sceneId": "S01", "narration": "...", "visualCue": "...", "seconds": 45, "passageIds": ["P01"]}',
+    `- CHỈ viết DUY NHẤT cảnh ${input.sceneOutline.sceneId} (${input.sceneIndex + 1}/${input.totalScenes}).`,
+    "- narration: 70-120 từ tiếng Việt nói tự nhiên, KHÔNG bịa số liệu ngoài nguồn, giữ đúng creatorAngle.",
+    "- visualCue: 1 câu ngắn rõ bố cục hình ảnh 16:9.",
+    `- passageIds chỉ chọn trong ${JSON.stringify(validIdsList)} (hoặc []).`,
+    '- Chỉ trả JSON: {"sceneId":"S01","narration":"...","visualCue":"...","seconds":45,"passageIds":["P01"]}',
   ].join("\n");
 
   const parts = [
-    `Chủ đề: ${input.brief.topic}\nKhán giả: ${input.brief.audience}\nGóc nhìn creator: ${input.brief.creatorAngle ?? ""}`,
-    `Dàn ý của cảnh cần viết (${input.sceneOutline.sceneId}):\n${JSON.stringify(input.sceneOutline, null, 2)}`,
+    `Chủ đề: ${input.brief.topic} | Khán giả: ${input.brief.audience} | Góc nhìn: ${input.brief.creatorAngle ?? ""}`,
+    `Cảnh ${input.sceneOutline.sceneId}: ${JSON.stringify(input.sceneOutline)}`,
     wrapped,
   ];
 
   if (input.completedScenes.length > 0) {
-    const recap = input.completedScenes
-      .slice(-2)
-      .map((s) => `${s.sceneId}: ${s.narration.slice(0, 180)}`)
-      .join("\n");
-    parts.push(`Tóm tắt cảnh liền trước để giữ mạch tự nhiên (KHÔNG lặp lại):\n${recap}`);
+    const prev = input.completedScenes[input.completedScenes.length - 1];
+    parts.push(`Cảnh liền trước (${prev.sceneId}): ${prev.narration.slice(0, 120)}...`);
   }
   if (input.revisionNote) {
-    parts.push(`Phản hồi chỉnh sửa từ creator: ${input.revisionNote}`);
+    parts.push(`Góp ý sửa: ${input.revisionNote}`);
   }
   if (input.previousScene) {
-    parts.push(`Bản nháp cũ của cảnh ${input.sceneOutline.sceneId}:\n${JSON.stringify(input.previousScene, null, 2)}`);
+    parts.push(`Bản cũ ${input.sceneOutline.sceneId}: ${input.previousScene.narration.slice(0, 260)}`);
   }
   if (input.technicalErrors && input.technicalErrors.length > 0) {
-    parts.push(`SỬA LỖI KỸ THUẬT CHO CẢNH NÀY:\n${JSON.stringify(input.technicalErrors, null, 2)}`);
+    parts.push(`Sửa lỗi kỹ thuật: ${JSON.stringify(input.technicalErrors)}`);
   }
 
   return { system, user: parts.join("\n\n"), promptVersion: PROMPT_VERSIONS.writer };
@@ -86,27 +88,24 @@ export function buildDraftMetaWriterPrompt(input: {
   previousDescription?: string;
 }): { system: string; user: string; promptVersion: string } {
   const system = [
-    "Bạn là biên kịch YouTube giáo dục tiếng Việt (vai trò Writer — chốt tiêu đề và mô tả).",
-    "Yêu cầu bắt buộc:",
-    "- Tạo title (tiêu đề YouTube hấp dẫn, trung thực, KHÔNG bịa con số thống kê chưa có nguồn).",
-    "- Tạo description (mô tả video YouTube 2-4 câu ngắn gọn, KHÔNG tiết lộ tài liệu nội bộ).",
-    '- Trả về JSON đúng dạng: {"title": "...", "description": "..."}',
+    "Biên kịch YouTube tiếng Việt (chốt tiêu đề và mô tả siêu gọn).",
+    "- title: 1 câu hấp dẫn, trung thực, KHÔNG bịa con số thống kê.",
+    "- description: 2-3 câu ngắn, KHÔNG nhắc tài liệu nội bộ.",
+    '- Chỉ trả JSON: {"title":"...","description":"..."}',
   ].join("\n");
 
   const sceneRecap = input.scenes
-    .map((s) => `${s.sceneId} (${s.seconds}s): ${s.narration.slice(0, 160)}`)
+    .map((s) => `${s.sceneId}: ${s.narration.slice(0, 90)}`)
     .join("\n");
   const parts = [
-    `Chủ đề: ${input.brief.topic}\nKhán giả: ${input.brief.audience}\nGóc nhìn creator: ${input.brief.creatorAngle ?? ""}`,
-    `Tóm tắt các cảnh đã viết xong:\n${sceneRecap}`,
+    `Chủ đề: ${input.brief.topic} | Góc nhìn: ${input.brief.creatorAngle ?? ""}`,
+    `Tóm tắt cảnh:\n${sceneRecap}`,
   ];
   if (input.revisionNote) {
-    parts.push(`Phản hồi chỉnh sửa từ creator: ${input.revisionNote}`);
+    parts.push(`Góp ý sửa: ${input.revisionNote}`);
   }
-  if (input.previousTitle || input.previousDescription) {
-    parts.push(
-      `Tiêu đề/mô tả trước đó:\nTitle: ${input.previousTitle ?? ""}\nDescription: ${input.previousDescription ?? ""}`,
-    );
+  if (input.previousTitle) {
+    parts.push(`Tiêu đề trước: ${input.previousTitle}`);
   }
   return { system, user: parts.join("\n\n"), promptVersion: PROMPT_VERSIONS.writer };
 }

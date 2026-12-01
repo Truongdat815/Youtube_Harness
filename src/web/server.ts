@@ -8,7 +8,9 @@ import {
   createModelAdapter,
   type ModelAdapter,
   type ModelProgressEvent,
+  type TaskItemProgress,
 } from "../adapters/model.ts";
+import { TaskCheckpointStore } from "../adapters/task-checkpoint.ts";
 import { MockSearchAdapter, createSearchAdapter } from "../adapters/search.ts";
 import { DeepSeekBriefChatSession, sanitizeChatBriefPatch } from "../chat-brief.ts";
 import { assertLiveEnvReady, loadConfig, loadDotEnvFile } from "../config.ts";
@@ -65,9 +67,11 @@ export interface BackgroundJob {
   stage: string;
   stepIndex?: number;
   totalSteps?: number;
+  tasks?: TaskItemProgress[];
   partialScenes?: DraftScene[];
   partialTitle?: string;
   partialDescription?: string;
+  partialClaimsCount?: number;
   status: "running" | "done" | "error";
   startedAt: string;
   updatedAt: string;
@@ -363,6 +367,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
   const envFilePath = options.envFilePath ?? path.resolve(baseDir, ".env");
   const store = new RunStore(runsDir);
   const convStore = new WebConversationStore(runsDir);
+  const checkpointStore = new TaskCheckpointStore(runsDir);
   const legacyChatSessions = new Map<string, DeepSeekBriefChatSession>();
   const jobs = new Map<string, BackgroundJob>();
   let jobSeq = 0;
@@ -432,6 +437,9 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       job.stage = ev.stage;
       job.stepIndex = ev.stepIndex;
       job.totalSteps = ev.totalSteps;
+      if (ev.tasks) {
+        job.tasks = ev.tasks;
+      }
       if (ev.completedScene) {
         const list = job.partialScenes ?? [];
         const existingIdx = list.findIndex((s) => s.sceneId === ev.completedScene?.sceneId);
@@ -444,6 +452,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       }
       if (ev.partialTitle) job.partialTitle = ev.partialTitle;
       if (ev.partialDescription) job.partialDescription = ev.partialDescription;
+      if (typeof ev.partialClaimsCount === "number") job.partialClaimsCount = ev.partialClaimsCount;
       job.updatedAt = new Date().toISOString();
     };
 
@@ -460,6 +469,9 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           },
           attachModel: (model: ModelAdapter) => {
             model.setProgressListener?.(handleModelProgress);
+            if (job.runId) {
+              model.setCheckpointContext?.(checkpointStore, job.runId);
+            }
           },
         });
         const doneAt = new Date().toISOString();
@@ -523,19 +535,21 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     let snapshot: RunSnapshot | null = null;
     let historyText = "";
     let exportedFiles: Record<string, string> | null = null;
+    let checkpoint = null;
     if (conv.runId) {
       try {
         if (store.exists(conv.runId)) {
           snapshot = store.load(conv.runId);
           historyText = formatRunVersionHistory(snapshot);
           exportedFiles = readExportedFilesIfPresent(getRunOutputDir(outputBaseDir, conv.runId));
+          checkpoint = checkpointStore.load(conv.runId);
         }
       } catch {
         // Corrupt run snapshot must not brick the conversation view
         snapshot = null;
       }
     }
-    return { conversation: conv, snapshot, historyText, exportedFiles };
+    return { conversation: conv, snapshot, historyText, exportedFiles, checkpoint };
   };
 
   const syncConversationForRun = async (runId: string, snapshot: RunSnapshot) => {

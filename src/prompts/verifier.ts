@@ -9,6 +9,32 @@ import type {
 import { PROMPT_VERSIONS } from "../constants.ts";
 import { UNTRUSTED_SOURCE_GUARD, wrapUntrustedPassages } from "./guard.ts";
 
+function selectTopPassagesForText(
+  text: string,
+  passages: Passage[],
+  citedIds: string[] = [],
+  maxCount = 4,
+): Passage[] {
+  if (passages.length <= maxCount) return passages;
+  const citedSet = new Set(citedIds);
+  const words = new Set(
+    text
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length >= 3),
+  );
+  const scored = passages.map((p, idx) => {
+    let score = citedSet.has(p.passageId) ? 100 : 0;
+    const pLower = p.text.toLowerCase();
+    for (const w of words) {
+      if (pLower.includes(w)) score += 1;
+    }
+    return { p, score, idx };
+  });
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  return scored.slice(0, maxCount).map((x) => x.p);
+}
+
 export function buildSingleScopeVerifierPrompt(input: {
   brief: CreatorBrief;
   scope: "meta" | "scene";
@@ -20,8 +46,21 @@ export function buildSingleScopeVerifierPrompt(input: {
   previousErrors?: TechnicalError[];
 }): { system: string; user: string; promptVersion: string } {
   const sourceVisibility = new Map(input.sources.map((s) => [s.sourceId, s.visibility]));
+  const focusText =
+    input.scope === "meta"
+      ? `${input.title ?? ""} ${input.description ?? ""}`
+      : (input.scene?.narration ?? "");
+  const chosenPassages = selectTopPassagesForText(
+    focusText,
+    input.passages,
+    input.scope === "scene" ? input.scene?.passageIds : [],
+    4,
+  ).map((p) => ({
+    ...p,
+    text: p.text.length > 460 ? `${p.text.slice(0, 460)}...` : p.text,
+  }));
   const wrapped = wrapUntrustedPassages(
-    input.passages.map((p) => ({
+    chosenPassages.map((p) => ({
       ...p,
       visibility: sourceVisibility.get(p.sourceId) ?? "public",
     })),
@@ -33,18 +72,14 @@ export function buildSingleScopeVerifierPrompt(input: {
       : `- CHỈ kiểm chứng cảnh ${input.scene?.sceneId ?? "S01"}; location BẮT BUỘC là 'scenes.${input.scene?.sceneId ?? "S01"}.narration'.`;
 
   const system = [
-    "Bạn là biên tập viên kiểm chứng sự thật nghiêm ngặt cho kịch bản YouTube (vai trò Verifier — kiểm chứng tuần tự từng phần).",
+    "Verifier kiểm chứng sự thật siêu gọn cho từng phần kịch bản YouTube.",
     UNTRUSTED_SOURCE_GUARD,
-    "NHIỆM VỤ 1 - TRÍCH XUẤT PHÁT BIỂU:",
     locationRule,
-    "- Trích NGUYÊN VĂN (copy chính xác từng chữ từ văn bản nguồn của bản nháp) các câu/cụm câu sự thật có thể kiểm chứng (số liệu, cơ chế khoa học, sự kiện).",
-    "- Quan điểm/trải nghiệm cá nhân của creator từ brief -> kind = 'creator_view', kèm briefAttribution (ngắn, bỏ trường này nếu kind = 'fact', KHÔNG đặt null).",
-    "- Nếu không có phát biểu nào đáng kiểm chứng trong phần này -> trả về {\"claims\": [], \"evidenceLinks\": []}.",
-    "NHIỆM VỤ 2 - ĐỐI CHIẾU BẰNG CHỨNG:",
-    "- Chỉ đánh verdict = 'supports' khi đoạn nguồn hỗ trợ ĐÚNG phạm vi, con số và điều kiện.",
-    "- Chung chung/thiếu con số -> 'partial'; trái ngược -> 'conflicts'; chỉ cùng chủ đề -> 'unrelated' (chỉ ghi khi dễ nhầm).",
-    "- Chỉ dùng passageId có thật trong <UNTRUSTED_SOURCE_PASSAGES>, không lặp cặp (claimId, passageId). Rationale tối đa 10 từ.",
-    'Trả về JSON đúng dạng: {"claims": [{"claimId": "C01", "location": "...", "text": "...", "kind": "fact"}], "evidenceLinks": [{"claimId": "C01", "passageId": "P01", "verdict": "supports", "rationale": "..."}]}',
+    "- Trích tối đa 1-3 phát biểu sự thật/số liệu quan trọng nhất — COPY NGUYÊN VĂN chính xác từng chữ từ văn bản trên.",
+    "- Quan điểm cá nhân creator -> kind='creator_view' kèm briefAttribution (ngắn; bỏ nếu kind='fact', không đặt null).",
+    "- verdict: 'supports' (khớp đúng số liệu/cơ chế), 'partial' (chung chung), 'conflicts' (trái ngược), 'unrelated' (bỏ qua nếu không cần).",
+    "- Chỉ dùng passageId có thật trong nguồn; rationale ≤ 8 từ. Không có phát biểu -> {\"claims\":[],\"evidenceLinks\":[]}.",
+    '- Chỉ trả JSON: {"claims":[{"claimId":"C01","location":"...","text":"...","kind":"fact"}],"evidenceLinks":[{"claimId":"C01","passageId":"P01","verdict":"supports","rationale":"..."}]}',
   ].join("\n");
 
   const targetPayload =
@@ -53,15 +88,13 @@ export function buildSingleScopeVerifierPrompt(input: {
       : { sceneId: input.scene?.sceneId ?? "", narration: input.scene?.narration ?? "" };
 
   const parts = [
-    `Góc nhìn creator:\n${JSON.stringify({ creatorAngle: input.brief.creatorAngle, creatorExperiences: input.brief.creatorExperiences })}`,
-    `Phần nội dung cần kiểm chứng:\n${JSON.stringify(targetPayload)}`,
+    `creatorAngle: ${input.brief.creatorAngle ?? ""}`,
+    `Nội dung: ${JSON.stringify(targetPayload)}`,
     wrapped,
   ];
 
   if (input.previousErrors && input.previousErrors.length > 0) {
-    parts.push(
-      `SỬA LỖI LẦN TRƯỚC — COPY NGUYÊN VĂN CHÍNH XÁC TỪNG TỪ TỪ PHẦN NỘI DUNG TRÊN, KHÔNG DIỄN GIẢI LẠI, CHỈ DÙNG passageId CÓ THẬT:\n${JSON.stringify(input.previousErrors, null, 2)}`,
-    );
+    parts.push(`Sửa lỗi trước (copy nguyên văn từng chữ, dùng passageId có thật): ${JSON.stringify(input.previousErrors)}`);
   }
 
   return { system, user: parts.join("\n\n"), promptVersion: PROMPT_VERSIONS.verifier };

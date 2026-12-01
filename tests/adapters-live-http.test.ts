@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DeepSeekModelAdapter } from "../src/adapters/model.ts";
+import { TaskCheckpointStore } from "../src/adapters/task-checkpoint.ts";
 import {
   extractAndSanitizeSvg,
   GeminiImageAdapter,
@@ -330,6 +331,141 @@ test("DeepSeekModelAdapter splits multi-scene writer & verifier into sequential 
   assert.equal(verifierCalls, 3);
   assert.deepEqual(verified.claims.map((c) => c.claimId), ["C01", "C02", "C03"]);
   assert.deepEqual(verified.evidenceLinks.map((l) => l.claimId), ["C01", "C02", "C03"]);
+});
+
+test("DeepSeekModelAdapter persists completed scenes in TaskCheckpointStore, skips completed tasks on retry, and auto-retries unfinished tasks", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "yt-ckpt-"));
+  const ckptStore = new TaskCheckpointStore(tmpDir);
+  const runId = "run-20261202000001-ckpt01";
+
+  let s01Calls = 0;
+  let s02Calls = 0;
+  let failS02UntilCall = 5; // Fails all 4 attempts in run 1, then succeeds on attempt 1 of run 2
+
+  const fakeFetch: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as {
+      messages: Array<{ content: string }>;
+    };
+    const txt = body.messages.map((m) => m.content).join("\n");
+    if (txt.includes("CHỈ viết DUY NHẤT cảnh S01")) {
+      s01Calls += 1;
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: JSON.stringify({
+                  sceneId: "S01",
+                  narration: "Lời thoại S01 đã hoàn tất và được lưu cứng.",
+                  visualCue: "Bầu trời xanh",
+                  seconds: 40,
+                  passageIds: ["P01"],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (txt.includes("CHỈ viết DUY NHẤT cảnh S02")) {
+      s02Calls += 1;
+      if (s02Calls < failS02UntilCall) {
+        return new Response("temporary gateway timeout", { status: 504 });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: JSON.stringify({
+                  sceneId: "S02",
+                  narration: "Lời thoại S02 thành công sau khi tự động tiếp tục.",
+                  visualCue: "Ánh sáng tán xạ",
+                  seconds: 45,
+                  passageIds: ["P01"],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                title: "Vì sao bầu trời có màu xanh?",
+                description: "Mô tả ngắn gọn.",
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  };
+
+  const writerInput = {
+    brief: TEST_BRIEF,
+    outline: {
+      version: 1,
+      estimatedMinutes: 4,
+      scenes: [
+        { sceneId: "S01", purpose: "Mở đầu", keyPoints: ["A"], seconds: 40, passageIds: ["P01"] },
+        { sceneId: "S02", purpose: "Giải thích", keyPoints: ["B"], seconds: 45, passageIds: ["P01"] },
+      ],
+    },
+    sources: [{ sourceId: "S1", title: "Nguồn", originId: "o1", visibility: "public" }],
+    passages: [{ passageId: "P01", sourceId: "S1", text: "Ánh sáng xanh tán xạ mạnh." }],
+    nextVersion: 1,
+  };
+
+  // Run 1: S01 succeeds & saves checkpoint; S02 auto-retries 4 times then stops cleanly
+  const adapter1 = new DeepSeekModelAdapter(
+    {
+      modelApiKey: "ds-key",
+      modelName: "deepseek/deepseek-v4.1-flash-1017-free",
+      modelBaseUrl: "https://api.tokenrouter.com/v1",
+      modelTimeoutMs: 5000,
+    },
+    fakeFetch,
+    undefined,
+    { retryBaseDelayMs: 0 },
+  );
+  adapter1.setCheckpointContext(ckptStore, runId);
+  await assert.rejects(() => adapter1.generate("writer", writerInput), /HTTP 504/);
+  assert.equal(s01Calls, 1);
+  assert.equal(s02Calls, 4);
+  assert.ok(ckptStore.load(runId).writer?.scenes["S01"]);
+
+  // Run 2: Resumes from checkpoint -> S01 is SKIPPED (0 extra calls!), finishes S02 + meta cleanly!
+  const adapter2 = new DeepSeekModelAdapter(
+    {
+      modelApiKey: "ds-key",
+      modelName: "deepseek/deepseek-v4.1-flash-1017-free",
+      modelBaseUrl: "https://api.tokenrouter.com/v1",
+      modelTimeoutMs: 5000,
+    },
+    fakeFetch,
+    undefined,
+    { retryBaseDelayMs: 0 },
+  );
+  adapter2.setCheckpointContext(ckptStore, runId);
+  const draft = (await adapter2.generate("writer", writerInput)) as {
+    title: string;
+    scenes: Array<{ sceneId: string }>;
+  };
+  assert.equal(s01Calls, 1, "S01 must NEVER be regenerated once checkpointed");
+  assert.equal(s02Calls, 5);
+  assert.deepEqual(draft.scenes.map((s) => s.sceneId), ["S01", "S02"]);
+  assert.equal(ckptStore.load(runId).writer, undefined, "Writer checkpoint cleared after full completion");
 });
 
 test("DeepSeekModelAdapter throws clear error on HTTP 429 and timeout", async () => {

@@ -16,7 +16,7 @@ import { BRIEF_ANGLE_QUESTIONS } from "../constants.ts";
 import { buildBriefQuestionPrompt } from "../prompts/brief.ts";
 import { buildChatBriefPrompt, type ChatTurnMessage } from "../prompts/chat.ts";
 import { extractJsonFromModelText } from "../prompts/guard.ts";
-import { redactSecret } from "../utils/text.ts";
+import { redactSecret, sha256Short } from "../utils/text.ts";
 import { buildOutlinePrompt } from "../prompts/outline.ts";
 import { buildSingleScopeVerifierPrompt, buildVerifierPrompt } from "../prompts/verifier.ts";
 import {
@@ -24,16 +24,28 @@ import {
   buildSingleSceneWriterPrompt,
   buildWriterPrompt,
 } from "../prompts/writer.ts";
+import type { TaskCheckpointStore } from "./task-checkpoint.ts";
+
+export interface TaskItemProgress {
+  id: string;
+  label: string;
+  status: "pending" | "running" | "retrying" | "done" | "failed";
+  attempt?: number;
+  maxAttempts?: number;
+  skippedCached?: boolean;
+}
 
 export interface ModelProgressEvent {
   role: ModelRole;
   stepIndex: number;
   totalSteps: number;
   stage: string;
+  tasks?: TaskItemProgress[];
   completedScene?: DraftScene;
   partialTitle?: string;
   partialDescription?: string;
   completedScope?: string;
+  partialClaimsCount?: number;
 }
 
 export type ModelProgressListener = (event: ModelProgressEvent) => void;
@@ -43,6 +55,7 @@ export interface ModelAdapter {
   readonly modelName: string;
   generate(role: ModelRole, input: Record<string, unknown>): Promise<unknown>;
   setProgressListener?(listener?: ModelProgressListener): void;
+  setCheckpointContext?(store?: TaskCheckpointStore, runId?: string): void;
 }
 
 export interface MockModelOptions {
@@ -527,6 +540,8 @@ function computeInitialMaxTokens(modelName: string, role: ModelRole): number {
   return Math.max(base, 4096);
 }
 
+const MAX_MICROTASK_ATTEMPTS = 4;
+
 export class DeepSeekModelAdapter implements ModelAdapter {
   readonly providerName = "deepseek";
   readonly modelName: string;
@@ -534,12 +549,16 @@ export class DeepSeekModelAdapter implements ModelAdapter {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly retryBaseDelayMs: number;
   private progressListener?: ModelProgressListener;
+  private checkpointStore?: TaskCheckpointStore;
+  private checkpointRunId?: string;
 
   constructor(
     config: Pick<HarnessConfig, "modelApiKey" | "modelName" | "modelBaseUrl" | "modelTimeoutMs">,
     fetchImpl: typeof fetch = fetch,
     progressListener?: ModelProgressListener,
+    options: { retryBaseDelayMs?: number } = {},
   ) {
     this.apiKey = config.modelApiKey;
     this.modelName = config.modelName;
@@ -553,10 +572,27 @@ export class DeepSeekModelAdapter implements ModelAdapter {
         : 180_000;
     this.fetchImpl = fetchImpl;
     this.progressListener = progressListener;
+    this.retryBaseDelayMs = options.retryBaseDelayMs ?? 1500;
   }
 
   setProgressListener(listener?: ModelProgressListener): void {
     this.progressListener = listener;
+  }
+
+  setCheckpointContext(store?: TaskCheckpointStore, runId?: string): void {
+    this.checkpointStore = store;
+    this.checkpointRunId = runId;
+  }
+
+  private async sleepBackoff(attempt: number): Promise<void> {
+    if (this.retryBaseDelayMs <= 0) return;
+    const delay = Math.min(this.retryBaseDelayMs * Math.pow(2, attempt - 1), 8000);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+
+  private isNonRetryableAuthError(err: unknown): boolean {
+    const status = (err as { httpStatus?: number })?.httpStatus;
+    return status === 401 || status === 403;
   }
 
   private emitProgress(event: ModelProgressEvent): void {
@@ -750,17 +786,73 @@ export class DeepSeekModelAdapter implements ModelAdapter {
 
     const validPassageIds = new Set(passages.map((p) => p.passageId));
     const prevSceneMap = new Map((previousDraft?.scenes ?? []).map((s) => [s.sceneId, s]));
-    const completedScenes: DraftScene[] = [];
     const totalSteps = outline.scenes.length + 1;
+    const writerSig = sha256Short(
+      `${outline.version}|${nextVersion}|${revisionNote ?? ""}|${outline.scenes.map((s) => s.sceneId).join(",")}`,
+      12,
+    );
+
+    const savedCkpt =
+      this.checkpointStore && this.checkpointRunId
+        ? this.checkpointStore.load(this.checkpointRunId).writer
+        : undefined;
+    const cachedScenes: Record<string, DraftScene> =
+      savedCkpt && savedCkpt.signature === writerSig ? { ...savedCkpt.scenes } : {};
+    let cachedMeta = savedCkpt && savedCkpt.signature === writerSig ? savedCkpt.meta : undefined;
+
+    // If technical repair loop flagged specific scenes, invalidate ONLY those broken scenes
+    if (technicalErrors.length > 0) {
+      for (const sc of outline.scenes) {
+        if (technicalErrors.some((e) => !e.location || e.location.includes(sc.sceneId))) {
+          delete cachedScenes[sc.sceneId];
+        }
+      }
+    }
+
+    const tasks: TaskItemProgress[] = [
+      ...outline.scenes.map((sc) => ({
+        id: `scene:${sc.sceneId}`,
+        label: `Viết Cảnh ${sc.sceneId}`,
+        status: (cachedScenes[sc.sceneId] ? "done" : "pending") as TaskItemProgress["status"],
+        skippedCached: Boolean(cachedScenes[sc.sceneId]),
+      })),
+      {
+        id: "meta",
+        label: "Chốt tiêu đề & mô tả",
+        status: (cachedMeta ? "done" : "pending") as TaskItemProgress["status"],
+        skippedCached: Boolean(cachedMeta),
+      },
+    ];
+
+    const completedScenes: DraftScene[] = [];
+    const prefersDisabledThinking = /deepseek.*v4|v4.*flash/i.test(this.modelName);
+    const sceneMaxTokens = prefersDisabledThinking ? 1024 : computeInitialMaxTokens(this.modelName, "ask_brief");
+    const metaMaxTokens = prefersDisabledThinking ? 512 : computeInitialMaxTokens(this.modelName, "ask_brief");
+
+    const doneCount = () => tasks.filter((t) => t.status === "done").length;
+
+    // Emit any previously saved scenes immediately so UI displays them right away
+    for (const sc of outline.scenes) {
+      if (cachedScenes[sc.sceneId]) {
+        this.emitProgress({
+          role: "writer",
+          stepIndex: doneCount(),
+          totalSteps,
+          stage: `Giữ lại Cảnh ${sc.sceneId} đã xong trước đó`,
+          tasks: tasks.map((t) => ({ ...t })),
+          completedScene: cachedScenes[sc.sceneId],
+        });
+      }
+    }
 
     for (let i = 0; i < outline.scenes.length; i += 1) {
       const scOutline = outline.scenes[i];
-      this.emitProgress({
-        role: "writer",
-        stepIndex: i + 1,
-        totalSteps,
-        stage: `Đang viết Cảnh ${scOutline.sceneId} (${i + 1}/${totalSteps})...`,
-      });
+      const taskItem = tasks[i];
+
+      if (cachedScenes[scOutline.sceneId]) {
+        completedScenes.push(cachedScenes[scOutline.sceneId]);
+        continue;
+      }
 
       const sceneErrors = technicalErrors.filter(
         (e) => !e.location || e.location.includes(scOutline.sceneId),
@@ -781,14 +873,28 @@ export class DeepSeekModelAdapter implements ModelAdapter {
 
       let parsedScene: DraftScene | null = null;
       let lastErr: unknown;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      for (let attempt = 1; attempt <= MAX_MICROTASK_ATTEMPTS; attempt += 1) {
+        taskItem.status = attempt === 1 ? "running" : "retrying";
+        taskItem.attempt = attempt;
+        taskItem.maxAttempts = MAX_MICROTASK_ATTEMPTS;
+        this.emitProgress({
+          role: "writer",
+          stepIndex: Math.min(totalSteps, doneCount() + 1),
+          totalSteps,
+          stage:
+            attempt === 1
+              ? `Đang viết Cảnh ${scOutline.sceneId} (${doneCount() + 1}/${totalSteps})...`
+              : `Tự động thử lại Cảnh ${scOutline.sceneId} (lần ${attempt}/${MAX_MICROTASK_ATTEMPTS})...`,
+          tasks: tasks.map((t) => ({ ...t })),
+        });
+
         try {
           const raw = (await this.requestChatJson(
             "writer",
             p.system,
             p.user,
             0.45,
-            computeInitialMaxTokens(this.modelName, "ask_brief"),
+            sceneMaxTokens,
           )) as Record<string, unknown>;
           const rawPids = Array.isArray(raw.passageIds)
             ? raw.passageIds.filter((x): x is string => typeof x === "string" && validPassageIds.has(x.trim()))
@@ -807,67 +913,119 @@ export class DeepSeekModelAdapter implements ModelAdapter {
           break;
         } catch (err) {
           lastErr = err;
+          if (this.isNonRetryableAuthError(err) || attempt >= MAX_MICROTASK_ATTEMPTS) {
+            break;
+          }
+          await this.sleepBackoff(attempt);
         }
       }
 
       if (!parsedScene) {
+        taskItem.status = "failed";
+        this.emitProgress({
+          role: "writer",
+          stepIndex: doneCount(),
+          totalSteps,
+          stage: `Cảnh ${scOutline.sceneId} chưa hoàn tất sau ${MAX_MICROTASK_ATTEMPTS} lần thử (các cảnh trước đã lưu an toàn)`,
+          tasks: tasks.map((t) => ({ ...t })),
+        });
         throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
       }
+
       completedScenes.push(parsedScene);
+      taskItem.status = "done";
+      if (this.checkpointStore && this.checkpointRunId) {
+        this.checkpointStore.saveWriterScene(this.checkpointRunId, writerSig, parsedScene);
+      }
       this.emitProgress({
         role: "writer",
-        stepIndex: i + 1,
+        stepIndex: doneCount(),
         totalSteps,
-        stage: `Đã xong Cảnh ${scOutline.sceneId} (${i + 1}/${totalSteps})`,
+        stage: `Đã xong Cảnh ${scOutline.sceneId} (${doneCount()}/${totalSteps})`,
+        tasks: tasks.map((t) => ({ ...t })),
         completedScene: parsedScene,
       });
+    }
+
+    const metaTask = tasks[tasks.length - 1];
+    if (!cachedMeta) {
+      const metaPrompt = buildDraftMetaWriterPrompt({
+        brief,
+        scenes: completedScenes,
+        revisionNote,
+        previousTitle: previousDraft?.title,
+        previousDescription: previousDraft?.description,
+      });
+      let lastMetaErr: unknown;
+      for (let attempt = 1; attempt <= MAX_MICROTASK_ATTEMPTS; attempt += 1) {
+        metaTask.status = attempt === 1 ? "running" : "retrying";
+        metaTask.attempt = attempt;
+        metaTask.maxAttempts = MAX_MICROTASK_ATTEMPTS;
+        this.emitProgress({
+          role: "writer",
+          stepIndex: totalSteps,
+          totalSteps,
+          stage:
+            attempt === 1
+              ? `Đang chốt tiêu đề & mô tả video (${totalSteps}/${totalSteps})...`
+              : `Tự động thử lại chốt tiêu đề & mô tả (lần ${attempt}/${MAX_MICROTASK_ATTEMPTS})...`,
+          tasks: tasks.map((t) => ({ ...t })),
+        });
+        try {
+          const rawMeta = (await this.requestChatJson(
+            "writer",
+            metaPrompt.system,
+            metaPrompt.user,
+            0.35,
+            metaMaxTokens,
+          )) as Record<string, unknown>;
+          const title =
+            typeof rawMeta.title === "string" && rawMeta.title.trim().length > 0
+              ? rawMeta.title.trim()
+              : brief.topic;
+          const description =
+            typeof rawMeta.description === "string" && rawMeta.description.trim().length > 0
+              ? rawMeta.description.trim()
+              : `Video giáo dục về chủ đề ${brief.topic}.`;
+          cachedMeta = { title, description };
+          break;
+        } catch (err) {
+          lastMetaErr = err;
+          if (this.isNonRetryableAuthError(err) || attempt >= MAX_MICROTASK_ATTEMPTS) {
+            break;
+          }
+          await this.sleepBackoff(attempt);
+        }
+      }
+      if (!cachedMeta) {
+        metaTask.status = "failed";
+        throw lastMetaErr instanceof Error ? lastMetaErr : new Error(String(lastMetaErr));
+      }
+      if (this.checkpointStore && this.checkpointRunId) {
+        this.checkpointStore.saveWriterMeta(this.checkpointRunId, writerSig, cachedMeta);
+      }
+    }
+
+    metaTask.status = "done";
+    if (this.checkpointStore && this.checkpointRunId) {
+      this.checkpointStore.clearWriter(this.checkpointRunId);
     }
 
     this.emitProgress({
       role: "writer",
       stepIndex: totalSteps,
       totalSteps,
-      stage: `Đang chốt tiêu đề & mô tả video (${totalSteps}/${totalSteps})...`,
-    });
-
-    const metaPrompt = buildDraftMetaWriterPrompt({
-      brief,
-      scenes: completedScenes,
-      revisionNote,
-      previousTitle: previousDraft?.title,
-      previousDescription: previousDraft?.description,
-    });
-    const rawMeta = (await this.requestChatJson(
-      "writer",
-      metaPrompt.system,
-      metaPrompt.user,
-      0.35,
-      computeInitialMaxTokens(this.modelName, "ask_brief"),
-    )) as Record<string, unknown>;
-
-    const title =
-      typeof rawMeta.title === "string" && rawMeta.title.trim().length > 0
-        ? rawMeta.title.trim()
-        : brief.topic;
-    const description =
-      typeof rawMeta.description === "string" && rawMeta.description.trim().length > 0
-        ? rawMeta.description.trim()
-        : `Video giáo dục về chủ đề ${brief.topic}.`;
-
-    this.emitProgress({
-      role: "writer",
-      stepIndex: totalSteps,
-      totalSteps,
       stage: `Đã viết xong toàn bộ ${completedScenes.length} cảnh!`,
-      partialTitle: title,
-      partialDescription: description,
+      tasks: tasks.map((t) => ({ ...t })),
+      partialTitle: cachedMeta.title,
+      partialDescription: cachedMeta.description,
     });
 
     return {
       version: nextVersion,
       outlineVersion: outline.version,
-      title,
-      description,
+      title: cachedMeta.title,
+      description: cachedMeta.description,
       scenes: completedScenes,
       revisionNote: revisionNote || undefined,
     };
@@ -881,29 +1039,78 @@ export class DeepSeekModelAdapter implements ModelAdapter {
     const previousErrors = (input.previousErrors as TechnicalError[] | undefined) ?? [];
 
     const totalSteps = draft.scenes.length + 1;
+    const verifierSig = sha256Short(
+      `${draft.version}|${passages.map((p) => p.passageId).join(",")}`,
+      12,
+    );
+    const savedCkpt =
+      this.checkpointStore && this.checkpointRunId
+        ? this.checkpointStore.load(this.checkpointRunId).verifier
+        : undefined;
+    const cachedScopes: Record<string, VerifierModelOutput> =
+      savedCkpt && savedCkpt.signature === verifierSig ? { ...savedCkpt.scopes } : {};
+
+    // If technical repair loop flagged specific scopes, re-verify ONLY those scopes
+    if (previousErrors.length > 0) {
+      if (previousErrors.some((e) => !e.location || e.location === "title" || e.location === "description")) {
+        delete cachedScopes["meta"];
+      }
+      for (const sc of draft.scenes) {
+        if (previousErrors.some((e) => !e.location || e.location.includes(sc.sceneId))) {
+          delete cachedScopes[sc.sceneId];
+        }
+      }
+    }
+
+    const tasks: TaskItemProgress[] = [
+      {
+        id: "verify:meta",
+        label: "Kiểm chứng tiêu đề & mô tả",
+        status: (cachedScopes["meta"] ? "done" : "pending") as TaskItemProgress["status"],
+        skippedCached: Boolean(cachedScopes["meta"]),
+      },
+      ...draft.scenes.map((sc) => ({
+        id: `verify:${sc.sceneId}`,
+        label: `Kiểm chứng Cảnh ${sc.sceneId}`,
+        status: (cachedScopes[sc.sceneId] ? "done" : "pending") as TaskItemProgress["status"],
+        skippedCached: Boolean(cachedScopes[sc.sceneId]),
+      })),
+    ];
+
+    const doneCount = () => tasks.filter((t) => t.status === "done").length;
+    const prefersDisabledThinking = /deepseek.*v4|v4.*flash/i.test(this.modelName);
+    const scopeMaxTokens = prefersDisabledThinking ? 1200 : computeInitialMaxTokens(this.modelName, "chat_brief");
+
     const mergedClaims: VerifierModelOutput["claims"] = [];
     const mergedLinks: VerifierModelOutput["evidenceLinks"] = [];
     const seenLinkKeys = new Set<string>();
     let claimCounter = 0;
 
-    const appendChunk = (chunkRaw: unknown) => {
+    const normalizeChunk = (chunkRaw: unknown): VerifierModelOutput => {
       const obj = (chunkRaw && typeof chunkRaw === "object" ? chunkRaw : {}) as {
-        claims?: Array<Record<string, unknown>>;
-        evidenceLinks?: Array<Record<string, unknown>>;
+        claims?: VerifierModelOutput["claims"];
+        evidenceLinks?: VerifierModelOutput["evidenceLinks"];
       };
+      return {
+        claims: Array.isArray(obj.claims) ? obj.claims : [],
+        evidenceLinks: Array.isArray(obj.evidenceLinks) ? obj.evidenceLinks : [],
+      };
+    };
+
+    const appendChunk = (chunk: VerifierModelOutput) => {
       const localIdMap = new Map<string, string>();
-      for (const rawClaim of obj.claims ?? []) {
+      for (const rawClaim of chunk.claims) {
         if (!rawClaim || typeof rawClaim !== "object") continue;
         const oldId = typeof rawClaim.claimId === "string" ? rawClaim.claimId : "";
         claimCounter += 1;
         const newId = `C${String(claimCounter).padStart(2, "0")}`;
         if (oldId) localIdMap.set(oldId, newId);
         mergedClaims.push({
-          ...(rawClaim as VerifierModelOutput["claims"][number]),
+          ...rawClaim,
           claimId: newId,
         });
       }
-      for (const rawLink of obj.evidenceLinks ?? []) {
+      for (const rawLink of chunk.evidenceLinks) {
         if (!rawLink || typeof rawLink !== "object") continue;
         const oldClaimId = typeof rawLink.claimId === "string" ? rawLink.claimId : "";
         const mappedClaimId = localIdMap.get(oldClaimId);
@@ -913,37 +1120,66 @@ export class DeepSeekModelAdapter implements ModelAdapter {
         if (seenLinkKeys.has(pairKey)) continue;
         seenLinkKeys.add(pairKey);
         mergedLinks.push({
-          ...(rawLink as VerifierModelOutput["evidenceLinks"][number]),
+          ...rawLink,
           claimId: mappedClaimId,
         });
       }
     };
 
-    const runScopeWithRetry = async (system: string, user: string) => {
+    const runScopeWithAutoRetry = async (
+      scopeKey: string,
+      taskItem: TaskItemProgress,
+      system: string,
+      user: string,
+    ): Promise<VerifierModelOutput> => {
+      if (cachedScopes[scopeKey]) {
+        return cachedScopes[scopeKey];
+      }
       let lastErr: unknown;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      for (let attempt = 1; attempt <= MAX_MICROTASK_ATTEMPTS; attempt += 1) {
+        taskItem.status = attempt === 1 ? "running" : "retrying";
+        taskItem.attempt = attempt;
+        taskItem.maxAttempts = MAX_MICROTASK_ATTEMPTS;
+        this.emitProgress({
+          role: "verifier",
+          stepIndex: Math.min(totalSteps, doneCount() + 1),
+          totalSteps,
+          stage:
+            attempt === 1
+              ? `Đang ${taskItem.label.toLowerCase()} (${doneCount() + 1}/${totalSteps})...`
+              : `Tự động thử lại ${taskItem.label.toLowerCase()} (lần ${attempt}/${MAX_MICROTASK_ATTEMPTS})...`,
+          tasks: tasks.map((t) => ({ ...t })),
+          partialClaimsCount: mergedClaims.length,
+        });
         try {
-          return await this.requestChatJson(
-            "verifier",
-            system,
-            user,
-            0.0,
-            computeInitialMaxTokens(this.modelName, "chat_brief"),
-          );
+          const raw = await this.requestChatJson("verifier", system, user, 0.0, scopeMaxTokens);
+          const normalized = normalizeChunk(raw);
+          taskItem.status = "done";
+          if (this.checkpointStore && this.checkpointRunId) {
+            this.checkpointStore.saveVerifierScope(this.checkpointRunId, verifierSig, scopeKey, normalized);
+          }
+          return normalized;
         } catch (err) {
           lastErr = err;
+          if (this.isNonRetryableAuthError(err) || attempt >= MAX_MICROTASK_ATTEMPTS) {
+            break;
+          }
+          await this.sleepBackoff(attempt);
         }
       }
+      taskItem.status = "failed";
+      this.emitProgress({
+        role: "verifier",
+        stepIndex: doneCount(),
+        totalSteps,
+        stage: `${taskItem.label} chưa hoàn tất sau ${MAX_MICROTASK_ATTEMPTS} lần thử (các phần trước đã lưu an toàn)`,
+        tasks: tasks.map((t) => ({ ...t })),
+        partialClaimsCount: mergedClaims.length,
+      });
       throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
     };
 
     // Step 1: verify title & description
-    this.emitProgress({
-      role: "verifier",
-      stepIndex: 1,
-      totalSteps,
-      stage: `Đang kiểm chứng tiêu đề & mô tả (1/${totalSteps})...`,
-    });
     const metaErrors = previousErrors.filter(
       (e) => !e.location || e.location === "title" || e.location === "description",
     );
@@ -956,18 +1192,21 @@ export class DeepSeekModelAdapter implements ModelAdapter {
       passages,
       previousErrors: metaErrors.length > 0 ? metaErrors : undefined,
     });
-    appendChunk(await runScopeWithRetry(metaPrompt.system, metaPrompt.user));
+    const metaChunk = await runScopeWithAutoRetry("meta", tasks[0], metaPrompt.system, metaPrompt.user);
+    appendChunk(metaChunk);
+    this.emitProgress({
+      role: "verifier",
+      stepIndex: doneCount(),
+      totalSteps,
+      stage: `Đã kiểm chứng tiêu đề & mô tả (${doneCount()}/${totalSteps})`,
+      tasks: tasks.map((t) => ({ ...t })),
+      completedScope: "meta",
+      partialClaimsCount: mergedClaims.length,
+    });
 
     // Steps 2..N+1: verify each scene sequentially
     for (let i = 0; i < draft.scenes.length; i += 1) {
       const sc = draft.scenes[i];
-      const stepIdx = i + 2;
-      this.emitProgress({
-        role: "verifier",
-        stepIndex: stepIdx,
-        totalSteps,
-        stage: `Đang kiểm chứng Cảnh ${sc.sceneId} (${stepIdx}/${totalSteps})...`,
-      });
       const scErrors = previousErrors.filter(
         (e) => !e.location || e.location.includes(sc.sceneId),
       );
@@ -979,14 +1218,21 @@ export class DeepSeekModelAdapter implements ModelAdapter {
         passages,
         previousErrors: scErrors.length > 0 ? scErrors : undefined,
       });
-      appendChunk(await runScopeWithRetry(scPrompt.system, scPrompt.user));
+      const scChunk = await runScopeWithAutoRetry(sc.sceneId, tasks[i + 1], scPrompt.system, scPrompt.user);
+      appendChunk(scChunk);
       this.emitProgress({
         role: "verifier",
-        stepIndex: stepIdx,
+        stepIndex: doneCount(),
         totalSteps,
-        stage: `Đã kiểm chứng xong Cảnh ${sc.sceneId} (${stepIdx}/${totalSteps})`,
+        stage: `Đã kiểm chứng xong Cảnh ${sc.sceneId} (${doneCount()}/${totalSteps})`,
+        tasks: tasks.map((t) => ({ ...t })),
         completedScope: sc.sceneId,
+        partialClaimsCount: mergedClaims.length,
       });
+    }
+
+    if (this.checkpointStore && this.checkpointRunId) {
+      this.checkpointStore.clearVerifier(this.checkpointRunId);
     }
 
     return {
