@@ -1,0 +1,170 @@
+{
+  "project": "YouTube Script Harness",
+  "specVersion": "1.0.0",
+  "updatedAt": "2026-12-01",
+  "verifyAllCommand": "npm run typecheck && npm test && npm run doctor && npm --prefix dsh-plugin test",
+  "features": [
+    {
+      "id": "AC-01",
+      "category": "gate_brief",
+      "title": "Cổng 0: Thiếu góc nhìn riêng (creatorAngle) phải dừng hỏi thêm và chưa gọi Writer",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 01\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS) + tests/deep-audit-fixes.test.ts [P0-4]"
+    },
+    {
+      "id": "AC-02",
+      "category": "gate_outline",
+      "title": "Cổng 1: Chưa duyệt dàn ý thì dừng ở AWAITING_OUTLINE_APPROVAL, không gọi Writer",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 02\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS)"
+    },
+    {
+      "id": "AC-03",
+      "category": "evidence_scoring",
+      "title": "Hai URL cùng xuất xứ (originId) chỉ tính 1 nguồn; partial/unrelated không tăng số nguồn",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 03\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS) + tests/deep-audit-fixes.test.ts [P0-2, P1-9]"
+    },
+    {
+      "id": "AC-04",
+      "category": "evidence_scoring",
+      "title": "Claim không có nguồn và nguồn mâu thuẫn hiển thị đúng mức và cờ conflicts",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 04\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS)"
+    },
+    {
+      "id": "AC-05",
+      "category": "search_resilience",
+      "title": "Search timeout thử lại 1 lần rồi gắn searchStatus=incomplete và sinh cảnh báo",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 05\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS) + tests/search-and-ingestion.test.ts"
+    },
+    {
+      "id": "AC-06",
+      "category": "evidence_coverage",
+      "title": "Số liệu thiếu nguồn ở tiêu đề (title) luôn xuất hiện trong bảng bằng chứng",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 06\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS) + findUncoveredNumericWarnings"
+    },
+    {
+      "id": "AC-07",
+      "category": "similarity",
+      "title": "Đối chiếu trùng lặp kịch bản cũ bằng 5-token Jaccard >= 0.60, báo rõ cảnh và file cũ",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 07\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS) + tests/similarity.test.ts"
+    },
+    {
+      "id": "AC-08",
+      "category": "repair_loop",
+      "title": "Sau 2 vòng tự sửa kỹ thuật vẫn sai schema/ID nguồn -> NEEDS_REPAIR và chặn duyệt/xuất",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 08\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS) + tests/issue-review-fixes.test.ts [P0-1, P0-2]"
+    },
+    {
+      "id": "AC-09",
+      "category": "gate_final",
+      "title": "Cổng 2: Chặn duyệt cuối khi thiếu quyết định cảnh báo; giữ có lý do thì duyệt và xuất được",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 09\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS)"
+    },
+    {
+      "id": "AC-10",
+      "category": "invalidation",
+      "title": "Đổi nguồn qua recheck hủy duyệt cuối cũ, giữ draft và chặn export theo approval cũ",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 10\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS) + sourcesHash lock"
+    },
+    {
+      "id": "AC-11",
+      "category": "crash_recovery",
+      "title": "Resume sau checkpoint Writer chạy thẳng Verifier, tổng số lượt Writer = 1",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 11\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS)"
+    },
+    {
+      "id": "AC-12",
+      "category": "budget_control",
+      "title": "Chạm giới hạn 12 model calls/chu kỳ -> NEEDS_REPAIR; mở lại CLI/resume không tự gọi model",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 12\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS)"
+    },
+    {
+      "id": "AC-13",
+      "category": "invalidation",
+      "title": "Sửa kịch bản sau duyệt (revise draft) bắt buộc kiểm chứng lại và duyệt theo cặp phiên bản mới",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 13\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS)"
+    },
+    {
+      "id": "AC-14",
+      "category": "export",
+      "title": "Duyệt đủ 2 cổng -> xuất đủ 4 file (script.md, evidence.md, youtube-metadata.md, run-report.json) cùng phiên bản",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Acceptance 14\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS)"
+    },
+    {
+      "id": "SEC-01",
+      "category": "security",
+      "title": "Nguồn internal hiện trong evidence.md nhưng tuyệt đối không rò rỉ sang youtube-metadata.md hoặc search query",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test --test-name-pattern=\"Security Invariant\" tests/acceptance.test.ts",
+      "evidence": "tests/acceptance.test.ts (PASS) + tests/deep-audit-fixes.test.ts [P1-16]"
+    },
+    {
+      "id": "SEC-02",
+      "category": "security",
+      "title": "Chống Path Traversal, DNS Rebinding, CSRF, SSRF, .env Injection và Prompt Injection",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test tests/issue-review-fixes.test.ts tests/deep-audit-fixes.test.ts",
+      "evidence": "tests/issue-review-fixes.test.ts + tests/deep-audit-fixes.test.ts (PASS)"
+    },
+    {
+      "id": "WEB-01",
+      "category": "web_studio",
+      "title": "Local Web Studio giao diện Gemini Web chuẩn (0 anti-pattern trên fk_detect), quản lý lịch sử chat + Canvas + Settings .env cục bộ",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "node --test tests/web-server.test.ts",
+      "evidence": "tests/web-server.test.ts (PASS) + fk_detect 0 findings on src/web/ui.html"
+    },
+    {
+      "id": "DSH-01",
+      "category": "dsh_plugin",
+      "title": "DSH-Native Bundle (dsh-plugin/) tích hợp trực tiếp vào app DeepSeek Harness Desktop với mode YouTube Script Harness, 9 tools và guardrails",
+      "status": "done",
+      "passes": true,
+      "verifyCommand": "npm --prefix dsh-plugin test",
+      "evidence": "dsh-plugin/tests/plugin.apply.test.mjs (PASS — 9 ysh_* tools, skill, agent preset, .env & runs/*.json guardrails, E2E mock workflow)"
+    }
+  ]
+}

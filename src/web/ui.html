@@ -6,10 +6,10 @@
   <title>YouTube Script Harness</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --font-sans: "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-sans: "Be Vietnam Pro", "Google Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       --font-mono: "JetBrains Mono", Consolas, monospace;
       --ease: cubic-bezier(0.2, 0, 0, 1);
     }
@@ -98,13 +98,12 @@
       background: var(--surface-1);
       display: flex;
       flex-direction: column;
-      transition: width 0.24s var(--ease), min-width 0.24s var(--ease);
+      transition: opacity 0.2s var(--ease), transform 0.2s var(--ease);
       overflow: hidden;
       flex-shrink: 0;
     }
     .sidebar.collapsed {
-      width: 0;
-      min-width: 0;
+      display: none;
     }
 
     .sb-head {
@@ -643,13 +642,11 @@
       border-left: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      transition: width 0.24s var(--ease), min-width 0.24s var(--ease);
+      transition: opacity 0.2s var(--ease), transform 0.2s var(--ease);
       overflow: hidden;
     }
     .canvas.closed {
-      width: 0;
-      min-width: 0;
-      border-left: none;
+      display: none;
     }
     .canvas-top {
       padding: 14px 18px 0;
@@ -1087,7 +1084,7 @@
 
   <!-- LIGHTBOX -->
   <div class="backdrop" id="modalLightbox">
-    <img id="lightboxImg" class="lightbox-img" alt="Xem ảnh minh họa" />
+    <div id="lightboxSlot"></div>
   </div>
 
   <!-- SHARED SVG DEFS (avoid duplicate gradient IDs across messages) -->
@@ -1819,7 +1816,16 @@
         b.onclick = () => { app.exportFile = b.dataset.ef; renderCanvas(); };
       });
       $("canvasBody").querySelectorAll("[data-zoom]").forEach((img) => {
-        img.onclick = () => { $("lightboxImg").src = img.dataset.zoom; openModal("modalLightbox"); };
+        img.onclick = () => {
+          const slot = $("lightboxSlot");
+          slot.innerHTML = "";
+          const el = document.createElement("img");
+          el.className = "lightbox-img";
+          el.alt = img.alt || "Xem ảnh minh họa";
+          el.src = img.dataset.zoom;
+          slot.appendChild(el);
+          openModal("modalLightbox");
+        };
       });
 
       const withImgChk = $("cWithImg");

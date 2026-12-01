@@ -1,0 +1,38 @@
+{
+  "language": {
+    "conversation": "vi",
+    "thinking": "vi"
+  },
+  "guardrails": {
+    "approval": "ask",
+    "hooks": {
+      "privacy": {
+        "enabled": true
+      },
+      "scout": {
+        "enabled": true,
+        "allowlist": ["fixtures"]
+      },
+      "descriptiveName": {
+        "enabled": true
+      },
+      "sessionInit": {
+        "enabled": true
+      },
+      "languagePrompt": {
+        "enabled": true
+      }
+    }
+  },
+  "capabilities": {
+    "detector": {
+      "enabled": true
+    }
+  },
+  "artifacts": {
+    "plans": {
+      "directory": "docs",
+      "archiveDirectory": "output"
+    }
+  }
+}
