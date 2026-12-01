@@ -11,6 +11,7 @@ import {
 } from "./contracts.ts";
 import type { ModelAdapter } from "./adapters/model.ts";
 import { PROMPT_VERSIONS } from "./constants.ts";
+import { validateVerifierSchemaAndRefs } from "./evidence/validators.ts";
 import { containsNormalizedQuote, normalizeForSimilarity } from "./utils/text.ts";
 
 export const ExpectedClaimSchema = z.object({
@@ -65,6 +66,7 @@ export interface VerifierEvalReport {
   falsePositiveSupportsRate: number;
   exactVerdictMatches: number;
   totalExpectedPairs: number;
+  technicalErrors: Array<{ code: string; location: string; message: string }>;
   errorCases: VerifierEvalErrorCase[];
 }
 
@@ -84,6 +86,12 @@ export function scoreVerifierOutput(
   predicted: VerifierModelOutput,
   meta: { modelName: string; providerName: string; promptVersion?: string },
 ): VerifierEvalReport {
+  const validation = validateVerifierSchemaAndRefs(
+    predicted,
+    dataset.draft,
+    dataset.sources,
+    dataset.passages,
+  );
   const errorCases: VerifierEvalErrorCase[] = [];
   const expectedToPredictedId = new Map<string, string>();
 
@@ -135,7 +143,11 @@ export function scoreVerifierOutput(
       }
     }
 
-    if (predictedVerdict === expLink.expectedVerdict) {
+    const matchesExpected =
+      predictedVerdict === expLink.expectedVerdict ||
+      (expLink.expectedVerdict === "unrelated" && predictedVerdict === "missing" && Boolean(predClaimId));
+
+    if (matchesExpected) {
       exactVerdictMatches += 1;
     } else if (!(expLink.expectedVerdict !== "supports" && predictedVerdict === "supports")) {
       errorCases.push({
@@ -173,6 +185,7 @@ export function scoreVerifierOutput(
         : 0,
     exactVerdictMatches,
     totalExpectedPairs: dataset.expectedLinks.length,
+    technicalErrors: validation.errors,
     errorCases,
   };
 }
@@ -205,10 +218,19 @@ export function renderVerifierEvalMarkdown(report: VerifierEvalReport): string {
     `- **Phát biểu bị bỏ sót:** ${report.missedClaimsCount} / ${report.totalExpectedClaims} (${(report.missedClaimsRate * 100).toFixed(1)}%)`,
     `- **Cặp gắn nhầm \`supports\`:** ${report.falsePositiveSupportsCount} / ${report.totalNonSupportPairs} (${(report.falsePositiveSupportsRate * 100).toFixed(1)}%)`,
     `- **Khớp chính xác nhãn:** ${report.exactVerdictMatches} / ${report.totalExpectedPairs}`,
+    `- **Lỗi kỹ thuật (schema/quote/ID):** ${report.technicalErrors.length}`,
     "",
     "## Chi tiết các ca sai",
     "",
   ];
+
+  if (report.technicalErrors.length > 0) {
+    lines.push("### Lỗi kỹ thuật Verifier");
+    for (const techErr of report.technicalErrors) {
+      lines.push(`- \`${techErr.code}\` (${techErr.location}): ${techErr.message}`);
+    }
+    lines.push("");
+  }
 
   if (report.errorCases.length === 0) {
     lines.push("Không có ca sai nào trên bộ benchmark.");

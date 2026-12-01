@@ -62,7 +62,11 @@ export function renderYoutubeMetadataMarkdown(snapshot: RunSnapshot): string {
     lines.push("- Không có nguồn công khai nào được đính kèm.");
   } else {
     for (const src of publicSources) {
-      const org = src.authorOrOrg ? `${src.authorOrOrg} — ` : "";
+      const org =
+        src.authorOrOrg &&
+        !src.title.toLowerCase().startsWith(src.authorOrOrg.toLowerCase())
+          ? `${src.authorOrOrg} — `
+          : "";
       const urlPart = src.url ? ` (${src.url})` : "";
       lines.push(`- ${org}${src.title}${urlPart}`);
     }

@@ -79,17 +79,29 @@ export function loadConfig(options: {
   };
 }
 
+export function isConfiguredSecret(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  const lower = trimmed.toLowerCase();
+  return (
+    !lower.startsWith("your_") &&
+    !lower.includes("_here") &&
+    !lower.includes("placeholder") &&
+    !lower.includes("changeme")
+  );
+}
+
 export function getMissingLiveEnvVars(
   config: HarnessConfig,
   options: { requireSearch?: boolean; requireGemini?: boolean } = {},
 ): string[] {
   const missing: string[] = [];
-  if (!config.modelApiKey) missing.push("MODEL_API_KEY");
+  if (!isConfiguredSecret(config.modelApiKey)) missing.push("MODEL_API_KEY");
   if (!config.modelName) missing.push("MODEL_NAME");
-  if (options.requireSearch !== false && !config.searchApiKey) {
+  if (options.requireSearch !== false && !isConfiguredSecret(config.searchApiKey)) {
     missing.push("SEARCH_API_KEY");
   }
-  if (options.requireGemini && !config.geminiApiKey) {
+  if (options.requireGemini && !isConfiguredSecret(config.geminiApiKey)) {
     missing.push("GEMINI_API_KEY");
   }
   return missing;

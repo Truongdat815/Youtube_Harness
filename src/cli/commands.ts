@@ -1,5 +1,6 @@
 import readline from "node:readline/promises";
 import path from "node:path";
+import { ZodError } from "zod";
 import { assertLiveEnvReady, loadConfig } from "../config.ts";
 import {
   CreatorBriefSchema,
@@ -425,6 +426,13 @@ export async function executeCli(
         return 1;
     }
   } catch (err) {
+    if (err instanceof ZodError) {
+      const details = err.issues
+        .map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
+        .join("; ");
+      io.stderr(`LỖI DỮ LIỆU: ${details}`);
+      return 1;
+    }
     const message = err instanceof Error ? err.message : String(err);
     io.stderr(`LỖI: ${message}`);
     return 1;

@@ -12,6 +12,17 @@ import { WORKFLOW_LIMITS } from "./constants.ts";
 import { ensureDir, readJsonFile, writeJsonAtomic } from "./utils/fs.ts";
 import { generateRunId } from "./utils/ids.ts";
 
+const SAFE_RUN_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$/;
+
+export function assertSafeRunId(runId: string): string {
+  if (!SAFE_RUN_ID_REGEX.test(runId) || runId.includes("..")) {
+    throw new Error(
+      `runId không hợp lệ (chỉ chấp nhận chữ, số, '-' và '_', không cho phép path traversal): ${runId}`,
+    );
+  }
+  return runId;
+}
+
 export class RunStore {
   readonly runsDir: string;
 
@@ -20,7 +31,13 @@ export class RunStore {
   }
 
   getSnapshotPath(runId: string): string {
-    return path.join(this.runsDir, `${runId}.json`);
+    const safeId = assertSafeRunId(runId);
+    const resolved = path.resolve(this.runsDir, `${safeId}.json`);
+    const rel = path.relative(this.runsDir, resolved);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      throw new Error(`runId vượt ra ngoài thư mục runsDir: ${runId}`);
+    }
+    return resolved;
   }
 
   exists(runId: string): boolean {

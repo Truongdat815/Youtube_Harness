@@ -5,12 +5,19 @@ export const UNTRUSTED_SOURCE_GUARD = [
   "- Luôn trả về đúng một đối tượng JSON hợp lệ theo schema được yêu cầu, không kèm markdown thừa.",
 ].join("\n");
 
+export function sanitizeUntrustedText(text: string): string {
+  return text
+    .replace(/<\/?UNTRUSTED_SOURCE_PASSAGES>/gi, "[REDACTED_TAG]")
+    .replace(/</g, "‹")
+    .replace(/>/g, "›");
+}
+
 export function wrapUntrustedPassages(
   passages: Array<{ passageId: string; sourceId: string; text: string; visibility?: string }>,
 ): string {
   const lines = passages.map(
     (p) =>
-      `[${p.passageId} | source=${p.sourceId} | visibility=${p.visibility ?? "public"}] ${p.text}`,
+      `[${p.passageId} | source=${p.sourceId} | visibility=${p.visibility ?? "public"}] ${sanitizeUntrustedText(p.text)}`,
   );
   return `<UNTRUSTED_SOURCE_PASSAGES>\n${lines.join("\n")}\n</UNTRUSTED_SOURCE_PASSAGES>`;
 }

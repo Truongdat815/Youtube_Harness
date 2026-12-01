@@ -49,6 +49,7 @@ export async function runDraftWritingStep(
         return persistTechnicalFailureReport(deps, snapshot, nextVersion, lastErrors, repairCount);
       }
       repairCount += 1;
+      snapshot.pendingRepairCount = repairCount;
       deps.store.appendEvent(snapshot, "technical_repair_retry", `Thử sửa lỗi gọi Writer vòng ${repairCount}: ${msg}`);
       deps.store.save(snapshot);
       continue;
@@ -99,6 +100,7 @@ export async function runDraftWritingStep(
     }
 
     repairCount += 1;
+    snapshot.pendingRepairCount = repairCount;
     deps.store.appendEvent(
       snapshot,
       "writer_technical_repair",

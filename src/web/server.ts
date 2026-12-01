@@ -23,7 +23,7 @@ import {
 } from "../doctor.ts";
 import { formatRunVersionHistory, listRunSummaries } from "../history.ts";
 import { loadSourcesInputFile } from "../ingestion.ts";
-import { RunStore } from "../run-store.ts";
+import { RunStore, assertSafeRunId } from "../run-store.ts";
 import { readJsonFile, writeFileAtomic } from "../utils/fs.ts";
 import {
   VerifierBenchmarkDatasetSchema,
@@ -172,6 +172,31 @@ function writeLocalDotEnv(envFilePath: string, updates: Record<string, string>):
   writeFileAtomic(envFilePath, lines.join("\n") + "\n");
 }
 
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+function isAllowedLocalHost(hostHeader: string | undefined): boolean {
+  if (!hostHeader) return false;
+  const trimmed = hostHeader.trim().toLowerCase();
+  if (trimmed.startsWith("[")) {
+    const endBracket = trimmed.indexOf("]");
+    if (endBracket < 0) return false;
+    const hostPart = trimmed.slice(0, endBracket + 1);
+    return LOCAL_HOSTNAMES.has(hostPart);
+  }
+  const hostname = trimmed.split(":")[0];
+  return LOCAL_HOSTNAMES.has(hostname);
+}
+
+function isAllowedLocalUrlHeader(urlHeader: string | undefined): boolean {
+  if (!urlHeader) return true;
+  try {
+    const parsed = new URL(urlHeader);
+    return LOCAL_HOSTNAMES.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function createHarnessWebServer(options: WebServerOptions = {}): http.Server {
   const baseDir = options.baseDir ?? process.cwd();
   const runsDir = path.resolve(baseDir, options.runsDir ?? "runs");
@@ -238,9 +263,37 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
   };
 
   return http.createServer(async (req, res) => {
-    const method = req.method ?? "GET";
+    const method = (req.method ?? "GET").toUpperCase();
     const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
     const pathname = parsedUrl.pathname;
+
+    // 1. DNS Rebinding guard: allow ONLY localhost / 127.0.0.1 / [::1] Host headers
+    if (!isAllowedLocalHost(req.headers.host)) {
+      sendJson(res, 403, { error: "Host header không hợp lệ (chỉ cho phép truy cập cục bộ localhost/127.0.0.1)." });
+      return;
+    }
+
+    // 2. CSRF guard on state-changing requests: verify local Origin/Referer and JSON Content-Type
+    if (method === "POST" || method === "PATCH" || method === "PUT" || method === "DELETE") {
+      if (req.headers.origin && !isAllowedLocalUrlHeader(req.headers.origin)) {
+        sendJson(res, 403, { error: "Origin không được phép truy cập Local Web Studio." });
+        return;
+      }
+      if (!req.headers.origin && req.headers.referer && !isAllowedLocalUrlHeader(req.headers.referer)) {
+        sendJson(res, 403, { error: "Referer không được phép truy cập Local Web Studio." });
+        return;
+      }
+      if (method !== "DELETE") {
+        const ct = String(req.headers["content-type"] ?? "").toLowerCase();
+        const hasBody =
+          Number(req.headers["content-length"] ?? 0) > 0 ||
+          Boolean(req.headers["transfer-encoding"]);
+        if ((ct && !ct.includes("application/json")) || (hasBody && !ct.includes("application/json"))) {
+          sendJson(res, 415, { error: "Yêu cầu bắt buộc Content-Type: application/json." });
+          return;
+        }
+      }
+    }
 
     try {
       if (method === "GET" && (pathname === "/" || pathname === "/index.html")) {
@@ -609,7 +662,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
 
       const imgMatch = pathname.match(/^\/api\/runs\/([^/]+)\/images\/([^/]+)$/);
       if (method === "GET" && imgMatch) {
-        const runId = decodeURIComponent(imgMatch[1]);
+        const runId = assertSafeRunId(decodeURIComponent(imgMatch[1]));
         const fileName = path.basename(decodeURIComponent(imgMatch[2]));
         const filePath = path.join(getRunOutputDir(outputBaseDir, runId), "images", fileName);
         if (!fs.existsSync(filePath)) {

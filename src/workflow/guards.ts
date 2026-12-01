@@ -5,6 +5,7 @@ import {
   type RunStatus,
 } from "../contracts.ts";
 import { validateEditorialDecisions } from "../evidence.ts";
+import { computeSourcesFingerprint } from "../ingestion.ts";
 import type { RunStore } from "../run-store.ts";
 
 export function transitionRunStatus(
@@ -105,6 +106,14 @@ export function assertFinalApprovalEligible(
       `Không thể duyệt cuối vì báo cáo còn ${snapshot.report.errors.length} lỗi kỹ thuật chưa xử lý.`,
     );
   }
+  if (snapshot.report.sourcesHash) {
+    const currentHash = computeSourcesFingerprint(snapshot.sources, snapshot.passages);
+    if (snapshot.report.sourcesHash !== currentHash) {
+      throw new Error(
+        "Báo cáo kiểm chứng không khớp tập nguồn hiện tại (tập nguồn đã thay đổi sau khi tạo báo cáo). Hãy chạy recheck trước khi duyệt cuối.",
+      );
+    }
+  }
 
   const decCheck = validateEditorialDecisions(snapshot.report, decisions);
   if (!decCheck.valid) {
@@ -117,6 +126,9 @@ export function assertFinalApprovalEligible(
     }
     if (decCheck.unknownWarningIds.length > 0) {
       parts.push(`ID cảnh báo không tồn tại trong báo cáo hiện tại: ${decCheck.unknownWarningIds.join(", ")}`);
+    }
+    if (decCheck.duplicateWarningIds.length > 0) {
+      parts.push(`Trùng lặp quyết định cho cảnh báo: ${decCheck.duplicateWarningIds.join(", ")}`);
     }
     throw new Error(`Quyết định duyệt cuối chưa hợp lệ: ${parts.join("; ")}`);
   }
@@ -138,6 +150,12 @@ export function assertExportEligible(snapshot: RunSnapshot): void {
   }
   if (snapshot.report.errors.length > 0) {
     throw new Error("Từ chối xuất tài liệu: báo cáo vẫn còn lỗi kỹ thuật.");
+  }
+  if (snapshot.report.sourcesHash) {
+    const currentHash = computeSourcesFingerprint(snapshot.sources, snapshot.passages);
+    if (snapshot.report.sourcesHash !== currentHash) {
+      throw new Error("Từ chối xuất tài liệu: báo cáo không khớp tập nguồn hiện tại.");
+    }
   }
   if (
     snapshot.finalApproval.draftVersion !== snapshot.draft.version ||

@@ -57,6 +57,7 @@ export type DecisionsFile = z.infer<typeof DecisionsFileSchema>;
 export const ReviewReportSchema = z.object({
   reportVersion: z.number().int().positive(),
   draftVersion: z.number().int().positive(),
+  sourcesHash: z.string().optional(),
   searchStatus: SearchStatusSchema,
   claims: z.array(ClaimSchema),
   evidenceLinks: z.array(EvidenceLinkSchema),

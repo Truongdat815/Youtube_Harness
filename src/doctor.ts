@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadConfig, type HarnessConfig } from "./config.ts";
+import { isConfiguredSecret, loadConfig, type HarnessConfig } from "./config.ts";
+export { isConfiguredSecret };
 import { CreatorBriefSchema } from "./contracts.ts";
 import { loadSourcesInputFile } from "./ingestion.ts";
 import { readJsonFile } from "./utils/fs.ts";
@@ -22,13 +23,8 @@ export interface DoctorReport {
 
 export function maskSecretStatus(value: string): string {
   if (!value || value.trim().length === 0) return "CHƯA CẤU HÌNH";
-  if (value.startsWith("your_") || value.includes("_here")) return "CÒN PLACEHOLDER (chưa điền key thật)";
+  if (!isConfiguredSecret(value)) return "CÒN PLACEHOLDER (chưa điền key thật)";
   return `Đã cấu hình (${value.length} ký tự)`;
-}
-
-export function isConfiguredSecret(value: string): boolean {
-  const trimmed = value.trim();
-  return trimmed.length > 0 && !trimmed.startsWith("your_") && !trimmed.includes("_here");
 }
 
 export function checkFixtureIntegrity(baseDir = process.cwd()): DoctorCheckItem[] {

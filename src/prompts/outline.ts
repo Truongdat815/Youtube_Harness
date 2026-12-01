@@ -8,6 +8,7 @@ export function buildOutlinePrompt(input: {
   passages: Passage[];
   nextVersion: number;
   revisionNote?: string;
+  previousErrors?: string[];
 }): { system: string; user: string; promptVersion: string } {
   const sourceVisibility = new Map(input.sources.map((s) => [s.sourceId, s.visibility]));
   const wrapped = wrapUntrustedPassages(
@@ -30,6 +31,9 @@ export function buildOutlinePrompt(input: {
   const user = [
     `Phiên bản dàn ý cần tạo: ${input.nextVersion}`,
     input.revisionNote ? `Yêu cầu chỉnh sửa từ creator: ${input.revisionNote}` : "",
+    input.previousErrors && input.previousErrors.length > 0
+      ? `LỖI LẦN TRƯỚC — HÃY SỬA CHÍNH XÁC VÀ TRẢ JSON ĐẦY ĐỦ:\n${input.previousErrors.join("\n")}`
+      : "",
     `Brief:\n${JSON.stringify(input.brief, null, 2)}`,
     wrapped,
   ]

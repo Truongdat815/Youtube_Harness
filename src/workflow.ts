@@ -1,4 +1,5 @@
 import {
+  assertValidTransition,
   CreatorBriefSchema,
   type CreatorBrief,
   type GeneratedVisual,
@@ -8,7 +9,11 @@ import {
   type RunSnapshot,
   type Source,
 } from "./contracts.ts";
-import { deduplicateSourcesAndOrigins } from "./ingestion.ts";
+import {
+  deduplicateSourcesAndOrigins,
+  validateBriefInputFiles,
+  validateSourcesBundle,
+} from "./ingestion.ts";
 import { exportApprovedRun, type ExportResult } from "./export.ts";
 import type { WorkflowDependencies } from "./workflow/types.ts";
 import {
@@ -36,6 +41,8 @@ export class ScriptHarnessWorkflow {
     runId?: string;
   }): Promise<RunSnapshot> {
     const validatedBrief = CreatorBriefSchema.parse(input.brief);
+    // Validate referenceFiles & previousScripts BEFORE creating any run snapshot (prevents orphan runs & VERIFYING deadlocks)
+    validateBriefInputFiles(validatedBrief, this.deps.baseDir);
     let snapshot = this.deps.store.createRun({
       brief: validatedBrief,
       mode: input.mode,
@@ -130,16 +137,29 @@ export class ScriptHarnessWorkflow {
     if (!trimmed) {
       throw new Error("Cần cung cấp ghi chú chỉnh sửa (--note) cho dàn ý.");
     }
+    // Check transition validity BEFORE mutating approval or budget
+    assertValidTransition(snapshot.status, "GENERATING_OUTLINE");
 
-    snapshot = invalidateFinalApproval(this.deps.store, snapshot, "Creator yêu cầu sửa dàn ý");
-    this.deps.store.startNewBudgetCycle(snapshot, `Sửa dàn ý: ${trimmed}`);
+    if (snapshot.finalApproval) {
+      const prev = snapshot.finalApproval;
+      snapshot.finalApproval = undefined;
+      this.deps.store.appendEvent(
+        snapshot,
+        "final_approval_invalidated",
+        `Hủy hiệu lực duyệt cuối cũ (draft v${prev.draftVersion}/report v${prev.reportVersion}): Creator yêu cầu sửa dàn ý`,
+      );
+    }
+    snapshot.budget.cycleId += 1;
+    snapshot.budget.usedModelCalls = 0;
+    snapshot.pendingRevisionNote = trimmed;
+    snapshot.repairState = undefined;
     snapshot = transitionRunStatus(
       this.deps.store,
       snapshot,
       "GENERATING_OUTLINE",
       "outline_revision_requested",
       `Yêu cầu sửa dàn ý: ${trimmed}`,
-      { note: trimmed },
+      { note: trimmed, cycleId: snapshot.budget.cycleId },
     );
 
     return runOutlineGenerationStep(this.deps, snapshot, trimmed);
@@ -154,9 +174,20 @@ export class ScriptHarnessWorkflow {
     if (!snapshot.outline || !snapshot.outlineApproval) {
       throw new Error("Chưa có dàn ý được duyệt để sửa bản nháp.");
     }
+    // Check transition validity BEFORE mutating approval or budget
+    assertValidTransition(snapshot.status, "WRITING_DRAFT");
 
-    snapshot = invalidateFinalApproval(this.deps.store, snapshot, "Creator yêu cầu sửa bản nháp");
-    this.deps.store.startNewBudgetCycle(snapshot, `Sửa bản nháp: ${trimmed}`);
+    if (snapshot.finalApproval) {
+      const prev = snapshot.finalApproval;
+      snapshot.finalApproval = undefined;
+      this.deps.store.appendEvent(
+        snapshot,
+        "final_approval_invalidated",
+        `Hủy hiệu lực duyệt cuối cũ (draft v${prev.draftVersion}/report v${prev.reportVersion}): Creator yêu cầu sửa bản nháp`,
+      );
+    }
+    snapshot.budget.cycleId += 1;
+    snapshot.budget.usedModelCalls = 0;
     snapshot.pendingRepairCount = 0;
     snapshot.pendingRevisionNote = trimmed;
     snapshot.repairState = undefined;
@@ -166,7 +197,7 @@ export class ScriptHarnessWorkflow {
       "WRITING_DRAFT",
       "draft_revision_requested",
       `Yêu cầu sửa bản nháp: ${trimmed}`,
-      { note: trimmed },
+      { note: trimmed, cycleId: snapshot.budget.cycleId },
     );
 
     snapshot = await runDraftWritingStep(this.deps, snapshot, {
@@ -187,28 +218,38 @@ export class ScriptHarnessWorkflow {
     if (!snapshot.draft) {
       throw new Error("Chưa có bản nháp để kiểm chứng lại với nguồn mới.");
     }
+    // Validate state transition AND source bundle BEFORE mutating snapshot
+    if (snapshot.status === "VERIFYING") {
+      throw new Error("Phiên đang ở trạng thái VERIFYING, không thể recheck đồng thời.");
+    }
+    assertValidTransition(snapshot.status, "VERIFYING");
+    validateSourcesBundle(updated.sources, updated.passages);
+
     const draftVersion = snapshot.draft.version;
-
-    // Invalidate final approval immediately before any further processing
-    snapshot = invalidateFinalApproval(
-      this.deps.store,
-      snapshot,
-      "Cập nhật tập nguồn mới qua lệnh recheck",
-    );
-
     const normalized = deduplicateSourcesAndOrigins(updated.sources, updated.passages);
+
+    // Atomic state update: invalidate approval, swap sources, reset cycle, and move to VERIFYING in ONE save!
+    if (snapshot.finalApproval) {
+      const prev = snapshot.finalApproval;
+      snapshot.finalApproval = undefined;
+      this.deps.store.appendEvent(
+        snapshot,
+        "final_approval_invalidated",
+        `Hủy hiệu lực duyệt cuối cũ (draft v${prev.draftVersion}/report v${prev.reportVersion}): Cập nhật tập nguồn mới qua lệnh recheck`,
+      );
+    }
     snapshot.sources = normalized.sources;
     snapshot.passages = normalized.passages;
     snapshot.searchStatus = "complete";
     snapshot.pendingRepairCount = 0;
     snapshot.repairState = undefined;
-    this.deps.store.startNewBudgetCycle(snapshot, "Chạy lại kiểm chứng với bộ nguồn cập nhật");
+    snapshot.budget.cycleId += 1;
+    snapshot.budget.usedModelCalls = 0;
     this.deps.store.appendEvent(
       snapshot,
       "sources_updated_for_recheck",
       `Cập nhật ${normalized.sources.length} nguồn và ${normalized.passages.length} đoạn cho draft v${draftVersion}.`,
     );
-    this.deps.store.save(snapshot);
 
     snapshot = transitionRunStatus(
       this.deps.store,
@@ -216,6 +257,7 @@ export class ScriptHarnessWorkflow {
       "VERIFYING",
       "recheck_started",
       `Kiểm chứng lại draft v${draftVersion} trên bộ nguồn mới.`,
+      { cycleId: snapshot.budget.cycleId },
     );
 
     return runVerificationStep(this.deps, snapshot);

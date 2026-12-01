@@ -29,12 +29,20 @@ export function renderEvidenceMarkdown(snapshot: RunSnapshot): string {
     if (a.hasUnknownOrigin) flags.push("Xuất xứ chưa rõ");
     if (a.kind === "creator_view") flags.push(`Từ brief: ${a.briefAttribution ?? "CreatorBrief"}`);
 
-    const sourceNames = a.supportingSourceIds.map((sid) => {
+    const seenOrigins = new Set<string>();
+    const sourceNames: string[] = [];
+    for (const sid of a.supportingSourceIds) {
       const s = sourceMap.get(sid);
-      if (!s) return sid;
+      if (!s) {
+        sourceNames.push(sid);
+        continue;
+      }
+      const dedupKey = s.originId ?? s.sourceId;
+      if (seenOrigins.has(dedupKey)) continue;
+      seenOrigins.add(dedupKey);
       const badge = s.visibility === "internal" ? " [internal]" : "";
-      return `${s.authorOrOrg ?? s.title}${badge}`;
-    });
+      sourceNames.push(`${s.authorOrOrg ?? s.title}${badge}`);
+    }
 
     const relatedWarnings = report.warnings.filter((w) => w.claimId === a.claimId);
     const decTexts = relatedWarnings.map((w) => {

@@ -1,12 +1,20 @@
 #!/usr/bin/env node
-import { pathToFileURL } from "node:url";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { executeCli } from "./cli/commands.ts";
 
-const isMain =
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(process.argv[1]).href;
+function isDirectCliInvocation(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    const currentFile = fs.realpathSync(fileURLToPath(import.meta.url));
+    const entryFile = fs.realpathSync(process.argv[1]);
+    return currentFile === entryFile;
+  } catch {
+    return false;
+  }
+}
 
-if (isMain) {
+if (isDirectCliInvocation()) {
   executeCli(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
   });

@@ -47,11 +47,13 @@ export function buildWriterPrompt(input: {
   if (input.revisionNote) {
     parts.push(`Phản hồi chỉnh sửa từ creator: ${input.revisionNote}`);
   }
-  if (input.previousDraft && input.technicalErrors && input.technicalErrors.length > 0) {
+  if (input.technicalErrors && input.technicalErrors.length > 0) {
     parts.push(
-      `SỬA LỖI KỸ THUẬT: Bản nháp trước bị lỗi sau, hãy sửa chính xác các vị trí lỗi nhưng giữ nguyên sceneId:\n${JSON.stringify(input.technicalErrors, null, 2)}`,
+      `SỬA LỖI KỸ THUẬT: Lần trước bị lỗi sau, hãy sửa chính xác các vị trí lỗi, trả đủ mọi trường bắt buộc (version, outlineVersion, title, description, scenes không trùng sceneId) và giữ nguyên sceneId từ dàn ý:\n${JSON.stringify(input.technicalErrors, null, 2)}`,
     );
-    parts.push(`Bản nháp trước:\n${JSON.stringify(input.previousDraft, null, 2)}`);
+    if (input.previousDraft) {
+      parts.push(`Bản nháp trước:\n${JSON.stringify(input.previousDraft, null, 2)}`);
+    }
   }
 
   return { system, user: parts.join("\n\n"), promptVersion: PROMPT_VERSIONS.writer };

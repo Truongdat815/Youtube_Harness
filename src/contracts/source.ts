@@ -7,6 +7,7 @@ export const SourceSchema = z.object({
   url: z.string().url().optional(),
   authorOrOrg: z.string().optional(),
   originId: z.string().min(1).nullable(),
+  originConfirmed: z.boolean().optional(),
   visibility: VisibilitySchema,
   retrievedAt: z.string().optional(),
   normalizedUrl: z.string().optional(),

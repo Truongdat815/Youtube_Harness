@@ -5,7 +5,7 @@ import {
   buildAllEditorialWarnings,
   validateVerifierSchemaAndRefs,
 } from "../../evidence.ts";
-import { loadPreviousScripts } from "../../ingestion.ts";
+import { computeSourcesFingerprint, loadPreviousScripts } from "../../ingestion.ts";
 import { checkDraftAgainstPreviousScripts } from "../../similarity.ts";
 import type { WorkflowDependencies } from "../types.ts";
 import { markNeedsRepair, transitionRunStatus } from "../guards.ts";
@@ -60,6 +60,7 @@ export async function runVerificationStep(
         return saveFailedVerificationReport(deps, snapshot, lastErrors, repairCount);
       }
       repairCount += 1;
+      snapshot.pendingRepairCount = repairCount;
       deps.store.appendEvent(snapshot, "verifier_retry", `Thử lại Verifier vòng ${repairCount}: ${msg}`);
       deps.store.save(snapshot);
       continue;
@@ -78,25 +79,40 @@ export async function runVerificationStep(
         validation.output.evidenceLinks,
         snapshot.sources,
         snapshot.passages,
+        snapshot.brief,
       );
 
-      const previousScripts = loadPreviousScripts(
-        snapshot.brief.previousScripts ?? [],
-        deps.baseDir,
-      );
-      const simResult = checkDraftAgainstPreviousScripts(snapshot.draft, previousScripts);
+      let simResult;
+      try {
+        const previousScripts = loadPreviousScripts(
+          snapshot.brief.previousScripts ?? [],
+          deps.baseDir,
+        );
+        simResult = checkDraftAgainstPreviousScripts(snapshot.draft, previousScripts);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return markNeedsRepair(
+          deps.store,
+          snapshot,
+          "verifying",
+          `Lỗi đọc kịch bản cũ khi so lặp: ${msg}`,
+        );
+      }
 
       const warnings = buildAllEditorialWarnings({
         assessments,
         sources: snapshot.sources,
         searchStatus: snapshot.searchStatus,
         similarityFlags: simResult.flags,
+        draft: snapshot.draft,
+        claims: validation.output.claims,
       });
 
       const nextReportVersion = (snapshot.report?.reportVersion ?? 0) + 1;
       const report: ReviewReport = {
         reportVersion: nextReportVersion,
         draftVersion: snapshot.draft.version,
+        sourcesHash: computeSourcesFingerprint(snapshot.sources, snapshot.passages),
         searchStatus: snapshot.searchStatus,
         claims: validation.output.claims,
         evidenceLinks: validation.output.evidenceLinks,
@@ -134,6 +150,7 @@ export async function runVerificationStep(
     }
 
     repairCount += 1;
+    snapshot.pendingRepairCount = repairCount;
     deps.store.appendEvent(
       snapshot,
       "verifier_technical_repair",

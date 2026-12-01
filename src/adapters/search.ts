@@ -17,6 +17,7 @@ export interface SearchHit {
   url?: string;
   authorOrOrg?: string;
   originId?: string | null;
+  originConfirmed?: boolean;
   passageText: string;
 }
 
@@ -47,7 +48,7 @@ export function buildPublicSearchQueries(
     pushUnique(`${brief.topic} ${brief.keywords.slice(0, 3).join(" ")}`);
   }
   if (queries.length < 2) {
-    pushUnique(`${brief.topic} cơ chế khoa học NASA NOAA`);
+    pushUnique(`${brief.topic} giải thích khoa học nguồn uy tín`);
   }
   return queries.slice(0, maxQueries);
 }
@@ -145,6 +146,7 @@ export interface TavilyResultItem {
   title?: string;
   url?: string;
   content?: string;
+  raw_content?: string;
   author?: string;
 }
 
@@ -181,6 +183,7 @@ export class TavilySearchAdapter implements SearchAdapter {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiKey}`,
         },
         body: JSON.stringify({
           api_key: this.apiKey,
@@ -188,7 +191,7 @@ export class TavilySearchAdapter implements SearchAdapter {
           search_depth: "advanced",
           max_results: options?.maxResults ?? 5,
           include_answer: false,
-          include_raw_content: false,
+          include_raw_content: true,
         }),
         signal: controller.signal,
       });
@@ -201,16 +204,23 @@ export class TavilySearchAdapter implements SearchAdapter {
       const data = (await response.json()) as TavilyApiResponse;
       const items = data.results ?? [];
       return items
-        .filter((item) => Boolean(item.content && item.content.trim().length > 0))
+        .filter((item) => Boolean((item.content && item.content.trim()) || (item.raw_content && item.raw_content.trim())))
         .map((item) => {
           const cleanUrl = item.url ? normalizeUrl(item.url) : undefined;
           const domain = extractDomain(cleanUrl);
+          const rawSnippet = item.raw_content?.trim() ?? "";
+          const baseContent = item.content?.trim() ?? "";
+          const passageText =
+            rawSnippet.length > baseContent.length
+              ? rawSnippet.slice(0, 1500)
+              : baseContent;
           return {
             title: (item.title ?? domain ?? "Nguồn web chưa có tiêu đề").trim(),
             url: cleanUrl,
             authorOrOrg: item.author?.trim() || domain || undefined,
             originId: deriveOriginIdFromUrl(cleanUrl),
-            passageText: (item.content ?? "").trim(),
+            originConfirmed: false,
+            passageText,
           };
         });
     } catch (error) {
@@ -285,6 +295,7 @@ export async function collectSourcesForBrief(options: {
             url: hit.url,
             authorOrOrg: hit.authorOrOrg,
             originId: hit.originId !== undefined ? hit.originId : deriveOriginIdFromUrl(normUrl),
+            originConfirmed: hit.originConfirmed ?? (hit.originId !== null),
             visibility: "public",
             retrievedAt: new Date().toISOString(),
             normalizedUrl: normUrl,

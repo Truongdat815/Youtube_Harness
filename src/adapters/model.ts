@@ -266,6 +266,7 @@ export class MockModelAdapter implements ModelAdapter {
   }
 
   private mockVerifier(input: Record<string, unknown>): VerifierModelOutput {
+    const brief = input.brief as CreatorBrief | undefined;
     const draft = input.draft as DraftBundle;
     const passages = (input.passages as Passage[]) ?? [];
     const claims: VerifierModelOutput["claims"] = [];
@@ -291,14 +292,25 @@ export class MockModelAdapter implements ModelAdapter {
     // 2. Check scenes
     let claimIdx = claims.length + 1;
     for (const scene of draft.scenes) {
-      if (scene.sceneId === "S01" && scene.narration.includes("tôi luôn nhớ")) {
-        claims.push({
-          claimId: `C${String(claimIdx++).padStart(2, "0")}`,
-          location: `scenes.${scene.sceneId}.narration`,
-          text: "tôi luôn nhớ cảm giác tò mò hồi nhỏ khi nhìn bầu trời trong vắt sau cơn mưa",
-          kind: "creator_view",
-          briefAttribution: "CreatorBrief.creatorAngle / trải nghiệm cá nhân",
-        });
+      if (scene.sceneId === "S01") {
+        const angle = brief?.creatorAngle?.trim();
+        if (angle && scene.narration.includes(angle)) {
+          claims.push({
+            claimId: `C${String(claimIdx++).padStart(2, "0")}`,
+            location: `scenes.${scene.sceneId}.narration`,
+            text: angle,
+            kind: "creator_view",
+            briefAttribution: "CreatorBrief.creatorAngle",
+          });
+        } else if (scene.narration.includes("tôi luôn nhớ")) {
+          claims.push({
+            claimId: `C${String(claimIdx++).padStart(2, "0")}`,
+            location: `scenes.${scene.sceneId}.narration`,
+            text: "tôi luôn nhớ cảm giác tò mò hồi nhỏ khi nhìn bầu trời trong vắt sau cơn mưa",
+            kind: "creator_view",
+            briefAttribution: "CreatorBrief.creatorAngle / trải nghiệm cá nhân",
+          });
+        }
       }
 
       if (scene.narration.includes("tán xạ ánh sáng bước sóng ngắn hiệu quả hơn")) {
@@ -460,6 +472,7 @@ export class MockModelAdapter implements ModelAdapter {
 
 interface OpenAIChatCompletionResponse {
   choices?: Array<{
+    finish_reason?: string | null;
     message?: {
       content?: string | null;
     };
@@ -468,6 +481,14 @@ interface OpenAIChatCompletionResponse {
     message?: string;
   };
 }
+
+const ROLE_MAX_TOKENS: Record<ModelRole, number> = {
+  ask_brief: 800,
+  chat_brief: 1200,
+  outline: 2500,
+  writer: 4500,
+  verifier: 3500,
+};
 
 export class DeepSeekModelAdapter implements ModelAdapter {
   readonly providerName = "deepseek";
@@ -505,6 +526,7 @@ export class DeepSeekModelAdapter implements ModelAdapter {
           passages: (input.passages as Passage[]) ?? [],
           nextVersion: Number(input.nextVersion ?? 1),
           revisionNote: input.revisionNote as string | undefined,
+          previousErrors: input.previousErrors as string[] | undefined,
         });
         return { system: p.system, user: p.user, temperature: 0.3 };
       }
@@ -527,6 +549,7 @@ export class DeepSeekModelAdapter implements ModelAdapter {
           draft: input.draft as DraftBundle,
           sources: (input.sources as Source[]) ?? [],
           passages: (input.passages as Passage[]) ?? [],
+          previousErrors: input.previousErrors as TechnicalError[] | undefined,
         });
         return { system: p.system, user: p.user, temperature: 0.0 };
       }
@@ -555,6 +578,7 @@ export class DeepSeekModelAdapter implements ModelAdapter {
         body: JSON.stringify({
           model: this.modelName,
           temperature,
+          max_tokens: ROLE_MAX_TOKENS[role],
           response_format: { type: "json_object" },
           messages: [
             { role: "system", content: system },
@@ -570,7 +594,13 @@ export class DeepSeekModelAdapter implements ModelAdapter {
       }
 
       const payload = (await response.json()) as OpenAIChatCompletionResponse;
-      const content = payload.choices?.[0]?.message?.content;
+      const choice = payload.choices?.[0];
+      if (choice?.finish_reason === "length") {
+        throw new Error(
+          `Phản hồi DeepSeek API bị cắt cụt (finish_reason=length) cho vai trò ${role}.`,
+        );
+      }
+      const content = choice?.message?.content;
       if (!content) {
         throw new Error(
           `DeepSeek API không trả nội dung cho vai trò ${role}: ${payload.error?.message ?? "empty choices"}`,

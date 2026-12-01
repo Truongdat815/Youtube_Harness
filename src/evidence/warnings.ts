@@ -1,5 +1,7 @@
 import type {
+  Claim,
   ClaimAssessment,
+  DraftBundle,
   EditorialWarning,
   ReviewDecision,
   ReviewReport,
@@ -8,6 +10,7 @@ import type {
   Source,
 } from "../contracts.ts";
 import { makeWarningId } from "../utils/ids.ts";
+import { containsNormalizedQuote } from "../utils/text.ts";
 import { formatHumanLocation } from "./location.ts";
 
 export function buildClaimEditorialWarnings(
@@ -56,7 +59,10 @@ export function buildClaimEditorialWarnings(
     }
 
     if (a.hasUnknownOrigin) {
-      const unknownIds = a.supportingSourceIds.filter((sid) => sourceMap.get(sid)?.originId === null);
+      const unknownIds = a.supportingSourceIds.filter((sid) => {
+        const src = sourceMap.get(sid);
+        return src?.originId === null || src?.originConfirmed === false;
+      });
       for (const sid of unknownIds) {
         warnings.push({
           warningId: makeWarningId("unknown_source_origin", `${a.claimId}:${sid}`),
@@ -64,7 +70,56 @@ export function buildClaimEditorialWarnings(
           location: a.location,
           claimId: a.claimId,
           sourceIds: [sid],
-          message: `Nguồn ${sid} hỗ trợ cho ${a.claimId} chưa xác định xuất xứ (originId=null), cần creator xem lại.`,
+          message: `Nguồn ${sid} hỗ trợ cho ${a.claimId} chưa được xác nhận xuất xứ gốc, cần creator xem lại.`,
+          requiresDecision: true,
+        });
+      }
+    }
+  }
+
+  return warnings;
+}
+
+export function findUncoveredNumericWarnings(
+  draft: DraftBundle,
+  claims: Claim[],
+): EditorialWarning[] {
+  const warnings: EditorialWarning[] = [];
+  const targets: Array<{ location: string; text: string }> = [
+    { location: "title", text: draft.title },
+    { location: "description", text: draft.description },
+    ...draft.scenes.map((sc) => ({
+      location: `scenes.${sc.sceneId}.narration`,
+      text: sc.narration,
+    })),
+  ];
+
+  // Match factual statistics/measurements like 92%, 30%, 450nm, 150 triệu, 2024 (ignore casual "30 giây" recap phrasing)
+  // Avoid \b after % or Vietnamese diacritic units (độ, tỷ, triệu...) since JS \b only handles ASCII \w
+  const numericRegex =
+    /\b\d+(?:[.,]\d+)?(?:\s*%|\s*(?:nm|km|m\/s|kg|độ|triệu|tỷ|nghìn|năm))(?=\s|$|[.,!?;:)"'\u201d])/i;
+
+  for (const target of targets) {
+    const sentences = target.text
+      .split(/(?<=[.!?])\s+|\r?\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const locClaims = claims.filter((c) => c.location === target.location);
+
+    for (let i = 0; i < sentences.length; i += 1) {
+      const sentence = sentences[i];
+      if (!numericRegex.test(sentence)) continue;
+      const covered = locClaims.some(
+        (c) =>
+          containsNormalizedQuote(sentence, c.text) ||
+          containsNormalizedQuote(c.text, sentence),
+      );
+      if (!covered) {
+        warnings.push({
+          warningId: makeWarningId("unverified_claim", `numeric:${target.location}:${i + 1}`),
+          category: "unverified_claim",
+          location: target.location,
+          message: `[${formatHumanLocation(target.location)}] Phát hiện câu chứa số liệu chưa được Verifier bao phủ: "${sentence}"`,
           requiresDecision: true,
         });
       }
@@ -79,8 +134,14 @@ export function buildAllEditorialWarnings(input: {
   sources: Source[];
   searchStatus: SearchStatus;
   similarityFlags: SimilarityFlag[];
+  draft?: DraftBundle;
+  claims?: Claim[];
 }): EditorialWarning[] {
   const warnings = buildClaimEditorialWarnings(input.assessments, input.sources);
+
+  if (input.draft && input.claims) {
+    warnings.push(...findUncoveredNumericWarnings(input.draft, input.claims));
+  }
 
   if (input.searchStatus === "incomplete") {
     warnings.push({
@@ -111,6 +172,7 @@ export interface DecisionValidationResult {
   missingWarningIds: string[];
   invalidReasonWarningIds: string[];
   unknownWarningIds: string[];
+  duplicateWarningIds: string[];
 }
 
 export function validateEditorialDecisions(
@@ -125,6 +187,7 @@ export function validateEditorialDecisions(
 
   const invalidReasonWarningIds: string[] = [];
   const unknownWarningIds: string[] = [];
+  const duplicateWarningIds: string[] = [];
 
   for (const dec of decisions) {
     if (!allWarningIds.has(dec.warningId)) {
@@ -133,6 +196,10 @@ export function validateEditorialDecisions(
     }
     if (!dec.reason || dec.reason.trim().length === 0) {
       invalidReasonWarningIds.push(dec.warningId);
+      continue;
+    }
+    if (decisionMap.has(dec.warningId)) {
+      duplicateWarningIds.push(dec.warningId);
       continue;
     }
     decisionMap.set(dec.warningId, dec);
@@ -149,9 +216,11 @@ export function validateEditorialDecisions(
     valid:
       missingWarningIds.length === 0 &&
       invalidReasonWarningIds.length === 0 &&
-      unknownWarningIds.length === 0,
+      unknownWarningIds.length === 0 &&
+      duplicateWarningIds.length === 0,
     missingWarningIds,
     invalidReasonWarningIds,
     unknownWarningIds,
+    duplicateWarningIds,
   };
 }

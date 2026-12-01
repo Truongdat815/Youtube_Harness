@@ -32,11 +32,19 @@ export function validateDraftSchemaAndRefs(
 
   const draft = parsed.data;
   const outlineSceneIds = new Set(outline.scenes.map((s) => s.sceneId));
-  const draftSceneIds = new Set(draft.scenes.map((s) => s.sceneId));
+  const draftSceneIds = new Set<string>();
   const passageMap = new Map(passages.map((p) => [p.passageId, p]));
   const sourceIds = new Set(sources.map((s) => s.sourceId));
 
   for (const sc of draft.scenes) {
+    if (draftSceneIds.has(sc.sceneId)) {
+      errors.push({
+        code: "SCHEMA_INVALID",
+        location: `scenes.${sc.sceneId}`,
+        message: `Cảnh ${sc.sceneId} bị trùng lặp nhiều lần trong bản nháp.`,
+      });
+    }
+    draftSceneIds.add(sc.sceneId);
     if (!outlineSceneIds.has(sc.sceneId)) {
       errors.push({
         code: "UNKNOWN_SCENE_ID",
@@ -95,11 +103,30 @@ export function validateVerifierSchemaAndRefs(
   }
 
   const output = parsed.data;
+  const hasDraftContent =
+    draft.title.trim().length > 0 ||
+    draft.description.trim().length > 0 ||
+    draft.scenes.some((s) => s.narration.trim().length > 0);
+  if (output.claims.length === 0 && hasDraftContent) {
+    errors.push({
+      code: "SCHEMA_INVALID",
+      location: "verifier.claims",
+      message: "Verifier trả về 0 phát biểu dù bản nháp có nội dung cần kiểm chứng.",
+    });
+  }
+
   const claimIds = new Set<string>();
   const passageMap = new Map(passages.map((p) => [p.passageId, p]));
   const sourceIds = new Set(sources.map((s) => s.sourceId));
 
   for (const claim of output.claims) {
+    if (claimIds.has(claim.claimId)) {
+      errors.push({
+        code: "SCHEMA_INVALID",
+        location: `claims.${claim.claimId}`,
+        message: `claimId ${claim.claimId} bị trùng lặp trong kết quả Verifier.`,
+      });
+    }
     claimIds.add(claim.claimId);
     const resolved = resolveDraftLocationText(draft, claim.location);
     if (!resolved.found) {

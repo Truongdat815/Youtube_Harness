@@ -1,4 +1,10 @@
-import type { CreatorBrief, DraftBundle, Passage, Source } from "../contracts.ts";
+import type {
+  CreatorBrief,
+  DraftBundle,
+  Passage,
+  Source,
+  TechnicalError,
+} from "../contracts.ts";
 import { PROMPT_VERSIONS } from "../constants.ts";
 import { UNTRUSTED_SOURCE_GUARD, wrapUntrustedPassages } from "./guard.ts";
 
@@ -7,6 +13,7 @@ export function buildVerifierPrompt(input: {
   draft: DraftBundle;
   sources: Source[];
   passages: Passage[];
+  previousErrors?: TechnicalError[];
 }): { system: string; user: string; promptVersion: string } {
   const sourceVisibility = new Map(input.sources.map((s) => [s.sourceId, s.visibility]));
   const wrapped = wrapUntrustedPassages(
@@ -43,11 +50,19 @@ export function buildVerifierPrompt(input: {
     })),
   };
 
-  const user = [
+  const parts = [
     `Góc nhìn creator:\n${JSON.stringify({ creatorAngle: input.brief.creatorAngle, creatorExperiences: input.brief.creatorExperiences })}`,
     `Nội dung cần kiểm chứng:\n${JSON.stringify(compactDraft)}`,
     wrapped,
-  ].join("\n\n");
+  ];
+
+  if (input.previousErrors && input.previousErrors.length > 0) {
+    parts.push(
+      `SỬA LỖI LẦN TRƯỚC — BẮT BUỘC TRÍCH NGUYÊN VĂN (COPY CHÍNH XÁC TỪNG TỪ) TỪ BẢN NHÁP, KHÔNG DIỄN GIẢI LẠI, KHÔNG TRÙNG claimId VÀ CHỈ DÙNG passageId CÓ THẬT:\n${JSON.stringify(input.previousErrors, null, 2)}`,
+    );
+  }
+
+  const user = parts.join("\n\n");
 
   return { system, user, promptVersion: PROMPT_VERSIONS.verifier };
 }
