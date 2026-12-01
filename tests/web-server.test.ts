@@ -309,6 +309,68 @@ test("Local Web Studio serves SVG favicon and executes background jobs via HTTP 
     };
     assert.equal(finalConv.snapshot.status, "AWAITING_FINAL_APPROVAL");
     assert.equal(finalConv.snapshot.draft?.version, 1);
+
+    // 4. Upload pasted reference doc & previous script via /api/uploads/text and start a run using them
+    const uploadBase = fs.mkdtempSync(path.join(os.tmpdir(), "yt-web-up-"));
+    const upSrv = await startHarnessWebServer({
+      port: 0,
+      baseDir: uploadBase,
+      runsDir: path.join(uploadBase, "runs"),
+      outputBaseDir: path.join(uploadBase, "out"),
+      envFilePath: path.join(uploadBase, ".env"),
+    });
+    try {
+      const refRes = await fetch(`${upSrv.url}/api/uploads/text`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: "reference",
+          fileName: "ghi-chu-rieng.md",
+          content: "Ghi chú nội bộ: ánh sáng xanh bước sóng ngắn bị tán xạ mạnh hơn ánh sáng đỏ.",
+        }),
+      });
+      assert.equal(refRes.status, 201);
+      const refData = (await refRes.json()) as { path: string; displayName: string };
+      assert.ok(refData.path.startsWith("runs/_uploads/reference/"));
+      assert.equal(refData.displayName, "ghi-chu-rieng.md");
+
+      const prevRes = await fetch(`${upSrv.url}/api/uploads/text`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: "previous",
+          fileName: "tap-cu.txt",
+          content: "Đây là đoạn kịch bản cũ dùng để đối chiếu tránh lặp nội dung trong video mới.",
+        }),
+      });
+      assert.equal(prevRes.status, 201);
+      const prevData = (await prevRes.json()) as { path: string };
+      assert.ok(prevData.path.startsWith("runs/_uploads/previous/"));
+
+      const runRes = await fetch(`${upSrv.url}/api/runs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "mock",
+          brief: {
+            topic: "Vì sao bầu trời có màu xanh?",
+            audience: "Học sinh",
+            targetMinutes: 5,
+            creatorAngle: "Giải thích bằng thí nghiệm ánh sáng",
+            referenceFiles: [refData.path],
+            previousScripts: [prevData.path],
+          },
+        }),
+      });
+      assert.equal(runRes.status, 201);
+      const runData = (await runRes.json()) as {
+        snapshot: { status: string; sources: Array<{ visibility: string }> };
+      };
+      assert.equal(runData.snapshot.status, "AWAITING_OUTLINE_APPROVAL");
+      assert.ok(runData.snapshot.sources.some((s) => s.visibility === "internal"));
+    } finally {
+      upSrv.server.close();
+    }
   } finally {
     server.close();
   }

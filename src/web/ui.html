@@ -394,6 +394,61 @@
       margin-right: 5px;
       vertical-align: middle;
     }
+    .upload-section {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-1);
+    }
+    .upload-hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin: 2px 0 8px;
+      line-height: 1.45;
+    }
+    .file-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .file-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--text);
+      max-width: 100%;
+    }
+    .file-chip-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 240px;
+    }
+    .file-chip button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+      padding: 0 2px;
+    }
+    .file-chip button:hover { color: var(--err-text); }
+    .paste-box {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
 
     /* Gemini-style Model/Mode Selector Pill */
     .mode-select {
@@ -1149,10 +1204,47 @@
       <input class="inp" id="bfMinutes" type="number" min="1" value="5" />
       <label class="lbl">Góc nhìn riêng của creator (có thể bỏ trống để kiểm tra bước hỏi bổ sung)</label>
       <textarea class="inp" id="bfAngle" rows="3" placeholder="Giải thích trực quan không công thức phức tạp..."></textarea>
-      <label class="lbl">Tài liệu nội bộ (mỗi dòng 1 đường dẫn .md/.txt)</label>
-      <textarea class="inp" id="bfRefs" rows="2"></textarea>
-      <label class="lbl">Kịch bản cũ để đối chiếu lặp (mỗi dòng 1 đường dẫn .md/.txt)</label>
-      <textarea class="inp" id="bfPrev" rows="2"></textarea>
+      <div class="upload-section">
+        <div class="row between">
+          <label class="lbl" style="margin:0;">Tài liệu nội bộ (tùy chọn)</label>
+          <div class="row">
+            <button type="button" class="btn-pill tonal sm" id="btnPickRefs">Chọn file .txt/.md</button>
+            <button type="button" class="btn-pill sm" id="btnTogglePasteRef">Dán nội dung</button>
+          </div>
+        </div>
+        <div class="upload-hint">Ghi chú, số liệu hoặc tài liệu riêng để AI kiểm chứng nội bộ — tuyệt đối không lộ ra mô tả YouTube. Bỏ trống nếu không cần.</div>
+        <input type="file" id="fileInputRefs" accept=".txt,.md,text/plain,text/markdown" multiple class="hidden" />
+        <div class="file-chips" id="bfRefsChips"></div>
+        <div class="paste-box hidden" id="pasteRefBox">
+          <input class="inp" id="pasteRefTitle" placeholder="Tên ghi chú (tùy chọn, ví dụ: ghi-chu-chuyen-gia.md)" />
+          <textarea class="inp" id="pasteRefText" rows="3" placeholder="Dán nội dung ghi chú, số liệu hoặc đoạn tài liệu của bạn vào đây..."></textarea>
+          <div class="row" style="justify-content:flex-end;">
+            <button type="button" class="btn-pill sm" id="btnCancelPasteRef">Đóng</button>
+            <button type="button" class="btn-pill primary sm" id="btnSavePasteRef">Thêm vào Brief</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="upload-section">
+        <div class="row between">
+          <label class="lbl" style="margin:0;">Kịch bản cũ để tránh lặp ý (tùy chọn)</label>
+          <div class="row">
+            <button type="button" class="btn-pill tonal sm" id="btnPickPrev">Chọn file .txt/.md</button>
+            <button type="button" class="btn-pill sm" id="btnTogglePastePrev">Dán nội dung</button>
+          </div>
+        </div>
+        <div class="upload-hint">Kịch bản các video trước của kênh bạn để hệ thống phát hiện và cảnh báo nếu bị trùng đoạn. Bỏ trống nếu chưa có.</div>
+        <input type="file" id="fileInputPrev" accept=".txt,.md,text/plain,text/markdown" multiple class="hidden" />
+        <div class="file-chips" id="bfPrevChips"></div>
+        <div class="paste-box hidden" id="pastePrevBox">
+          <input class="inp" id="pastePrevTitle" placeholder="Tên video/kịch bản cũ (tùy chọn, ví dụ: video-tap-1.md)" />
+          <textarea class="inp" id="pastePrevText" rows="3" placeholder="Dán toàn bộ hoặc các đoạn kịch bản cũ của bạn vào đây..."></textarea>
+          <div class="row" style="justify-content:flex-end;">
+            <button type="button" class="btn-pill sm" id="btnCancelPastePrev">Đóng</button>
+            <button type="button" class="btn-pill primary sm" id="btnSavePastePrev">Thêm vào Brief</button>
+          </div>
+        </div>
+      </div>
       <div class="row between" style="margin-top:16px;">
         <button class="btn-pill" data-close="modalBrief">Hủy</button>
         <button class="btn-pill primary" id="btnSubmitBrief">Bắt đầu tạo kịch bản</button>
@@ -2376,7 +2468,115 @@
       } catch (e) { el.textContent = e.message; toast(e.message, "err"); }
     };
 
-    // Brief Form
+    // Brief Form (file upload + paste text + demo presets)
+    const briefAttachments = {
+      reference: [], // [{ path, displayName }]
+      previous: [],
+    };
+
+    function baseFileName(p) {
+      return String(p || "").split(/[\\/]/).pop() || String(p || "");
+    }
+
+    function renderBriefAttachmentChips() {
+      const renderList = (containerId, category) => {
+        const el = $(containerId);
+        const list = briefAttachments[category];
+        if (!list.length) {
+          el.innerHTML = `<span style="font-size:12px;color:var(--muted);">Chưa đính kèm tệp nào (không bắt buộc).</span>`;
+          return;
+        }
+        el.innerHTML = list.map((item, idx) => `
+          <span class="file-chip" title="${esc(item.path)}">
+            <span class="file-chip-name">${esc(item.displayName)}</span>
+            <button type="button" data-cat="${category}" data-idx="${idx}" title="Gỡ tệp">&times;</button>
+          </span>
+        `).join("");
+        el.querySelectorAll("button[data-cat]").forEach((btn) => {
+          btn.onclick = () => {
+            briefAttachments[btn.dataset.cat].splice(Number(btn.dataset.idx), 1);
+            renderBriefAttachmentChips();
+          };
+        });
+      };
+      renderList("bfRefsChips", "reference");
+      renderList("bfPrevChips", "previous");
+    }
+
+    async function uploadBriefText(category, fileName, content) {
+      const res = await api("/api/uploads/text", {
+        method: "POST",
+        body: JSON.stringify({ category, fileName, content }),
+      });
+      briefAttachments[category].push({
+        path: res.path,
+        displayName: res.displayName || baseFileName(res.path),
+      });
+      renderBriefAttachmentChips();
+      return res;
+    }
+
+    async function handleFilePicker(fileList, category) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+      let ok = 0;
+      for (const file of files) {
+        if (!/\.(txt|md)$/i.test(file.name)) {
+          toast(`Bỏ qua "${file.name}": chỉ hỗ trợ file .txt hoặc .md`, "err");
+          continue;
+        }
+        const text = await file.text();
+        if (!text.trim()) {
+          toast(`Bỏ qua "${file.name}": file đang trống`, "err");
+          continue;
+        }
+        await uploadBriefText(category, file.name, text);
+        ok += 1;
+      }
+      if (ok > 0) {
+        toast(`Đã thêm ${ok} tệp vào Brief`);
+      }
+    }
+
+    $("btnPickRefs").onclick = () => $("fileInputRefs").click();
+    $("btnPickPrev").onclick = () => $("fileInputPrev").click();
+    $("fileInputRefs").onchange = async (e) => {
+      try { await handleFilePicker(e.target.files, "reference"); } catch (err) { toast(err.message, "err"); }
+      e.target.value = "";
+    };
+    $("fileInputPrev").onchange = async (e) => {
+      try { await handleFilePicker(e.target.files, "previous"); } catch (err) { toast(err.message, "err"); }
+      e.target.value = "";
+    };
+
+    $("btnTogglePasteRef").onclick = () => $("pasteRefBox").classList.toggle("hidden");
+    $("btnCancelPasteRef").onclick = () => $("pasteRefBox").classList.add("hidden");
+    $("btnSavePasteRef").onclick = async () => {
+      const text = $("pasteRefText").value.trim();
+      if (!text) { toast("Hãy dán nội dung tài liệu trước khi thêm.", "err"); return; }
+      try {
+        await uploadBriefText("reference", $("pasteRefTitle").value.trim() || "ghi-chu-noi-bo.md", text);
+        $("pasteRefTitle").value = "";
+        $("pasteRefText").value = "";
+        $("pasteRefBox").classList.add("hidden");
+        toast("Đã lưu tài liệu nội bộ vào Brief");
+      } catch (err) { toast(err.message, "err"); }
+    };
+
+    $("btnTogglePastePrev").onclick = () => $("pastePrevBox").classList.toggle("hidden");
+    $("btnCancelPastePrev").onclick = () => $("pastePrevBox").classList.add("hidden");
+    $("btnSavePastePrev").onclick = async () => {
+      const text = $("pastePrevText").value.trim();
+      if (!text) { toast("Hãy dán nội dung kịch bản cũ trước khi thêm.", "err"); return; }
+      try {
+        await uploadBriefText("previous", $("pastePrevTitle").value.trim() || "kich-ban-cu.md", text);
+        $("pastePrevTitle").value = "";
+        $("pastePrevText").value = "";
+        $("pastePrevBox").classList.add("hidden");
+        toast("Đã lưu kịch bản cũ vào Brief");
+      } catch (err) { toast(err.message, "err"); }
+    };
+
     async function fillBrief(name) {
       try {
         const b = await api("/api/fixtures/" + name);
@@ -2384,15 +2584,25 @@
         $("bfAudience").value = b.audience || "";
         $("bfMinutes").value = b.targetMinutes || 5;
         $("bfAngle").value = b.creatorAngle || "";
-        $("bfRefs").value = (b.referenceFiles || []).join("\n");
-        $("bfPrev").value = (b.previousScripts || []).join("\n");
+        briefAttachments.reference = (b.referenceFiles || []).map((p) => ({
+          path: p,
+          displayName: baseFileName(p),
+        }));
+        briefAttachments.previous = (b.previousScripts || []).map((p) => ({
+          path: p,
+          displayName: baseFileName(p),
+        }));
+        renderBriefAttachmentChips();
       } catch (e) { toast(e.message, "err"); }
     }
-    $("btnOpenBriefForm").onclick = () => openModal("modalBrief");
+    $("btnOpenBriefForm").onclick = () => {
+      renderBriefAttachmentChips();
+      openModal("modalBrief");
+    };
     $("btnFillDemo").onclick = () => fillBrief("demo");
     $("btnFillNoAngle").onclick = () => fillBrief("missing-angle");
     $("btnSubmitBrief").onclick = async () => {
-      if (app.busy) return;
+      if (isActiveBusy()) return;
       const topic = $("bfTopic").value.trim();
       const audience = $("bfAudience").value.trim();
       const targetMinutes = Number($("bfMinutes").value);
@@ -2402,13 +2612,33 @@
         toast("Thời lượng dự kiến phải là số dương.", "err");
         return;
       }
+      try {
+        // Auto-save any unsaved pasted text so user never loses what they typed
+        const pendingRef = $("pasteRefText").value.trim();
+        if (pendingRef) {
+          await uploadBriefText("reference", $("pasteRefTitle").value.trim() || "ghi-chu-noi-bo.md", pendingRef);
+          $("pasteRefTitle").value = "";
+          $("pasteRefText").value = "";
+          $("pasteRefBox").classList.add("hidden");
+        }
+        const pendingPrev = $("pastePrevText").value.trim();
+        if (pendingPrev) {
+          await uploadBriefText("previous", $("pastePrevTitle").value.trim() || "kich-ban-cu.md", pendingPrev);
+          $("pastePrevTitle").value = "";
+          $("pastePrevText").value = "";
+          $("pastePrevBox").classList.add("hidden");
+        }
+      } catch (e) {
+        toast(e.message, "err");
+        return;
+      }
       const brief = {
         topic,
         audience,
         targetMinutes,
         creatorAngle: $("bfAngle").value.trim(),
-        referenceFiles: $("bfRefs").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
-        previousScripts: $("bfPrev").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+        referenceFiles: briefAttachments.reference.map((x) => x.path),
+        previousScripts: briefAttachments.previous.map((x) => x.path),
       };
       closeModal("modalBrief");
       try {

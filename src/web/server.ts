@@ -24,7 +24,7 @@ import {
 import { formatRunVersionHistory, listRunSummaries } from "../history.ts";
 import { loadSourcesInputFile } from "../ingestion.ts";
 import { RunStore, assertSafeRunId } from "../run-store.ts";
-import { assertPathWithinBaseDir, readJsonFile, writeFileAtomic } from "../utils/fs.ts";
+import { assertPathWithinBaseDir, ensureDir, readJsonFile, writeFileAtomic } from "../utils/fs.ts";
 import { redactSecret } from "../utils/text.ts";
 import {
   VerifierBenchmarkDatasetSchema,
@@ -753,6 +753,44 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       }
       if (method === "GET" && pathname === "/api/fixtures/missing-angle") {
         sendJson(res, 200, readJsonFile(path.resolve(baseDir, "fixtures/brief-missing-angle.json")));
+        return;
+      }
+
+      // Upload .txt/.md file or pasted text for Brief reference docs / previous scripts
+      if (method === "POST" && pathname === "/api/uploads/text") {
+        const body = await readJsonBody(req);
+        const category = body.category === "previous" ? "previous" : body.category === "reference" ? "reference" : null;
+        if (!category) {
+          throw new HttpError(400, "Loại tài liệu không hợp lệ (chỉ chấp nhận reference hoặc previous).");
+        }
+        const content = typeof body.content === "string" ? body.content.trim() : "";
+        if (!content) {
+          throw new HttpError(400, "Nội dung tài liệu không được để trống.");
+        }
+        const byteLen = Buffer.byteLength(content, "utf8");
+        if (byteLen > 512 * 1024) {
+          throw new HttpError(413, "Tài liệu vượt quá giới hạn 512KB.");
+        }
+        const rawName = typeof body.fileName === "string" ? path.basename(body.fileName.trim()) : "";
+        const fallbackBase = category === "previous" ? "kich-ban-cu" : "tai-lieu-noi-bo";
+        const ext = /\.(txt|md)$/i.test(rawName) ? path.extname(rawName).toLowerCase() : ".md";
+        const stem = (rawName ? rawName.replace(/\.[^.]+$/, "") : fallbackBase)
+          .normalize("NFKD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[^a-zA-Z0-9_-]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 60) || fallbackBase;
+        const storedFileName = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${stem}${ext}`;
+        const uploadsDir = path.resolve(baseDir, "runs", "_uploads", category);
+        ensureDir(uploadsDir);
+        const targetPath = assertPathWithinBaseDir(storedFileName, uploadsDir);
+        writeFileAtomic(targetPath, content + "\n");
+        const relPath = path.relative(path.resolve(baseDir), targetPath).replace(/\\/g, "/");
+        sendJson(res, 201, {
+          path: relPath,
+          displayName: rawName || `${stem}${ext}`,
+          bytes: byteLen,
+        });
         return;
       }
 
