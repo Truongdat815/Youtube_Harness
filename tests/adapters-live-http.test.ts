@@ -188,6 +188,150 @@ test("DeepSeekModelAdapter gives reasoning/v4 models 16384 max_tokens and retrie
   assert.deepEqual(retryMaxTokens, [8192, 16384]);
 });
 
+test("DeepSeekModelAdapter splits multi-scene writer & verifier into sequential micro-tasks with progress callbacks", async () => {
+  const progressEvents: Array<{ role: string; stepIndex: number; totalSteps: number; sceneId?: string }> = [];
+  let writerCalls = 0;
+  let verifierCalls = 0;
+
+  const fakeFetch: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as {
+      messages: Array<{ content: string }>;
+      thinking?: { type: string };
+    };
+    const promptText = body.messages.map((m) => m.content).join("\n");
+    // v4 model should request thinking disabled for fast predictable responses
+    assert.deepEqual(body.thinking, { type: "disabled" });
+
+    if (promptText.includes("viết từng cảnh tuần tự")) {
+      writerCalls += 1;
+      const sid = promptText.includes("S01") && !promptText.includes("CHỈ viết DUY NHẤT cảnh S02") ? "S01" : "S02";
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: JSON.stringify({
+                  sceneId: sid,
+                  narration: `Lời thoại cảnh ${sid} giải thích ánh sáng xanh.`,
+                  visualCue: `Minh họa cảnh ${sid}`,
+                  seconds: 40,
+                  passageIds: ["P01"],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (promptText.includes("chốt tiêu đề và mô tả")) {
+      writerCalls += 1;
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: JSON.stringify({
+                  title: "Vì sao bầu trời màu xanh?",
+                  description: "Giải thích tán xạ Rayleigh ngắn gọn.",
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    // Sequential verifier micro-calls
+    verifierCalls += 1;
+    const isMeta = promptText.includes("CHỈ kiểm chứng title và description");
+    const loc = isMeta
+      ? "title"
+      : promptText.includes("CHỈ kiểm chứng cảnh S01")
+        ? "scenes.S01.narration"
+        : "scenes.S02.narration";
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                claims: [
+                  {
+                    claimId: "C01",
+                    location: loc,
+                    text: isMeta ? "Vì sao bầu trời màu xanh?" : `Lời thoại cảnh ${loc.includes("S01") ? "S01" : "S02"}`,
+                    kind: "fact",
+                  },
+                ],
+                evidenceLinks: [
+                  { claimId: "C01", passageId: "P01", verdict: "supports", rationale: "Khớp nguồn" },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  };
+
+  const adapter = new DeepSeekModelAdapter(
+    {
+      modelApiKey: "ds-key",
+      modelName: "deepseek/deepseek-v4.1-flash-1017-free",
+      modelBaseUrl: "https://api.tokenrouter.com/v1",
+      modelTimeoutMs: 5000,
+    },
+    fakeFetch,
+    (ev) => {
+      progressEvents.push({
+        role: ev.role,
+        stepIndex: ev.stepIndex,
+        totalSteps: ev.totalSteps,
+        sceneId: ev.completedScene?.sceneId,
+      });
+    },
+  );
+
+  const draft = (await adapter.generate("writer", {
+    brief: TEST_BRIEF,
+    outline: {
+      version: 1,
+      estimatedMinutes: 5,
+      scenes: [
+        { sceneId: "S01", purpose: "Mở đầu", keyPoints: ["A"], seconds: 40, passageIds: ["P01"] },
+        { sceneId: "S02", purpose: "Giải thích", keyPoints: ["B"], seconds: 50, passageIds: ["P01"] },
+      ],
+    },
+    sources: [{ sourceId: "S1", title: "Nguồn", originId: "o1", visibility: "public" }],
+    passages: [{ passageId: "P01", sourceId: "S1", text: "Ánh sáng xanh tán xạ mạnh." }],
+    nextVersion: 1,
+  })) as { title: string; scenes: Array<{ sceneId: string }> };
+
+  // 2 scenes + 1 meta = 3 small sequential calls
+  assert.equal(writerCalls, 3);
+  assert.equal(draft.title, "Vì sao bầu trời màu xanh?");
+  assert.deepEqual(draft.scenes.map((s) => s.sceneId), ["S01", "S02"]);
+  assert.ok(progressEvents.some((e) => e.role === "writer" && e.sceneId === "S01"));
+  assert.ok(progressEvents.some((e) => e.role === "writer" && e.sceneId === "S02"));
+
+  const verified = (await adapter.generate("verifier", {
+    brief: TEST_BRIEF,
+    draft,
+    sources: [{ sourceId: "S1", title: "Nguồn", originId: "o1", visibility: "public" }],
+    passages: [{ passageId: "P01", sourceId: "S1", text: "Ánh sáng xanh tán xạ mạnh." }],
+  })) as { claims: Array<{ claimId: string }>; evidenceLinks: Array<{ claimId: string }> };
+
+  // 1 meta + 2 scenes = 3 small sequential calls, renumbered C01/C02/C03 cleanly
+  assert.equal(verifierCalls, 3);
+  assert.deepEqual(verified.claims.map((c) => c.claimId), ["C01", "C02", "C03"]);
+  assert.deepEqual(verified.evidenceLinks.map((l) => l.claimId), ["C01", "C02", "C03"]);
+});
+
 test("DeepSeekModelAdapter throws clear error on HTTP 429 and timeout", async () => {
   const rateLimitFetch: typeof fetch = async () => new Response("rate limited", { status: 429 });
   const adapter = new DeepSeekModelAdapter(

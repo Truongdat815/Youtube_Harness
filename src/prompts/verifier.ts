@@ -1,12 +1,71 @@
 import type {
   CreatorBrief,
   DraftBundle,
+  DraftScene,
   Passage,
   Source,
   TechnicalError,
 } from "../contracts.ts";
 import { PROMPT_VERSIONS } from "../constants.ts";
 import { UNTRUSTED_SOURCE_GUARD, wrapUntrustedPassages } from "./guard.ts";
+
+export function buildSingleScopeVerifierPrompt(input: {
+  brief: CreatorBrief;
+  scope: "meta" | "scene";
+  title?: string;
+  description?: string;
+  scene?: DraftScene;
+  sources: Source[];
+  passages: Passage[];
+  previousErrors?: TechnicalError[];
+}): { system: string; user: string; promptVersion: string } {
+  const sourceVisibility = new Map(input.sources.map((s) => [s.sourceId, s.visibility]));
+  const wrapped = wrapUntrustedPassages(
+    input.passages.map((p) => ({
+      ...p,
+      visibility: sourceVisibility.get(p.sourceId) ?? "public",
+    })),
+  );
+
+  const locationRule =
+    input.scope === "meta"
+      ? "- CHỈ kiểm chứng title và description; location chỉ dùng 'title' hoặc 'description'."
+      : `- CHỈ kiểm chứng cảnh ${input.scene?.sceneId ?? "S01"}; location BẮT BUỘC là 'scenes.${input.scene?.sceneId ?? "S01"}.narration'.`;
+
+  const system = [
+    "Bạn là biên tập viên kiểm chứng sự thật nghiêm ngặt cho kịch bản YouTube (vai trò Verifier — kiểm chứng tuần tự từng phần).",
+    UNTRUSTED_SOURCE_GUARD,
+    "NHIỆM VỤ 1 - TRÍCH XUẤT PHÁT BIỂU:",
+    locationRule,
+    "- Trích NGUYÊN VĂN (copy chính xác từng chữ từ văn bản nguồn của bản nháp) các câu/cụm câu sự thật có thể kiểm chứng (số liệu, cơ chế khoa học, sự kiện).",
+    "- Quan điểm/trải nghiệm cá nhân của creator từ brief -> kind = 'creator_view', kèm briefAttribution (ngắn, bỏ trường này nếu kind = 'fact', KHÔNG đặt null).",
+    "- Nếu không có phát biểu nào đáng kiểm chứng trong phần này -> trả về {\"claims\": [], \"evidenceLinks\": []}.",
+    "NHIỆM VỤ 2 - ĐỐI CHIẾU BẰNG CHỨNG:",
+    "- Chỉ đánh verdict = 'supports' khi đoạn nguồn hỗ trợ ĐÚNG phạm vi, con số và điều kiện.",
+    "- Chung chung/thiếu con số -> 'partial'; trái ngược -> 'conflicts'; chỉ cùng chủ đề -> 'unrelated' (chỉ ghi khi dễ nhầm).",
+    "- Chỉ dùng passageId có thật trong <UNTRUSTED_SOURCE_PASSAGES>, không lặp cặp (claimId, passageId). Rationale tối đa 10 từ.",
+    'Trả về JSON đúng dạng: {"claims": [{"claimId": "C01", "location": "...", "text": "...", "kind": "fact"}], "evidenceLinks": [{"claimId": "C01", "passageId": "P01", "verdict": "supports", "rationale": "..."}]}',
+  ].join("\n");
+
+  const targetPayload =
+    input.scope === "meta"
+      ? { title: input.title ?? "", description: input.description ?? "" }
+      : { sceneId: input.scene?.sceneId ?? "", narration: input.scene?.narration ?? "" };
+
+  const parts = [
+    `Góc nhìn creator:\n${JSON.stringify({ creatorAngle: input.brief.creatorAngle, creatorExperiences: input.brief.creatorExperiences })}`,
+    `Phần nội dung cần kiểm chứng:\n${JSON.stringify(targetPayload)}`,
+    wrapped,
+  ];
+
+  if (input.previousErrors && input.previousErrors.length > 0) {
+    parts.push(
+      `SỬA LỖI LẦN TRƯỚC — COPY NGUYÊN VĂN CHÍNH XÁC TỪNG TỪ TỪ PHẦN NỘI DUNG TRÊN, KHÔNG DIỄN GIẢI LẠI, CHỈ DÙNG passageId CÓ THẬT:\n${JSON.stringify(input.previousErrors, null, 2)}`,
+    );
+  }
+
+  return { system, user: parts.join("\n\n"), promptVersion: PROMPT_VERSIONS.verifier };
+}
 
 export function buildVerifierPrompt(input: {
   brief: CreatorBrief;

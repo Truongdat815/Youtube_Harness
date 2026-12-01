@@ -1,14 +1,16 @@
 import type { HarnessConfig } from "../config.ts";
-import type {
-  BriefCheckResult,
-  CreatorBrief,
-  DraftBundle,
-  ModelRole,
-  Outline,
-  Passage,
-  Source,
-  TechnicalError,
-  VerifierModelOutput,
+import {
+  DraftSceneSchema,
+  type BriefCheckResult,
+  type CreatorBrief,
+  type DraftBundle,
+  type DraftScene,
+  type ModelRole,
+  type Outline,
+  type Passage,
+  type Source,
+  type TechnicalError,
+  type VerifierModelOutput,
 } from "../contracts.ts";
 import { BRIEF_ANGLE_QUESTIONS } from "../constants.ts";
 import { buildBriefQuestionPrompt } from "../prompts/brief.ts";
@@ -16,13 +18,31 @@ import { buildChatBriefPrompt, type ChatTurnMessage } from "../prompts/chat.ts";
 import { extractJsonFromModelText } from "../prompts/guard.ts";
 import { redactSecret } from "../utils/text.ts";
 import { buildOutlinePrompt } from "../prompts/outline.ts";
-import { buildVerifierPrompt } from "../prompts/verifier.ts";
-import { buildWriterPrompt } from "../prompts/writer.ts";
+import { buildSingleScopeVerifierPrompt, buildVerifierPrompt } from "../prompts/verifier.ts";
+import {
+  buildDraftMetaWriterPrompt,
+  buildSingleSceneWriterPrompt,
+  buildWriterPrompt,
+} from "../prompts/writer.ts";
+
+export interface ModelProgressEvent {
+  role: ModelRole;
+  stepIndex: number;
+  totalSteps: number;
+  stage: string;
+  completedScene?: DraftScene;
+  partialTitle?: string;
+  partialDescription?: string;
+  completedScope?: string;
+}
+
+export type ModelProgressListener = (event: ModelProgressEvent) => void;
 
 export interface ModelAdapter {
   readonly providerName: string;
   readonly modelName: string;
   generate(role: ModelRole, input: Record<string, unknown>): Promise<unknown>;
+  setProgressListener?(listener?: ModelProgressListener): void;
 }
 
 export interface MockModelOptions {
@@ -514,10 +534,12 @@ export class DeepSeekModelAdapter implements ModelAdapter {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private progressListener?: ModelProgressListener;
 
   constructor(
     config: Pick<HarnessConfig, "modelApiKey" | "modelName" | "modelBaseUrl" | "modelTimeoutMs">,
     fetchImpl: typeof fetch = fetch,
+    progressListener?: ModelProgressListener,
   ) {
     this.apiKey = config.modelApiKey;
     this.modelName = config.modelName;
@@ -530,6 +552,19 @@ export class DeepSeekModelAdapter implements ModelAdapter {
         ? config.modelTimeoutMs
         : 180_000;
     this.fetchImpl = fetchImpl;
+    this.progressListener = progressListener;
+  }
+
+  setProgressListener(listener?: ModelProgressListener): void {
+    this.progressListener = listener;
+  }
+
+  private emitProgress(event: ModelProgressEvent): void {
+    try {
+      this.progressListener?.(event);
+    } catch {
+      // Progress listener failures must never break model execution
+    }
   }
 
   private buildRolePrompt(role: ModelRole, input: Record<string, unknown>): {
@@ -590,30 +625,42 @@ export class DeepSeekModelAdapter implements ModelAdapter {
     }
   }
 
-  async generate(role: ModelRole, input: Record<string, unknown>): Promise<unknown> {
-    const { system, user, temperature } = this.buildRolePrompt(role, input);
-    const initialMaxTokens = computeInitialMaxTokens(this.modelName, role);
+  private async requestChatJson(
+    role: ModelRole,
+    system: string,
+    user: string,
+    temperature: number,
+    initialMaxTokens: number,
+  ): Promise<unknown> {
+    const prefersDisabledThinking = /deepseek.*v4|v4.*flash/i.test(this.modelName);
 
-    const callOnce = async (maxTokens: number): Promise<OpenAIChatCompletionResponse> => {
+    const callOnce = async (
+      maxTokens: number,
+      disableThinking: boolean,
+    ): Promise<OpenAIChatCompletionResponse> => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       try {
+        const bodyPayload: Record<string, unknown> = {
+          model: this.modelName,
+          temperature,
+          max_tokens: maxTokens,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+        };
+        if (disableThinking) {
+          bodyPayload.thinking = { type: "disabled" };
+        }
         const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${this.apiKey}`,
           },
-          body: JSON.stringify({
-            model: this.modelName,
-            temperature,
-            max_tokens: maxTokens,
-            response_format: { type: "json_object" },
-            messages: [
-              { role: "system", content: system },
-              { role: "user", content: user },
-            ],
-          }),
+          body: JSON.stringify(bodyPayload),
           signal: controller.signal,
         });
 
@@ -644,16 +691,19 @@ export class DeepSeekModelAdapter implements ModelAdapter {
     };
 
     let usedMaxTokens = initialMaxTokens;
+    let disableThinking = prefersDisabledThinking;
     let payload: OpenAIChatCompletionResponse;
     try {
-      payload = await callOnce(usedMaxTokens);
+      payload = await callOnce(usedMaxTokens, disableThinking);
     } catch (err) {
       const httpStatus = (err as { httpStatus?: number })?.httpStatus;
       const msg = err instanceof Error ? err.message : "";
-      // Some OpenAI-compatible gateways cap max_tokens at 8192; gracefully downgrade once if rejected
-      if (httpStatus === 400 && usedMaxTokens > STANDARD_MAX_TOKENS_CAP && /max_tokens/i.test(msg)) {
+      if (httpStatus === 400 && disableThinking && /thinking/i.test(msg)) {
+        disableThinking = false;
+        payload = await callOnce(usedMaxTokens, false);
+      } else if (httpStatus === 400 && usedMaxTokens > STANDARD_MAX_TOKENS_CAP && /max_tokens/i.test(msg)) {
         usedMaxTokens = STANDARD_MAX_TOKENS_CAP;
-        payload = await callOnce(usedMaxTokens);
+        payload = await callOnce(usedMaxTokens, disableThinking);
       } else {
         throw err;
       }
@@ -663,7 +713,7 @@ export class DeepSeekModelAdapter implements ModelAdapter {
     // If output hit length limit below ceiling (e.g. reasoning model emitting reasoning_content), retry once with ceiling
     if (choice?.finish_reason === "length" && usedMaxTokens < MAX_TOKENS_CEILING) {
       usedMaxTokens = MAX_TOKENS_CEILING;
-      payload = await callOnce(usedMaxTokens);
+      payload = await callOnce(usedMaxTokens, disableThinking);
       choice = payload.choices?.[0];
     }
 
@@ -686,6 +736,281 @@ export class DeepSeekModelAdapter implements ModelAdapter {
     }
 
     return extractJsonFromModelText(content);
+  }
+
+  private async generateWriterSequential(input: Record<string, unknown>): Promise<DraftBundle> {
+    const brief = input.brief as CreatorBrief;
+    const outline = input.outline as Outline;
+    const sources = (input.sources as Source[]) ?? [];
+    const passages = (input.passages as Passage[]) ?? [];
+    const nextVersion = Number(input.nextVersion ?? 1);
+    const revisionNote = input.revisionNote as string | undefined;
+    const previousDraft = input.previousDraft as DraftBundle | undefined;
+    const technicalErrors = (input.technicalErrors as TechnicalError[] | undefined) ?? [];
+
+    const validPassageIds = new Set(passages.map((p) => p.passageId));
+    const prevSceneMap = new Map((previousDraft?.scenes ?? []).map((s) => [s.sceneId, s]));
+    const completedScenes: DraftScene[] = [];
+    const totalSteps = outline.scenes.length + 1;
+
+    for (let i = 0; i < outline.scenes.length; i += 1) {
+      const scOutline = outline.scenes[i];
+      this.emitProgress({
+        role: "writer",
+        stepIndex: i + 1,
+        totalSteps,
+        stage: `Đang viết Cảnh ${scOutline.sceneId} (${i + 1}/${totalSteps})...`,
+      });
+
+      const sceneErrors = technicalErrors.filter(
+        (e) => !e.location || e.location.includes(scOutline.sceneId),
+      );
+      const p = buildSingleSceneWriterPrompt({
+        brief,
+        outlineVersion: outline.version,
+        sceneOutline: scOutline,
+        sceneIndex: i,
+        totalScenes: outline.scenes.length,
+        sources,
+        passages,
+        completedScenes,
+        revisionNote,
+        previousScene: prevSceneMap.get(scOutline.sceneId),
+        technicalErrors: sceneErrors.length > 0 ? sceneErrors : undefined,
+      });
+
+      let parsedScene: DraftScene | null = null;
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const raw = (await this.requestChatJson(
+            "writer",
+            p.system,
+            p.user,
+            0.45,
+            computeInitialMaxTokens(this.modelName, "ask_brief"),
+          )) as Record<string, unknown>;
+          const rawPids = Array.isArray(raw.passageIds)
+            ? raw.passageIds.filter((x): x is string => typeof x === "string" && validPassageIds.has(x.trim()))
+            : [];
+          const normalized = DraftSceneSchema.parse({
+            sceneId: scOutline.sceneId,
+            narration: typeof raw.narration === "string" ? raw.narration : "",
+            visualCue: typeof raw.visualCue === "string" ? raw.visualCue : scOutline.purpose,
+            seconds:
+              typeof raw.seconds === "number" && Number.isFinite(raw.seconds) && raw.seconds > 0
+                ? Math.round(raw.seconds)
+                : scOutline.seconds,
+            passageIds: [...new Set(rawPids)],
+          });
+          parsedScene = normalized;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      if (!parsedScene) {
+        throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+      }
+      completedScenes.push(parsedScene);
+      this.emitProgress({
+        role: "writer",
+        stepIndex: i + 1,
+        totalSteps,
+        stage: `Đã xong Cảnh ${scOutline.sceneId} (${i + 1}/${totalSteps})`,
+        completedScene: parsedScene,
+      });
+    }
+
+    this.emitProgress({
+      role: "writer",
+      stepIndex: totalSteps,
+      totalSteps,
+      stage: `Đang chốt tiêu đề & mô tả video (${totalSteps}/${totalSteps})...`,
+    });
+
+    const metaPrompt = buildDraftMetaWriterPrompt({
+      brief,
+      scenes: completedScenes,
+      revisionNote,
+      previousTitle: previousDraft?.title,
+      previousDescription: previousDraft?.description,
+    });
+    const rawMeta = (await this.requestChatJson(
+      "writer",
+      metaPrompt.system,
+      metaPrompt.user,
+      0.35,
+      computeInitialMaxTokens(this.modelName, "ask_brief"),
+    )) as Record<string, unknown>;
+
+    const title =
+      typeof rawMeta.title === "string" && rawMeta.title.trim().length > 0
+        ? rawMeta.title.trim()
+        : brief.topic;
+    const description =
+      typeof rawMeta.description === "string" && rawMeta.description.trim().length > 0
+        ? rawMeta.description.trim()
+        : `Video giáo dục về chủ đề ${brief.topic}.`;
+
+    this.emitProgress({
+      role: "writer",
+      stepIndex: totalSteps,
+      totalSteps,
+      stage: `Đã viết xong toàn bộ ${completedScenes.length} cảnh!`,
+      partialTitle: title,
+      partialDescription: description,
+    });
+
+    return {
+      version: nextVersion,
+      outlineVersion: outline.version,
+      title,
+      description,
+      scenes: completedScenes,
+      revisionNote: revisionNote || undefined,
+    };
+  }
+
+  private async generateVerifierSequential(input: Record<string, unknown>): Promise<VerifierModelOutput> {
+    const brief = input.brief as CreatorBrief;
+    const draft = input.draft as DraftBundle;
+    const sources = (input.sources as Source[]) ?? [];
+    const passages = (input.passages as Passage[]) ?? [];
+    const previousErrors = (input.previousErrors as TechnicalError[] | undefined) ?? [];
+
+    const totalSteps = draft.scenes.length + 1;
+    const mergedClaims: VerifierModelOutput["claims"] = [];
+    const mergedLinks: VerifierModelOutput["evidenceLinks"] = [];
+    const seenLinkKeys = new Set<string>();
+    let claimCounter = 0;
+
+    const appendChunk = (chunkRaw: unknown) => {
+      const obj = (chunkRaw && typeof chunkRaw === "object" ? chunkRaw : {}) as {
+        claims?: Array<Record<string, unknown>>;
+        evidenceLinks?: Array<Record<string, unknown>>;
+      };
+      const localIdMap = new Map<string, string>();
+      for (const rawClaim of obj.claims ?? []) {
+        if (!rawClaim || typeof rawClaim !== "object") continue;
+        const oldId = typeof rawClaim.claimId === "string" ? rawClaim.claimId : "";
+        claimCounter += 1;
+        const newId = `C${String(claimCounter).padStart(2, "0")}`;
+        if (oldId) localIdMap.set(oldId, newId);
+        mergedClaims.push({
+          ...(rawClaim as VerifierModelOutput["claims"][number]),
+          claimId: newId,
+        });
+      }
+      for (const rawLink of obj.evidenceLinks ?? []) {
+        if (!rawLink || typeof rawLink !== "object") continue;
+        const oldClaimId = typeof rawLink.claimId === "string" ? rawLink.claimId : "";
+        const mappedClaimId = localIdMap.get(oldClaimId);
+        const passageId = typeof rawLink.passageId === "string" ? rawLink.passageId : "";
+        if (!mappedClaimId || !passageId) continue;
+        const pairKey = `${mappedClaimId}::${passageId}`;
+        if (seenLinkKeys.has(pairKey)) continue;
+        seenLinkKeys.add(pairKey);
+        mergedLinks.push({
+          ...(rawLink as VerifierModelOutput["evidenceLinks"][number]),
+          claimId: mappedClaimId,
+        });
+      }
+    };
+
+    const runScopeWithRetry = async (system: string, user: string) => {
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          return await this.requestChatJson(
+            "verifier",
+            system,
+            user,
+            0.0,
+            computeInitialMaxTokens(this.modelName, "chat_brief"),
+          );
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+    };
+
+    // Step 1: verify title & description
+    this.emitProgress({
+      role: "verifier",
+      stepIndex: 1,
+      totalSteps,
+      stage: `Đang kiểm chứng tiêu đề & mô tả (1/${totalSteps})...`,
+    });
+    const metaErrors = previousErrors.filter(
+      (e) => !e.location || e.location === "title" || e.location === "description",
+    );
+    const metaPrompt = buildSingleScopeVerifierPrompt({
+      brief,
+      scope: "meta",
+      title: draft.title,
+      description: draft.description,
+      sources,
+      passages,
+      previousErrors: metaErrors.length > 0 ? metaErrors : undefined,
+    });
+    appendChunk(await runScopeWithRetry(metaPrompt.system, metaPrompt.user));
+
+    // Steps 2..N+1: verify each scene sequentially
+    for (let i = 0; i < draft.scenes.length; i += 1) {
+      const sc = draft.scenes[i];
+      const stepIdx = i + 2;
+      this.emitProgress({
+        role: "verifier",
+        stepIndex: stepIdx,
+        totalSteps,
+        stage: `Đang kiểm chứng Cảnh ${sc.sceneId} (${stepIdx}/${totalSteps})...`,
+      });
+      const scErrors = previousErrors.filter(
+        (e) => !e.location || e.location.includes(sc.sceneId),
+      );
+      const scPrompt = buildSingleScopeVerifierPrompt({
+        brief,
+        scope: "scene",
+        scene: sc,
+        sources,
+        passages,
+        previousErrors: scErrors.length > 0 ? scErrors : undefined,
+      });
+      appendChunk(await runScopeWithRetry(scPrompt.system, scPrompt.user));
+      this.emitProgress({
+        role: "verifier",
+        stepIndex: stepIdx,
+        totalSteps,
+        stage: `Đã kiểm chứng xong Cảnh ${sc.sceneId} (${stepIdx}/${totalSteps})`,
+        completedScope: sc.sceneId,
+      });
+    }
+
+    return {
+      claims: mergedClaims,
+      evidenceLinks: mergedLinks,
+    };
+  }
+
+  async generate(role: ModelRole, input: Record<string, unknown>): Promise<unknown> {
+    if (role === "writer") {
+      const outline = input.outline as Outline | undefined;
+      if (outline && Array.isArray(outline.scenes) && outline.scenes.length > 1) {
+        return this.generateWriterSequential(input);
+      }
+    }
+    if (role === "verifier") {
+      const draft = input.draft as DraftBundle | undefined;
+      if (draft && Array.isArray(draft.scenes) && draft.scenes.length > 1) {
+        return this.generateVerifierSequential(input);
+      }
+    }
+    const { system, user, temperature } = this.buildRolePrompt(role, input);
+    const initialMaxTokens = computeInitialMaxTokens(this.modelName, role);
+    return this.requestChatJson(role, system, user, temperature, initialMaxTokens);
   }
 }
 

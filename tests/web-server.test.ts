@@ -305,10 +305,34 @@ test("Local Web Studio serves SVG favicon and executes background jobs via HTTP 
     assert.equal(approveDone?.status, "done");
 
     const finalConv = (await (await fetch(`${url}/api/conversations/${convId}`)).json()) as {
-      snapshot: { status: string; draft?: { version: number } };
+      snapshot: { runId: string; status: string; draft?: { version: number }; budget: { writerCalls: number } };
     };
     assert.equal(finalConv.snapshot.status, "AWAITING_FINAL_APPROVAL");
     assert.equal(finalConv.snapshot.draft?.version, 1);
+
+    // 3b. Retry verification ONLY keeps draft v1 and does NOT re-call Writer
+    const writerBefore = finalConv.snapshot.budget.writerCalls;
+    const retryVerRes = await fetch(`${url}/api/runs/${finalConv.snapshot.runId}/retry-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ background: true }),
+    });
+    assert.equal(retryVerRes.status, 202);
+    const retryVerAcc = (await retryVerRes.json()) as { job: { id: string } };
+    for (let i = 0; i < 40; i++) {
+      const j = (await (await fetch(`${url}/api/jobs/${retryVerAcc.job.id}`)).json()) as { status: string };
+      if (j.status !== "running") {
+        assert.equal(j.status, "done");
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    const afterRetryVer = (await (await fetch(`${url}/api/conversations/${convId}`)).json()) as {
+      snapshot: { draft?: { version: number }; report?: { reportVersion: number }; budget: { writerCalls: number } };
+    };
+    assert.equal(afterRetryVer.snapshot.draft?.version, 1);
+    assert.equal(afterRetryVer.snapshot.report?.reportVersion, 2);
+    assert.equal(afterRetryVer.snapshot.budget.writerCalls, writerBefore);
 
     // 4. Upload pasted reference doc & previous script via /api/uploads/text and start a run using them
     const uploadBase = fs.mkdtempSync(path.join(os.tmpdir(), "yt-web-up-"));

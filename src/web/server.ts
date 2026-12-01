@@ -4,7 +4,11 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import { createImageAdapter } from "../adapters/gemini-image.ts";
-import { createModelAdapter } from "../adapters/model.ts";
+import {
+  createModelAdapter,
+  type ModelAdapter,
+  type ModelProgressEvent,
+} from "../adapters/model.ts";
 import { MockSearchAdapter, createSearchAdapter } from "../adapters/search.ts";
 import { DeepSeekBriefChatSession, sanitizeChatBriefPatch } from "../chat-brief.ts";
 import { assertLiveEnvReady, loadConfig, loadDotEnvFile } from "../config.ts";
@@ -12,6 +16,7 @@ import {
   CreatorBriefSchema,
   ReviewDecisionSchema,
   type CreatorBrief,
+  type DraftScene,
   type RunMode,
   type RunSnapshot,
 } from "../contracts.ts";
@@ -58,6 +63,11 @@ export interface BackgroundJob {
   kind: string;
   title: string;
   stage: string;
+  stepIndex?: number;
+  totalSteps?: number;
+  partialScenes?: DraftScene[];
+  partialTitle?: string;
+  partialDescription?: string;
   status: "running" | "done" | "error";
   startedAt: string;
   updatedAt: string;
@@ -392,6 +402,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     work: (controls: {
       setStage: (stage: string) => void;
       setRunId: (runId: string) => void;
+      attachModel: (model: ModelAdapter) => void;
     }) => Promise<string>;
   }): BackgroundJob => {
     const existingRunning = findRunningJobFor(input.convId, input.runId);
@@ -417,6 +428,25 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     jobs.set(id, job);
     pruneOldJobs();
 
+    const handleModelProgress = (ev: ModelProgressEvent) => {
+      job.stage = ev.stage;
+      job.stepIndex = ev.stepIndex;
+      job.totalSteps = ev.totalSteps;
+      if (ev.completedScene) {
+        const list = job.partialScenes ?? [];
+        const existingIdx = list.findIndex((s) => s.sceneId === ev.completedScene?.sceneId);
+        if (existingIdx >= 0) {
+          list[existingIdx] = ev.completedScene;
+        } else {
+          list.push(ev.completedScene);
+        }
+        job.partialScenes = list;
+      }
+      if (ev.partialTitle) job.partialTitle = ev.partialTitle;
+      if (ev.partialDescription) job.partialDescription = ev.partialDescription;
+      job.updatedAt = new Date().toISOString();
+    };
+
     void (async () => {
       try {
         const resultMessage = await input.work({
@@ -427,6 +457,9 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           setRunId: (runId: string) => {
             job.runId = runId;
             job.updatedAt = new Date().toISOString();
+          },
+          attachModel: (model: ModelAdapter) => {
+            model.setProgressListener?.(handleModelProgress);
           },
         });
         const doneAt = new Date().toISOString();
@@ -1239,15 +1272,16 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const existing = store.load(runId);
           const version = Number(body.version);
           const approvedBy = String(body.approvedBy ?? "creator");
-          const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
+          const { workflow, model } = buildWorkflow(existing.mode, { requireSearch: false });
           if (body.background === true) {
             const job = enqueueBackgroundJob({
               convId: findConvIdForRun(runId),
               runId,
               kind: "approve_outline",
               title: existing.brief.topic.slice(0, 80),
-              stage: "Đang viết kịch bản chi tiết & kiểm chứng bằng chứng...",
-              work: async () => {
+              stage: "Đang viết từng cảnh tuần tự & kiểm chứng bằng chứng...",
+              work: async ({ attachModel }) => {
+                attachModel(model);
                 const snapshot = await workflow.approveOutline(runId, version, approvedBy);
                 await syncConversationForRun(runId, snapshot);
                 return snapshot.status === "AWAITING_FINAL_APPROVAL"
@@ -1268,7 +1302,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const body = await readJsonBody(req);
           const existing = store.load(runId);
           const note = String(body.note ?? "");
-          const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
+          const { workflow, model } = buildWorkflow(existing.mode, { requireSearch: false });
           if (body.background === true) {
             const job = enqueueBackgroundJob({
               convId: findConvIdForRun(runId),
@@ -1276,7 +1310,8 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
               kind: "revise_outline",
               title: existing.brief.topic.slice(0, 80),
               stage: "Đang lập lại dàn ý theo góp ý của bạn...",
-              work: async () => {
+              work: async ({ attachModel }) => {
+                attachModel(model);
                 const snapshot = await workflow.reviseOutline(runId, note);
                 await syncConversationForRun(runId, snapshot);
                 return `Đã hoàn tất dàn ý v${snapshot.outline?.version ?? 1}!`;
@@ -1295,15 +1330,16 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const body = await readJsonBody(req);
           const existing = store.load(runId);
           const note = String(body.note ?? "");
-          const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
+          const { workflow, model } = buildWorkflow(existing.mode, { requireSearch: false });
           if (body.background === true) {
             const job = enqueueBackgroundJob({
               convId: findConvIdForRun(runId),
               runId,
               kind: "revise_draft",
               title: existing.brief.topic.slice(0, 80),
-              stage: "Đang sửa kịch bản & chạy kiểm chứng lại...",
-              work: async () => {
+              stage: "Đang sửa từng cảnh tuần tự & kiểm chứng lại...",
+              work: async ({ attachModel }) => {
+                attachModel(model);
                 const snapshot = await workflow.reviseDraft(runId, note);
                 await syncConversationForRun(runId, snapshot);
                 return `Đã sửa xong bản nháp v${snapshot.draft?.version ?? 1} và kiểm chứng lại!`;
@@ -1318,20 +1354,50 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           return;
         }
 
+        if (method === "POST" && action === "retry-verify") {
+          const body = await readJsonBody(req);
+          const existing = store.load(runId);
+          const { workflow, model } = buildWorkflow(existing.mode, { requireSearch: false });
+          if (body.background === true) {
+            const job = enqueueBackgroundJob({
+              convId: findConvIdForRun(runId),
+              runId,
+              kind: "retry_verify",
+              title: existing.brief.topic.slice(0, 80),
+              stage: "Đang kiểm chứng tuần tự từng cảnh (giữ nguyên kịch bản)...",
+              work: async ({ attachModel }) => {
+                attachModel(model);
+                const snapshot = await workflow.retryVerification(runId);
+                await syncConversationForRun(runId, snapshot);
+                return snapshot.status === "AWAITING_FINAL_APPROVAL"
+                  ? `Đã kiểm chứng xong bản nháp v${snapshot.draft?.version ?? 1} (Báo cáo v${snapshot.report?.reportVersion ?? 1})!`
+                  : `Đã cập nhật trạng thái phiên (${snapshot.status}).`;
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
+          const snapshot = await workflow.retryVerification(runId);
+          await syncConversationForRun(runId, snapshot);
+          sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
+          return;
+        }
+
         if (method === "POST" && action === "recheck") {
           const body = await readJsonBody(req);
           const existing = store.load(runId);
           const sourcesFile = String(body.sourcesFile ?? "fixtures/sources-conflict.json");
           const updated = loadSourcesInputFile(sourcesFile, baseDir);
-          const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
+          const { workflow, model } = buildWorkflow(existing.mode, { requireSearch: false });
           if (body.background === true) {
             const job = enqueueBackgroundJob({
               convId: findConvIdForRun(runId),
               runId,
               kind: "recheck",
               title: existing.brief.topic.slice(0, 80),
-              stage: "Đang kiểm chứng lại kịch bản trên bộ nguồn mới...",
-              work: async () => {
+              stage: "Đang kiểm chứng tuần tự từng cảnh trên bộ nguồn mới...",
+              work: async ({ attachModel }) => {
+                attachModel(model);
                 const snapshot = await workflow.recheck(runId, updated);
                 await syncConversationForRun(runId, snapshot);
                 return `Đã hoàn tất kiểm chứng lại (Báo cáo v${snapshot.report?.reportVersion ?? 1})!`;

@@ -322,6 +322,51 @@ export class ScriptHarnessWorkflow {
     return runVerificationStep(this.deps, snapshot);
   }
 
+  async retryVerification(runId: string): Promise<RunSnapshot> {
+    let snapshot = this.deps.store.load(runId);
+    if (!snapshot.draft) {
+      throw new Error("Chưa có bản nháp để chạy lại kiểm chứng.");
+    }
+    if (snapshot.status === "VERIFYING") {
+      throw new Error("Phiên đang ở trạng thái VERIFYING, không thể chạy kiểm chứng đồng thời.");
+    }
+    assertValidTransition(snapshot.status, "VERIFYING");
+    if (
+      !snapshot.outline ||
+      !snapshot.outlineApproval ||
+      snapshot.outlineApproval.outlineVersion !== snapshot.outline.version ||
+      snapshot.draft.outlineVersion !== snapshot.outline.version
+    ) {
+      throw new Error("Dàn ý hiện tại không khớp với bản nháp. Hãy duyệt dàn ý mới trước.");
+    }
+
+    if (snapshot.finalApproval) {
+      const prev = snapshot.finalApproval;
+      snapshot.finalApproval = undefined;
+      this.deps.store.appendEvent(
+        snapshot,
+        "final_approval_invalidated",
+        `Hủy hiệu lực duyệt cuối cũ (draft v${prev.draftVersion}/report v${prev.reportVersion}): Chạy lại kiểm chứng`,
+      );
+    }
+
+    snapshot.pendingRepairCount = 0;
+    snapshot.repairState = undefined;
+    snapshot.budget.cycleId += 1;
+    snapshot.budget.usedModelCalls = 0;
+
+    snapshot = transitionRunStatus(
+      this.deps.store,
+      snapshot,
+      "VERIFYING",
+      "verification_retry_started",
+      `Chạy lại kiểm chứng cho draft v${snapshot.draft.version} (giữ nguyên kịch bản đã viết, không gọi lại Writer).`,
+      { cycleId: snapshot.budget.cycleId },
+    );
+
+    return runVerificationStep(this.deps, snapshot);
+  }
+
   async resume(runId: string): Promise<RunSnapshot> {
     let snapshot = this.deps.store.load(runId);
 
