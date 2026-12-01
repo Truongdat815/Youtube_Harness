@@ -4,7 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DeepSeekModelAdapter } from "../src/adapters/model.ts";
-import { GeminiImageAdapter, MockImageAdapter } from "../src/adapters/gemini-image.ts";
+import {
+  extractAndSanitizeSvg,
+  GeminiImageAdapter,
+  MockImageAdapter,
+} from "../src/adapters/gemini-image.ts";
 import { CreatorBriefSchema } from "../src/contracts.ts";
 import { extractJsonFromModelText } from "../src/prompts/guard.ts";
 
@@ -251,4 +255,117 @@ test("MockImageAdapter writes SVG storyboard image for scene", async () => {
   assert.equal(visual.provider, "mock");
   assert.equal(fs.existsSync(visual.filePath), true);
   assert.ok(fs.readFileSync(visual.filePath, "utf8").includes("SCENE S03"));
+});
+
+test("extractAndSanitizeSvg removes unsafe tags/handlers/external hrefs while keeping local defs", () => {
+  const dirty = [
+    "```svg",
+    '<svg onload="alert(1)">',
+    '  <defs><linearGradient id="bg"><stop offset="0%" stop-color="#0f172a"/></linearGradient></defs>',
+    '  <script>alert("xss")</script>',
+    '  <style>rect { fill: red; }</style>',
+    '  <rect width="1280" height="720" fill="url(#bg)" style="opacity:0.5" onclick="evil()"/>',
+    '  <use href="#bg" xlink:href="https://evil.example/a.svg"/>',
+    '  <text x="80" y="120" fill="#ffffff">Tán xạ Rayleigh</text>',
+    "</svg>",
+    "```",
+  ].join("\n");
+
+  const clean = extractAndSanitizeSvg(dirty);
+  assert.ok(clean.startsWith("<svg"));
+  assert.ok(clean.includes('xmlns="http://www.w3.org/2000/svg"'));
+  assert.ok(clean.includes('viewBox="0 0 1280 720"'));
+  assert.ok(!clean.includes("<script"));
+  assert.ok(!clean.includes("<style"));
+  assert.ok(!clean.includes("onload"));
+  assert.ok(!clean.includes("onclick"));
+  assert.ok(!clean.includes("style="));
+  assert.ok(!clean.includes("https://evil.example"));
+  assert.ok(clean.includes('href="#bg"'));
+  assert.ok(clean.includes("Tán xạ Rayleigh"));
+});
+
+test("GeminiImageAdapter falls back to free gemini-2.5-flash SVG on HTTP 429 and remembers quota state", async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "gemini-svg-fb-"));
+  const seenUrls: string[] = [];
+
+  const fakeFetch: typeof fetch = async (url) => {
+    const u = String(url);
+    seenUrls.push(u);
+    if (u.includes("gemini-2.5-flash-image")) {
+      return new Response('{"error":{"code":429,"message":"quota exceeded"}}', { status: 429 });
+    }
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"><rect width="1280" height="720" fill="#0f172a"/><circle cx="640" cy="360" r="120" fill="#38bdf8"/></svg>',
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  };
+
+  const adapter = new GeminiImageAdapter(
+    {
+      geminiApiKey: "gem-free-key",
+      geminiImageModel: "gemini-2.5-flash-image",
+      geminiBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      geminiTimeoutMs: 5000,
+    },
+    fakeFetch,
+  );
+
+  const v1 = await adapter.generateSceneImage({
+    brief: TEST_BRIEF,
+    scene: { sceneId: "S01", narration: "Ánh sáng xanh", visualCue: "Ánh sáng xanh tán xạ", seconds: 30, passageIds: [] },
+    outputDir: outDir,
+  });
+  assert.equal(v1.provider, "gemini");
+  assert.equal(v1.mimeType, "image/svg+xml");
+  assert.equal(v1.model, "gemini-2.5-flash (svg-fallback)");
+  assert.ok(v1.filePath.endsWith("S01.svg"));
+  assert.ok(fs.readFileSync(v1.filePath, "utf8").includes("<circle"));
+
+  // Second scene should skip the 429 raster endpoint and call gemini-2.5-flash directly
+  const v2 = await adapter.generateSceneImage({
+    brief: TEST_BRIEF,
+    scene: { sceneId: "S02", narration: "Hoàng hôn", visualCue: "Hoàng hôn cam đỏ", seconds: 40, passageIds: [] },
+    outputDir: outDir,
+  });
+  assert.ok(v2.filePath.endsWith("S02.svg"));
+  assert.equal(seenUrls.length, 3);
+  assert.ok(seenUrls[0].includes("gemini-2.5-flash-image"));
+  assert.ok(seenUrls[1].includes("models/gemini-2.5-flash:generateContent"));
+  assert.ok(seenUrls[2].includes("models/gemini-2.5-flash:generateContent"));
+});
+
+test("GeminiImageAdapter does not mask HTTP 401 auth errors with SVG fallback", async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "gemini-401-"));
+  const fakeFetch: typeof fetch = async () => new Response("unauthorized", { status: 401 });
+  const adapter = new GeminiImageAdapter(
+    {
+      geminiApiKey: "bad-key",
+      geminiImageModel: "gemini-2.5-flash-image",
+      geminiBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      geminiTimeoutMs: 5000,
+    },
+    fakeFetch,
+  );
+  await assert.rejects(
+    () =>
+      adapter.generateSceneImage({
+        brief: TEST_BRIEF,
+        scene: { sceneId: "S01", narration: "A", visualCue: "B", seconds: 20, passageIds: [] },
+        outputDir: outDir,
+      }),
+    /HTTP 401/,
+  );
 });

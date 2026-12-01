@@ -1,11 +1,12 @@
 import path from "node:path";
 import { isConfiguredSecret, type HarnessConfig } from "../config.ts";
 import type { CreatorBrief, DraftScene, GeneratedVisual } from "../contracts.ts";
-import { buildGeminiVisualPrompt } from "../prompts/visual.ts";
+import { buildGeminiSvgStoryboardPrompt, buildGeminiVisualPrompt } from "../prompts/visual.ts";
 import { assertPathWithinBaseDir, ensureDir, writeFileAtomic } from "../utils/fs.ts";
 import { redactSecret } from "../utils/text.ts";
 
 const SAFE_SCENE_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+const DEFAULT_FREE_SVG_FALLBACK_MODEL = "gemini-2.5-flash";
 
 function resolveSafeSceneImagePath(outputDir: string, sceneId: string, ext: string): string {
   if (!SAFE_SCENE_ID_REGEX.test(sceneId)) {
@@ -130,9 +131,83 @@ interface ImagenPredictResponse {
 
 function extensionFromMimeType(mimeType: string): string {
   const lower = mimeType.toLowerCase();
+  if (lower.includes("svg")) return ".svg";
   if (lower.includes("jpeg") || lower.includes("jpg")) return ".jpg";
   if (lower.includes("webp")) return ".webp";
   return ".png";
+}
+
+function isRasterImageModelName(modelName: string): boolean {
+  const lower = modelName.toLowerCase();
+  return lower.startsWith("imagen") || lower.includes("image");
+}
+
+export function extractAndSanitizeSvg(rawText: string): string {
+  const match = rawText.match(/<svg\b[\s\S]*?<\/svg>/i);
+  if (!match) {
+    throw new Error("Gemini SVG fallback không trả về khối <svg>...</svg> hợp lệ.");
+  }
+
+  let svg = match[0];
+
+  // Strip dangerous / CSP-disallowed container elements and external media tags
+  svg = svg.replace(/<(script|style|foreignObject|iframe|object|embed|audio|video)\b[\s\S]*?<\/\1>/gi, "");
+  svg = svg.replace(/<(script|style|foreignObject|iframe|object|embed|audio|video|image)\b[^>]*\/?>/gi, "");
+
+  // Strip inline event handlers (onload, onclick, etc.)
+  svg = svg.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+
+  // Strip inline style="..." attributes (blocked by CSP default-src 'none'; sandbox)
+  svg = svg.replace(/\s+style\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
+
+  // Allow only safe internal fragment references (#id) in href / xlink:href
+  svg = svg.replace(
+    /\s+(?:xlink:)?href\s*=\s*(?:"([^"]*)"|'([^']*)')/gi,
+    (full, dbl: string | undefined, sgl: string | undefined) => {
+      const val = (dbl ?? sgl ?? "").trim();
+      if (/^#[a-zA-Z0-9_-]+$/.test(val)) {
+        return full;
+      }
+      return "";
+    },
+  );
+
+  // Strip any remaining javascript: or external url(...) inside presentation attributes
+  svg = svg.replace(/url\(\s*['"]?\s*(?:https?:|data:|javascript:)[^)]*\)/gi, "none");
+
+  // Ensure root <svg> has required xmlns and 16:9 viewBox
+  svg = svg.replace(/^<svg\b([^>]*)>/i, (_open, attrs: string) => {
+    let nextAttrs = attrs;
+    if (!/\bxmlns\s*=/i.test(nextAttrs)) {
+      nextAttrs += ' xmlns="http://www.w3.org/2000/svg"';
+    }
+    if (!/\bviewBox\s*=/i.test(nextAttrs)) {
+      nextAttrs += ' viewBox="0 0 1280 720"';
+    }
+    if (!/\bwidth\s*=/i.test(nextAttrs)) {
+      nextAttrs += ' width="1280"';
+    }
+    if (!/\bheight\s*=/i.test(nextAttrs)) {
+      nextAttrs += ' height="720"';
+    }
+    return `<svg${nextAttrs}>`;
+  });
+
+  if (!/<(?:rect|circle|ellipse|path|polygon|polyline|line|text|g)\b/i.test(svg)) {
+    throw new Error("Gemini SVG fallback trả về SVG rỗng (không có hình vẽ).");
+  }
+
+  return svg.trim();
+}
+
+class GeminiImageHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "GeminiImageHttpError";
+    this.status = status;
+  }
 }
 
 export class GeminiImageAdapter implements ImageAdapter {
@@ -142,10 +217,13 @@ export class GeminiImageAdapter implements ImageAdapter {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly svgFallbackModel: string;
+  private rasterQuotaExhausted = false;
 
   constructor(
     config: Pick<HarnessConfig, "geminiApiKey" | "geminiImageModel" | "geminiBaseUrl" | "geminiTimeoutMs">,
     fetchImpl: typeof fetch = fetch,
+    svgFallbackModel = DEFAULT_FREE_SVG_FALLBACK_MODEL,
   ) {
     this.apiKey = config.geminiApiKey;
     this.modelName = config.geminiImageModel.trim().replace(/^models\//i, "");
@@ -155,9 +233,10 @@ export class GeminiImageAdapter implements ImageAdapter {
         ? config.geminiTimeoutMs
         : 60_000;
     this.fetchImpl = fetchImpl;
+    this.svgFallbackModel = svgFallbackModel.trim().replace(/^models\//i, "");
   }
 
-  private async requestImageBytes(prompt: string): Promise<{ buffer: Buffer; mimeType: string }> {
+  private async requestRasterImageBytes(prompt: string): Promise<{ buffer: Buffer; mimeType: string }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
@@ -178,7 +257,10 @@ export class GeminiImageAdapter implements ImageAdapter {
         });
         if (!response.ok) {
           const text = redactSecret(await response.text().catch(() => ""), this.apiKey);
-          throw new Error(`Gemini Imagen API lỗi HTTP ${response.status}: ${text.slice(0, 240)}`);
+          throw new GeminiImageHttpError(
+            response.status,
+            `Gemini Imagen API lỗi HTTP ${response.status}: ${text.slice(0, 240)}`,
+          );
         }
         let data: ImagenPredictResponse;
         try {
@@ -221,7 +303,10 @@ export class GeminiImageAdapter implements ImageAdapter {
 
       if (!response.ok) {
         const text = redactSecret(await response.text().catch(() => ""), this.apiKey);
-        throw new Error(`Gemini Image API lỗi HTTP ${response.status}: ${text.slice(0, 240)}`);
+        throw new GeminiImageHttpError(
+          response.status,
+          `Gemini Image API lỗi HTTP ${response.status}: ${text.slice(0, 240)}`,
+        );
       }
 
       let data: GeminiGenerateContentResponse;
@@ -265,12 +350,120 @@ export class GeminiImageAdapter implements ImageAdapter {
     }
   }
 
-  async generateSceneImage(request: SceneVisualRequest): Promise<GeneratedVisual> {
-    const { prompt } = buildGeminiVisualPrompt({
+  private async requestSvgVectorBytes(
+    request: SceneVisualRequest,
+    targetModel: string,
+  ): Promise<{ buffer: Buffer; mimeType: string; prompt: string }> {
+    const { prompt } = buildGeminiSvgStoryboardPrompt({
       brief: request.brief,
       scene: request.scene,
     });
-    const { buffer, mimeType } = await this.requestImageBytes(prompt);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const endpoint = `${this.baseUrl}/models/${encodeURIComponent(targetModel)}:generateContent`;
+      const generationConfig: Record<string, unknown> = {
+        temperature: 0.4,
+        maxOutputTokens: 8192,
+      };
+      if (/^gemini-(?:2\.5|3)/i.test(targetModel)) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
+      const response = await this.fetchImpl(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": this.apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const text = redactSecret(await response.text().catch(() => ""), this.apiKey);
+        throw new GeminiImageHttpError(
+          response.status,
+          `Gemini SVG API (${targetModel}) lỗi HTTP ${response.status}: ${text.slice(0, 240)}`,
+        );
+      }
+
+      let data: GeminiGenerateContentResponse;
+      try {
+        data = (await response.json()) as GeminiGenerateContentResponse;
+      } catch (parseErr) {
+        throw new Error(
+          `Gemini SVG API trả về dữ liệu không phải JSON: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
+        );
+      }
+
+      const rawText = (data.candidates ?? [])
+        .flatMap((c) => c.content?.parts ?? [])
+        .map((p) => p.text ?? "")
+        .join("\n");
+      const sanitizedSvg = extractAndSanitizeSvg(rawText);
+      return {
+        buffer: Buffer.from(sanitizedSvg, "utf8"),
+        mimeType: "image/svg+xml",
+        prompt,
+      };
+    } catch (error) {
+      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+        throw new Error(`Gemini SVG API vượt quá thời gian chờ (${this.timeoutMs}ms)`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async generateSceneImage(request: SceneVisualRequest): Promise<GeneratedVisual> {
+    const useSvgDirectly = !isRasterImageModelName(this.modelName) || this.rasterQuotaExhausted;
+    let prompt: string;
+    let buffer: Buffer;
+    let mimeType: string;
+    let usedModel = this.modelName;
+
+    if (useSvgDirectly) {
+      const targetModel = isRasterImageModelName(this.modelName)
+        ? this.svgFallbackModel
+        : this.modelName;
+      const svgRes = await this.requestSvgVectorBytes(request, targetModel);
+      prompt = svgRes.prompt;
+      buffer = svgRes.buffer;
+      mimeType = svgRes.mimeType;
+      usedModel = isRasterImageModelName(this.modelName)
+        ? `${targetModel} (svg-fallback)`
+        : targetModel;
+    } else {
+      const rasterPrompt = buildGeminiVisualPrompt({
+        brief: request.brief,
+        scene: request.scene,
+      }).prompt;
+      try {
+        const rasterRes = await this.requestRasterImageBytes(rasterPrompt);
+        prompt = rasterPrompt;
+        buffer = rasterRes.buffer;
+        mimeType = rasterRes.mimeType;
+      } catch (err) {
+        const canFallbackToFreeSvg =
+          err instanceof GeminiImageHttpError && (err.status === 429 || err.status === 404);
+        if (!canFallbackToFreeSvg) {
+          throw err;
+        }
+        this.rasterQuotaExhausted = true;
+        const svgRes = await this.requestSvgVectorBytes(request, this.svgFallbackModel);
+        prompt = svgRes.prompt;
+        buffer = svgRes.buffer;
+        mimeType = svgRes.mimeType;
+        usedModel = `${this.svgFallbackModel} (svg-fallback)`;
+      }
+    }
+
     const ext = extensionFromMimeType(mimeType);
     const filePath = resolveSafeSceneImagePath(request.outputDir, request.scene.sceneId, ext);
     writeFileAtomic(filePath, buffer);
@@ -279,7 +472,7 @@ export class GeminiImageAdapter implements ImageAdapter {
       sceneId: request.scene.sceneId,
       prompt,
       provider: "gemini",
-      model: this.modelName,
+      model: usedModel,
       filePath,
       mimeType,
       createdAt: new Date().toISOString(),
