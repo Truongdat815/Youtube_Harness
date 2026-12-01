@@ -1,10 +1,28 @@
 import { z } from "zod";
 import { VisibilitySchema } from "./common.ts";
 
+const SafeIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .regex(/^[^\r\n<>[\]]+$/, "ID không được chứa xuống dòng hoặc ký tự thẻ/ngoặc vuông");
+
+const HttpUrlSchema = z
+  .string()
+  .url()
+  .refine((u) => {
+    try {
+      const parsed = new URL(u);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "URL nguồn phải dùng giao thức http:// hoặc https://");
+
 export const SourceSchema = z.object({
-  sourceId: z.string().min(1),
-  title: z.string().min(1),
-  url: z.string().url().optional(),
+  sourceId: SafeIdSchema,
+  title: z.string().trim().min(1),
+  url: HttpUrlSchema.optional(),
   authorOrOrg: z.string().optional(),
   originId: z.string().min(1).nullable(),
   originConfirmed: z.boolean().optional(),
@@ -15,9 +33,9 @@ export const SourceSchema = z.object({
 export type Source = z.infer<typeof SourceSchema>;
 
 export const PassageSchema = z.object({
-  passageId: z.string().min(1),
-  sourceId: z.string().min(1),
-  text: z.string().min(1),
+  passageId: SafeIdSchema,
+  sourceId: SafeIdSchema,
+  text: z.string().trim().min(1),
   contentHash: z.string().optional(),
 });
 export type Passage = z.infer<typeof PassageSchema>;

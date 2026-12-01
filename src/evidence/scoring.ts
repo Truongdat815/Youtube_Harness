@@ -12,7 +12,12 @@ import { normalizeForSimilarity, sha256Short, tokenizeByWhitespace } from "../ut
 const COMMON_VI_STOPWORDS = new Set([
   "là", "và", "của", "các", "những", "một", "có", "trong", "cho", "với", "từ", "đến",
   "khi", "này", "đó", "được", "không", "rất", "hơn", "nhiều", "về", "như", "thì", "mà",
+  "tôi", "bạn", "chúng", "ta", "người", "cách", "điều", "thấy", "biết", "rằng", "nên",
+  "cũng", "đã", "sẽ", "đang", "theo", "chỉ",
 ]);
+
+const PERSONAL_VIEW_MARKER_REGEX =
+  /\b(theo tôi|trải nghiệm của tôi|cá nhân tôi|quan điểm của tôi|góc nhìn của tôi|hồi nhỏ|lúc nhỏ|tôi từng|tôi luôn)\b/i;
 
 export function reclassifyUngroundedCreatorViews(
   claims: Claim[],
@@ -23,21 +28,37 @@ export function reclassifyUngroundedCreatorViews(
   const briefTokens = new Set(
     tokenizeByWhitespace(briefCorpus).filter((t) => t.length >= 2 && !COMMON_VI_STOPWORDS.has(t)),
   );
+  const briefNumbers = new Set(
+    (briefCorpus.match(/\d+(?:[.,]\d+)?%?/g) ?? []).map((n) => n.toLowerCase()),
+  );
 
   return claims.map((claim) => {
     if (claim.kind !== "creator_view") return claim;
-    const claimTokens = tokenizeByWhitespace(claim.text).filter(
-      (t) => t.length >= 2 && !COMMON_VI_STOPWORDS.has(t),
-    );
+    const uniqueClaimTokens = [
+      ...new Set(
+        tokenizeByWhitespace(claim.text).filter(
+          (t) => t.length >= 2 && !COMMON_VI_STOPWORDS.has(t),
+        ),
+      ),
+    ];
     let overlap = 0;
-    for (const tok of new Set(claimTokens)) {
+    for (const tok of uniqueClaimTokens) {
       if (briefTokens.has(tok)) overlap += 1;
     }
-    // Also reject numeric factual claims disguised as creator_view unless exact number is in brief
-    const claimNumbers = claim.text.match(/\d+(?:[.,]\d+)?%?/g) ?? [];
-    const hasUnmatchedNumber = claimNumbers.some((n) => !briefCorpus.includes(n));
+    const overlapRatio = uniqueClaimTokens.length > 0 ? overlap / uniqueClaimTokens.length : 0;
+    const hasPersonalMarker = PERSONAL_VIEW_MARKER_REGEX.test(claim.text);
 
-    if (overlap >= 2 && !hasUnmatchedNumber) {
+    // Reject numeric factual claims disguised as creator_view unless exact numeric token exists in brief
+    const claimNumbers = claim.text.match(/\d+(?:[.,]\d+)?%?/g) ?? [];
+    const hasUnmatchedNumber = claimNumbers.some((n) => !briefNumbers.has(n.toLowerCase()));
+
+    const grounded =
+      !hasUnmatchedNumber &&
+      (overlap >= 3 ||
+        (overlap >= 2 && overlapRatio >= 0.35) ||
+        (hasPersonalMarker && overlap >= 1));
+
+    if (grounded) {
       return claim;
     }
     return {
@@ -64,11 +85,31 @@ export function formatEvidenceLevelLabel(
   }
 }
 
+function buildSourceFallbackOriginKeys(passages: Passage[]): Map<string, string> {
+  const textsBySource = new Map<string, string[]>();
+  const sorted = [...passages].sort((a, b) => a.passageId.localeCompare(b.passageId));
+  for (const p of sorted) {
+    const list = textsBySource.get(p.sourceId) ?? [];
+    list.push(p.text);
+    textsBySource.set(p.sourceId, list);
+  }
+  const result = new Map<string, string>();
+  for (const [sourceId, texts] of textsBySource.entries()) {
+    const norm = normalizeForSimilarity(texts.join(" "));
+    result.set(
+      sourceId,
+      norm ? `unknown:content:${sha256Short(norm, 16)}` : `unknown:source:${sourceId}`,
+    );
+  }
+  return result;
+}
+
 export function assessSingleClaim(
   claim: Claim,
   links: EvidenceLink[],
   passageMap: Map<string, Passage>,
   sourceMap: Map<string, Source>,
+  sourceFallbackOriginKeys?: Map<string, string>,
 ): ClaimAssessment {
   if (claim.kind === "creator_view") {
     return {
@@ -122,8 +163,11 @@ export function assessSingleClaim(
       }
     } else {
       hasUnknownOrigin = true;
-      const pHash = passage.contentHash ?? sha256Short(normalizeForSimilarity(passage.text), 16);
-      originKeys.add(`unknown:content:${pHash}`);
+      // Source-level key so multiple passages from the SAME sourceId always count as 1 origin,
+      // while two different originId=null sources with identical full content also collapse to 1.
+      const fallbackKey =
+        sourceFallbackOriginKeys?.get(source.sourceId) ?? `unknown:source:${source.sourceId}`;
+      originKeys.add(fallbackKey);
     }
   }
 
@@ -172,5 +216,8 @@ export function assessAllClaims(
   const checkedClaims = reclassifyUngroundedCreatorViews(claims, brief);
   const passageMap = new Map(passages.map((p) => [p.passageId, p]));
   const sourceMap = new Map(sources.map((s) => [s.sourceId, s]));
-  return checkedClaims.map((c) => assessSingleClaim(c, links, passageMap, sourceMap));
+  const sourceFallbackOriginKeys = buildSourceFallbackOriginKeys(passages);
+  return checkedClaims.map((c) =>
+    assessSingleClaim(c, links, passageMap, sourceMap, sourceFallbackOriginKeys),
+  );
 }

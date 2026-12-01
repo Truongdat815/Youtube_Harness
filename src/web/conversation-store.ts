@@ -36,19 +36,47 @@ const ConversationsFileSchema = z.object({
 
 export class WebConversationStore {
   private readonly filePath: string;
+  private readonly legacyFilePath: string;
+  private lockChain: Promise<void> = Promise.resolve();
 
   constructor(runsDir: string) {
-    this.filePath = path.join(path.resolve(runsDir), "web-conversations.json");
+    const resolvedRuns = path.resolve(runsDir);
+    // Keep conversations inside hidden `.web/` subdir so RunStore.listRunIds() never sees them as RunSnapshots
+    this.filePath = path.join(resolvedRuns, ".web", "conversations.json");
+    this.legacyFilePath = path.join(resolvedRuns, "web-conversations.json");
+    this.migrateLegacyIfNeeded();
+  }
+
+  private migrateLegacyIfNeeded(): void {
+    if (!fs.existsSync(this.filePath) && fs.existsSync(this.legacyFilePath)) {
+      try {
+        const parsed = ConversationsFileSchema.parse(readJsonFile(this.legacyFilePath));
+        this.writeAllRaw(parsed.conversations);
+        fs.rmSync(this.legacyFilePath, { force: true });
+      } catch {
+        // Leave legacy file intact if unreadable
+      }
+    }
+  }
+
+  async withLock<T>(fn: () => Promise<T> | T): Promise<T> {
+    let release!: () => void;
+    const prev = this.lockChain;
+    this.lockChain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
   }
 
   private readAllRaw(): WebConversation[] {
     if (!fs.existsSync(this.filePath)) return [];
-    try {
-      const parsed = ConversationsFileSchema.parse(readJsonFile(this.filePath));
-      return parsed.conversations;
-    } catch {
-      return [];
-    }
+    const parsed = ConversationsFileSchema.parse(readJsonFile(this.filePath));
+    return parsed.conversations;
   }
 
   private writeAllRaw(conversations: WebConversation[]): void {
@@ -107,6 +135,24 @@ export class WebConversationStore {
     return validated;
   }
 
+  /**
+   * Atomically reload and update an existing conversation without ever resurrecting a deleted one.
+   */
+  updateIfExists(
+    id: string,
+    updater: (conv: WebConversation) => void,
+  ): WebConversation | null {
+    const all = this.readAllRaw();
+    const idx = all.findIndex((c) => c.id === id);
+    if (idx < 0) return null;
+    const conv = all[idx];
+    updater(conv);
+    const validated = WebConversationSchema.parse(conv);
+    all[idx] = validated;
+    this.writeAllRaw(all);
+    return validated;
+  }
+
   appendMessage(
     conv: WebConversation,
     role: "user" | "assistant" | "system",
@@ -114,6 +160,18 @@ export class WebConversationStore {
     cardType?: "brief_ready" | "run_update" | "error",
   ): WebConversation {
     const now = new Date().toISOString();
+    const updated = this.updateIfExists(conv.id, (latest) => {
+      latest.messages.push({
+        id: `msg-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`,
+        role,
+        content,
+        timestamp: now,
+        cardType,
+      });
+      latest.updatedAt = now;
+    });
+    if (updated) return updated;
+    // Fallback if caller passed a freshly constructed conversation not yet on disk
     conv.messages.push({
       id: `msg-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`,
       role,
@@ -126,34 +184,35 @@ export class WebConversationStore {
   }
 
   bumpToTop(id: string): WebConversation {
-    const conv = this.get(id);
-    if (!conv) throw new Error(`Không tìm thấy cuộc trò chuyện: ${id}`);
     const now = new Date().toISOString();
-    conv.updatedAt = now;
-    if (conv.pinned) {
-      conv.pinnedAt = now;
-    }
-    return this.save(conv);
+    const updated = this.updateIfExists(id, (conv) => {
+      conv.updatedAt = now;
+      if (conv.pinned) conv.pinnedAt = now;
+    });
+    if (!updated) throw new Error(`Không tìm thấy cuộc trò chuyện: ${id}`);
+    return updated;
   }
 
   setPinned(id: string, pinned: boolean): WebConversation {
-    const conv = this.get(id);
-    if (!conv) throw new Error(`Không tìm thấy cuộc trò chuyện: ${id}`);
     const now = new Date().toISOString();
-    conv.pinned = pinned;
-    conv.pinnedAt = pinned ? now : null;
-    conv.updatedAt = now;
-    return this.save(conv);
+    const updated = this.updateIfExists(id, (conv) => {
+      conv.pinned = pinned;
+      conv.pinnedAt = pinned ? now : null;
+      conv.updatedAt = now;
+    });
+    if (!updated) throw new Error(`Không tìm thấy cuộc trò chuyện: ${id}`);
+    return updated;
   }
 
   rename(id: string, title: string): WebConversation {
-    const conv = this.get(id);
-    if (!conv) throw new Error(`Không tìm thấy cuộc trò chuyện: ${id}`);
     const trimmed = title.trim();
     if (!trimmed) throw new Error("Tên cuộc trò chuyện không được để trống.");
-    conv.title = trimmed.slice(0, 120);
-    conv.updatedAt = new Date().toISOString();
-    return this.save(conv);
+    const updated = this.updateIfExists(id, (conv) => {
+      conv.title = trimmed.slice(0, 120);
+      conv.updatedAt = new Date().toISOString();
+    });
+    if (!updated) throw new Error(`Không tìm thấy cuộc trò chuyện: ${id}`);
+    return updated;
   }
 
   delete(id: string): boolean {
@@ -170,19 +229,22 @@ export class WebConversationStore {
     ready: boolean,
     finalBrief?: CreatorBrief,
   ): WebConversation {
-    conv.draftBrief = { ...conv.draftBrief, ...draftBrief };
-    conv.briefReady = ready;
-    if (finalBrief) {
-      conv.finalBrief = finalBrief;
-    }
-    if (
-      conv.title === "Cuộc trò chuyện mới" &&
-      typeof draftBrief.topic === "string" &&
-      draftBrief.topic.trim().length > 0
-    ) {
-      conv.title = draftBrief.topic.trim().slice(0, 80);
-    }
-    conv.updatedAt = new Date().toISOString();
+    const apply = (target: WebConversation) => {
+      target.draftBrief = { ...target.draftBrief, ...draftBrief };
+      target.briefReady = ready;
+      target.finalBrief = ready ? finalBrief : undefined;
+      if (
+        target.title === "Cuộc trò chuyện mới" &&
+        typeof draftBrief.topic === "string" &&
+        draftBrief.topic.trim().length > 0
+      ) {
+        target.title = draftBrief.topic.trim().slice(0, 80);
+      }
+      target.updatedAt = new Date().toISOString();
+    };
+    const updated = this.updateIfExists(conv.id, apply);
+    if (updated) return updated;
+    apply(conv);
     return this.save(conv);
   }
 }

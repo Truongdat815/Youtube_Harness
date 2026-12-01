@@ -4,11 +4,15 @@ export function renderYoutubeMetadataMarkdown(snapshot: RunSnapshot): string {
   const draft = snapshot.draft!;
   const report = snapshot.report!;
 
-  // Strictly export ONLY public sources in YouTube description; never expose visibility='internal'
+  // Strictly export ONLY public sources actually supporting claims; never expose visibility='internal'
+  // and never dump unrelated/conflicting public sources when claims are internal-only or unverified.
+  const sourceMap = new Map(snapshot.sources.map((s) => [s.sourceId, s]));
   const usedPublicSourceIds = new Set<string>();
   for (const a of report.assessments) {
     for (const sid of a.supportingSourceIds) {
-      usedPublicSourceIds.add(sid);
+      if (sourceMap.get(sid)?.visibility === "public") {
+        usedPublicSourceIds.add(sid);
+      }
     }
   }
 
@@ -16,15 +20,18 @@ export function renderYoutubeMetadataMarkdown(snapshot: RunSnapshot): string {
   const seenOriginOrId = new Set<string>();
   for (const src of snapshot.sources) {
     if (src.visibility !== "public") continue;
-    if (usedPublicSourceIds.size > 0 && !usedPublicSourceIds.has(src.sourceId)) continue;
+    if (!usedPublicSourceIds.has(src.sourceId)) continue;
     const key = src.originId ?? src.sourceId;
     if (seenOriginOrId.has(key)) continue;
     seenOriginOrId.add(key);
     publicSources.push(src);
   }
 
-  // Fallback to all deduplicated public sources if claims were all creator_view
-  if (publicSources.length === 0) {
+  // Fallback to deduplicated public sources ONLY when every single claim is creator_view
+  const allCreatorView =
+    report.assessments.length > 0 &&
+    report.assessments.every((a) => a.kind === "creator_view");
+  if (publicSources.length === 0 && allCreatorView) {
     for (const src of snapshot.sources) {
       if (src.visibility !== "public") continue;
       const key = src.originId ?? src.sourceId;

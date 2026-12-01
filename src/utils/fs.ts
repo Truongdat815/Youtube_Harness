@@ -11,8 +11,17 @@ export function writeFileAtomic(filePath: string, content: string | Buffer): voi
   ensureDir(dir);
   const unique = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
   const tempPath = path.join(dir, `.${path.basename(filePath)}.${unique}.tmp`);
-  fs.writeFileSync(tempPath, content);
-  fs.renameSync(tempPath, filePath);
+  try {
+    fs.writeFileSync(tempPath, content);
+    fs.renameSync(tempPath, filePath);
+  } catch (err) {
+    try {
+      fs.rmSync(tempPath, { force: true });
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
 }
 
 export function writeJsonAtomic(filePath: string, data: unknown): void {
@@ -30,16 +39,30 @@ export function readJsonFile<T = unknown>(filePath: string): T {
   }
 }
 
+function isOutsideRelative(rel: string): boolean {
+  return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
 export function assertPathWithinBaseDir(rawPath: string, baseDir = process.cwd()): string {
   const resolvedBase = path.resolve(baseDir);
   const resolvedTarget = path.isAbsolute(rawPath)
     ? path.resolve(rawPath)
     : path.resolve(resolvedBase, rawPath);
   const rel = path.relative(resolvedBase, resolvedTarget);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (isOutsideRelative(rel)) {
     throw new Error(
       `Đường dẫn không hợp lệ (nằm ngoài thư mục dự án): ${rawPath}`,
     );
+  }
+  if (fs.existsSync(resolvedBase) && fs.existsSync(resolvedTarget)) {
+    const realBase = fs.realpathSync(resolvedBase);
+    const realTarget = fs.realpathSync(resolvedTarget);
+    const realRel = path.relative(realBase, realTarget);
+    if (isOutsideRelative(realRel)) {
+      throw new Error(
+        `Đường dẫn không hợp lệ (symlink trỏ ra ngoài thư mục dự án): ${rawPath}`,
+      );
+    }
   }
   return resolvedTarget;
 }

@@ -17,8 +17,8 @@ import {
 import { exportApprovedRun, type ExportResult } from "./export.ts";
 import type { WorkflowDependencies } from "./workflow/types.ts";
 import {
+  assertExportEligible,
   assertFinalApprovalEligible,
-  invalidateFinalApproval,
   transitionRunStatus,
 } from "./workflow/guards.ts";
 import { runBriefCheckStep } from "./workflow/steps/brief-step.ts";
@@ -62,7 +62,9 @@ export class ScriptHarnessWorkflow {
 
   async answer(runId: string, angle: string, experiences?: string[]): Promise<RunSnapshot> {
     let snapshot = this.deps.store.load(runId);
-    if (snapshot.status !== "AWAITING_BRIEF_ANGLE") {
+    const canRecoverBriefRepair =
+      snapshot.status === "NEEDS_REPAIR" && snapshot.repairState?.step === "brief_check";
+    if (snapshot.status !== "AWAITING_BRIEF_ANGLE" && !canRecoverBriefRepair) {
       throw new Error(
         `Lệnh answer chỉ dùng khi phiên đang ở AWAITING_BRIEF_ANGLE (hiện tại: ${snapshot.status}).`,
       );
@@ -73,16 +75,30 @@ export class ScriptHarnessWorkflow {
     }
 
     snapshot.brief.creatorAngle = trimmed;
-    if (experiences && experiences.length > 0) {
+    const cleanedExp = (experiences ?? []).map((e) => e.trim()).filter(Boolean);
+    if (cleanedExp.length > 0) {
       snapshot.brief.creatorExperiences = [
         ...(snapshot.brief.creatorExperiences ?? []),
-        ...experiences,
+        ...cleanedExp,
       ];
     }
+    if (canRecoverBriefRepair) {
+      snapshot.budget.cycleId += 1;
+      snapshot.budget.usedModelCalls = 0;
+      snapshot.pendingRepairCount = 0;
+      snapshot.repairState = undefined;
+    }
+    snapshot.briefCheck = { ready: true, missingFields: [], questions: [] };
     this.deps.store.appendEvent(snapshot, "brief_angle_answered", "Creator đã bổ sung góc nhìn riêng.");
-    this.deps.store.save(snapshot);
+    // Atomic save + transition directly to COLLECTING_SOURCES (eliminates double-save crash window)
+    snapshot = transitionRunStatus(
+      this.deps.store,
+      snapshot,
+      "COLLECTING_SOURCES",
+      "brief_ready",
+      "Brief đã đủ góc nhìn riêng của creator, bắt đầu thu thập nguồn.",
+    );
 
-    snapshot = await runBriefCheckStep(this.deps, snapshot);
     if (snapshot.status === "COLLECTING_SOURCES") {
       snapshot = await runSourceCollectionStep(this.deps, snapshot);
     }
@@ -109,12 +125,25 @@ export class ScriptHarnessWorkflow {
       );
     }
 
+    // Atomic save: record approval, reset budget cycle & pendingRepairCount, and transition to WRITING_DRAFT in ONE save
     snapshot.outlineApproval = {
       outlineVersion,
       approvedBy,
       approvedAt: new Date().toISOString(),
     };
-    this.deps.store.startNewBudgetCycle(snapshot, `Creator duyệt dàn ý v${outlineVersion}`);
+    snapshot.budget.cycleId += 1;
+    snapshot.budget.usedModelCalls = 0;
+    snapshot.pendingRepairCount = 0;
+    snapshot.repairState = undefined;
+    this.deps.store.appendEvent(
+      snapshot,
+      "budget_cycle_reset",
+      `Creator duyệt dàn ý v${outlineVersion}`,
+      {
+        cycleId: snapshot.budget.cycleId,
+        maxModelCalls: snapshot.budget.maxModelCalls,
+      },
+    );
     snapshot = transitionRunStatus(
       this.deps.store,
       snapshot,
@@ -124,7 +153,7 @@ export class ScriptHarnessWorkflow {
       { outlineVersion, approvedBy },
     );
 
-    snapshot = await runDraftWritingStep(this.deps, snapshot);
+    snapshot = await runDraftWritingStep(this.deps, snapshot, { initialRepairCount: 0 });
     if (snapshot.status === "DRAFT_READY_FOR_VERIFICATION") {
       snapshot = await runVerificationStep(this.deps, snapshot);
     }
@@ -136,6 +165,20 @@ export class ScriptHarnessWorkflow {
     const trimmed = note.trim();
     if (!trimmed) {
       throw new Error("Cần cung cấp ghi chú chỉnh sửa (--note) cho dàn ý.");
+    }
+    // Enforce Hard Invariant #1: cannot generate outline if creatorAngle is missing or before sources are collected
+    if (!snapshot.brief.creatorAngle || snapshot.brief.creatorAngle.trim().length < 5) {
+      throw new Error(
+        "Chưa có góc nhìn riêng của creator (creatorAngle). Hãy dùng lệnh answer --angle trước khi tạo/sửa dàn ý.",
+      );
+    }
+    if (
+      snapshot.repairState?.step === "brief_check" ||
+      snapshot.repairState?.step === "collecting_sources"
+    ) {
+      throw new Error(
+        `Không thể sửa dàn ý vì phiên bị lỗi ở bước ${snapshot.repairState.step}. Hãy khắc phục bước trước đó rồi thử lại.`,
+      );
     }
     // Check transition validity BEFORE mutating approval or budget
     assertValidTransition(snapshot.status, "GENERATING_OUTLINE");
@@ -151,8 +194,10 @@ export class ScriptHarnessWorkflow {
     }
     snapshot.budget.cycleId += 1;
     snapshot.budget.usedModelCalls = 0;
+    snapshot.pendingRepairCount = 0;
     snapshot.pendingRevisionNote = trimmed;
     snapshot.repairState = undefined;
+    snapshot.generatedVisuals = [];
     snapshot = transitionRunStatus(
       this.deps.store,
       snapshot,
@@ -171,8 +216,12 @@ export class ScriptHarnessWorkflow {
     if (!trimmed) {
       throw new Error("Cần cung cấp ghi chú chỉnh sửa (--note) cho bản nháp.");
     }
-    if (!snapshot.outline || !snapshot.outlineApproval) {
-      throw new Error("Chưa có dàn ý được duyệt để sửa bản nháp.");
+    if (
+      !snapshot.outline ||
+      !snapshot.outlineApproval ||
+      snapshot.outlineApproval.outlineVersion !== snapshot.outline.version
+    ) {
+      throw new Error("Chưa có dàn ý phiên bản hiện tại được duyệt để sửa bản nháp.");
     }
     // Check transition validity BEFORE mutating approval or budget
     assertValidTransition(snapshot.status, "WRITING_DRAFT");
@@ -218,11 +267,21 @@ export class ScriptHarnessWorkflow {
     if (!snapshot.draft) {
       throw new Error("Chưa có bản nháp để kiểm chứng lại với nguồn mới.");
     }
-    // Validate state transition AND source bundle BEFORE mutating snapshot
+    // Validate state transition AND outline/source integrity BEFORE mutating snapshot
     if (snapshot.status === "VERIFYING") {
       throw new Error("Phiên đang ở trạng thái VERIFYING, không thể recheck đồng thời.");
     }
     assertValidTransition(snapshot.status, "VERIFYING");
+    if (
+      !snapshot.outline ||
+      !snapshot.outlineApproval ||
+      snapshot.outlineApproval.outlineVersion !== snapshot.outline.version ||
+      snapshot.draft.outlineVersion !== snapshot.outline.version
+    ) {
+      throw new Error(
+        "Dàn ý đã thay đổi hoặc chưa được duyệt khớp với bản nháp hiện tại. Hãy duyệt dàn ý mới trước khi recheck.",
+      );
+    }
     validateSourcesBundle(updated.sources, updated.passages);
 
     const draftVersion = snapshot.draft.version;
@@ -355,6 +414,10 @@ export class ScriptHarnessWorkflow {
     options: { withImages?: boolean } = {},
   ): Promise<{ snapshot: RunSnapshot; result: ExportResult }> {
     let snapshot = this.deps.store.load(runId);
+    // Validate export eligibility & state transition BEFORE calling paid Gemini image API or mutating disk!
+    assertExportEligible(snapshot);
+    assertValidTransition(snapshot.status, "EXPORTED");
+
     if (options.withImages && snapshot.draft) {
       await runVisualGenerationStep(this.deps, snapshot, outDir);
       snapshot = this.deps.store.load(runId);

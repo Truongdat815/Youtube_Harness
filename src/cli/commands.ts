@@ -30,7 +30,7 @@ import { formatRunListTable, formatRunVersionHistory, listRunSummaries } from ".
 import { ScriptHarnessWorkflow } from "../workflow.ts";
 import {
   getBooleanFlag,
-  getNumberFlag,
+  getPositiveIntFlag,
   getStringFlag,
   parseCliArgs,
 } from "./args.ts";
@@ -55,7 +55,12 @@ function resolveMode(raw?: string): RunMode {
 function buildWorkflow(
   mode: RunMode,
   runsDir?: string,
-  options: { requireSearch?: boolean; requireGemini?: boolean; envFilePath?: string } = {},
+  options: {
+    requireModel?: boolean;
+    requireSearch?: boolean;
+    requireGemini?: boolean;
+    envFilePath?: string;
+  } = {},
 ) {
   const config = loadConfig({ mode, runsDir, envFilePath: options.envFilePath });
   assertLiveEnvReady(config, options);
@@ -144,7 +149,7 @@ export async function executeCli(
       case "show": {
         const runId = parsed.positionals[0];
         if (!runId) throw new Error("Thiếu <run-id> cho lệnh show.");
-        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const snapshot = store.load(runId);
         emitSnapshot(snapshot, true);
         return 0;
@@ -155,9 +160,12 @@ export async function executeCli(
         const angle = getStringFlag(parsed.flags, "angle");
         if (!runId) throw new Error("Thiếu <run-id> cho lệnh answer.");
         if (!angle) throw new Error('Thiếu --angle "Góc nhìn của creator"');
-        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const existing = store.load(runId);
-        const { workflow } = buildWorkflow(existing.mode, runsDir, { requireSearch: true });
+        const { workflow } = buildWorkflow(existing.mode, runsDir, {
+          requireSearch: true,
+          envFilePath,
+        });
         const snapshot = await workflow.answer(runId, angle);
         emitSnapshot(snapshot);
         return 0;
@@ -170,23 +178,28 @@ export async function executeCli(
           throw new Error("Cú pháp: approve <run-id> outline|final ...");
         }
         const by = getStringFlag(parsed.flags, "by") ?? "creator";
-        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const existing = store.load(runId);
 
         if (target === "outline") {
-          const version = getNumberFlag(parsed.flags, "version");
-          if (!version) throw new Error("Thiếu --version <n> khi duyệt dàn ý.");
-          const { workflow } = buildWorkflow(existing.mode, runsDir, { requireSearch: false });
+          const version = getPositiveIntFlag(parsed.flags, "version");
+          if (!version) throw new Error("Thiếu hoặc sai --version <n> (số nguyên dương) khi duyệt dàn ý.");
+          const { workflow } = buildWorkflow(existing.mode, runsDir, {
+            requireSearch: false,
+            envFilePath,
+          });
           const snapshot = await workflow.approveOutline(runId, version, by);
           emitSnapshot(snapshot);
           return 0;
         }
 
         if (target === "final") {
-          const draftVersion = getNumberFlag(parsed.flags, "draft-version");
-          const reportVersion = getNumberFlag(parsed.flags, "report-version");
+          const draftVersion = getPositiveIntFlag(parsed.flags, "draft-version");
+          const reportVersion = getPositiveIntFlag(parsed.flags, "report-version");
           if (!draftVersion || !reportVersion) {
-            throw new Error("Thiếu --draft-version <d> và --report-version <r> khi duyệt cuối.");
+            throw new Error(
+              "Thiếu hoặc sai --draft-version <d> và --report-version <r> (số nguyên dương) khi duyệt cuối.",
+            );
           }
           const decisionsPath = getStringFlag(parsed.flags, "decisions");
           let decisions: ReviewDecision[] = [];
@@ -197,7 +210,11 @@ export async function executeCli(
             );
             decisions = parsedDec.decisions;
           }
-          const { workflow } = buildWorkflow("mock", runsDir, { requireSearch: false });
+          const { workflow } = buildWorkflow("mock", runsDir, {
+            requireModel: false,
+            requireSearch: false,
+            envFilePath,
+          });
           const snapshot = workflow.approveFinal({
             runId,
             draftVersion,
@@ -218,9 +235,12 @@ export async function executeCli(
         const note = getStringFlag(parsed.flags, "note");
         if (!runId || !target) throw new Error("Cú pháp: revise <run-id> outline|draft --note ...");
         if (!note) throw new Error('Thiếu --note "Ghi chú chỉnh sửa"');
-        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const existing = store.load(runId);
-        const { workflow } = buildWorkflow(existing.mode, runsDir, { requireSearch: false });
+        const { workflow } = buildWorkflow(existing.mode, runsDir, {
+          requireSearch: false,
+          envFilePath,
+        });
         const snapshot =
           target === "outline"
             ? await workflow.reviseOutline(runId, note)
@@ -236,10 +256,19 @@ export async function executeCli(
       case "resume": {
         const runId = parsed.positionals[0];
         if (!runId) throw new Error("Thiếu <run-id> cho lệnh resume.");
-        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const existing = store.load(runId);
+        const needsModel =
+          existing.status === "INITIALIZED" ||
+          existing.status === "COLLECTING_SOURCES" ||
+          existing.status === "GENERATING_OUTLINE" ||
+          existing.status === "WRITING_DRAFT" ||
+          existing.status === "DRAFT_READY_FOR_VERIFICATION" ||
+          existing.status === "VERIFYING";
         const { workflow } = buildWorkflow(existing.mode, runsDir, {
+          requireModel: needsModel,
           requireSearch: existing.status === "COLLECTING_SOURCES" || existing.status === "INITIALIZED",
+          envFilePath,
         });
         const snapshot = await workflow.resume(runId);
         emitSnapshot(snapshot);
@@ -251,10 +280,13 @@ export async function executeCli(
         const sourcesPath = getStringFlag(parsed.flags, "sources");
         if (!runId) throw new Error("Thiếu <run-id> cho lệnh recheck.");
         if (!sourcesPath) throw new Error("Thiếu --sources <sources.json>");
-        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const existing = store.load(runId);
         const updatedSources = loadSourcesInputFile(sourcesPath, process.cwd());
-        const { workflow } = buildWorkflow(existing.mode, runsDir, { requireSearch: false });
+        const { workflow } = buildWorkflow(existing.mode, runsDir, {
+          requireSearch: false,
+          envFilePath,
+        });
         const snapshot = await workflow.recheck(runId, updatedSources);
         emitSnapshot(snapshot);
         return 0;
@@ -265,12 +297,14 @@ export async function executeCli(
         const outDir = getStringFlag(parsed.flags, "out") ?? "output";
         const withImages = getBooleanFlag(parsed.flags, "with-images");
         if (!runId) throw new Error("Thiếu <run-id> cho lệnh export.");
-        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const existing = store.load(runId);
         const imgMode = resolveMode(getStringFlag(parsed.flags, "mode") ?? existing.mode);
         const { workflow } = buildWorkflow(imgMode, runsDir, {
+          requireModel: false,
           requireSearch: false,
           requireGemini: withImages && imgMode === "live",
+          envFilePath,
         });
         const { snapshot, result } = await workflow.export(runId, outDir, { withImages });
         if (jsonOutput) {
@@ -290,10 +324,11 @@ export async function executeCli(
         const runId = parsed.positionals[0];
         const outDir = getStringFlag(parsed.flags, "out") ?? "output";
         if (!runId) throw new Error("Thiếu <run-id> cho lệnh generate-images.");
-        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const existing = store.load(runId);
         const mode = resolveMode(getStringFlag(parsed.flags, "mode") ?? existing.mode);
         const { workflow } = buildWorkflow(mode, runsDir, {
+          requireModel: false,
           requireSearch: false,
           requireGemini: mode === "live",
           envFilePath,
@@ -320,6 +355,7 @@ export async function executeCli(
         const autoStart = getBooleanFlag(parsed.flags, "auto-start");
         const { model, workflow } = buildWorkflow(mode, runsDir, {
           requireSearch: autoStart,
+          envFilePath,
         });
         const session = new DeepSeekBriefChatSession(model);
         const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -328,8 +364,15 @@ export async function executeCli(
         );
         try {
           while (true) {
-            const answer = (await rl.question("Bạn > ")).trim();
-            if (!answer || answer.toLowerCase() === "exit") break;
+            let rawAnswer: string;
+            try {
+              rawAnswer = await rl.question("Bạn > ");
+            } catch {
+              break;
+            }
+            const answer = rawAnswer.trim();
+            if (!answer) continue;
+            if (answer.toLowerCase() === "exit") break;
             const turn = await session.sendUserMessage(answer);
             io.stdout(`DeepSeek > ${turn.reply}`);
             if (turn.ready && turn.finalBrief) {
@@ -356,7 +399,7 @@ export async function executeCli(
         const outDir = getStringFlag(parsed.flags, "out") ?? "output/verifier-eval";
         const rawDataset = readJsonFile(path.resolve(datasetPath));
         const dataset = VerifierBenchmarkDatasetSchema.parse(rawDataset);
-        const { model } = buildWorkflow(mode, runsDir, { requireSearch: false });
+        const { model } = buildWorkflow(mode, runsDir, { requireSearch: false, envFilePath });
         const evalReport = await runVerifierBenchmark(dataset, model);
         const jsonPath = path.resolve(outDir, `verifier-eval-${mode}.json`);
         const mdPath = path.resolve(outDir, `verifier-eval-${mode}.md`);
@@ -372,13 +415,16 @@ export async function executeCli(
       }
 
       case "doctor": {
-        const report = runDoctorDiagnostics({ baseDir: process.cwd() });
+        const report = runDoctorDiagnostics({ baseDir: process.cwd(), envFilePath });
         io.stdout(jsonOutput ? JSON.stringify(report, null, 2) : formatDoctorReport(report));
-        return 0;
+        const criticalFailure = report.checks.some(
+          (c) => !c.ok && (c.name === "runtime:node" || c.name.startsWith("fixture:")),
+        );
+        return criticalFailure ? 1 : 0;
       }
 
       case "list": {
-        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const entries = listRunSummaries(store);
         io.stdout(jsonOutput ? JSON.stringify(entries, null, 2) : formatRunListTable(entries));
         return 0;
@@ -387,7 +433,7 @@ export async function executeCli(
       case "history": {
         const runId = parsed.positionals[0];
         if (!runId) throw new Error("Thiếu <run-id> cho lệnh history.");
-        const store = new RunStore(loadConfig({ runsDir }).runsDir);
+        const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const snap = store.load(runId);
         io.stdout(jsonOutput ? JSON.stringify(snap, null, 2) : formatRunVersionHistory(snap));
         return 0;
@@ -398,15 +444,29 @@ export async function executeCli(
         const mode = resolveMode(getStringFlag(parsed.flags, "mode") ?? "mock");
         const outDir = getStringFlag(parsed.flags, "out") ?? "output/comparison";
         const brief = CreatorBriefSchema.parse(readJsonFile(path.resolve(briefPath)));
-        const { workflow, model } = buildWorkflow(mode, runsDir, { requireSearch: true });
+        const { workflow, model } = buildWorkflow(mode, runsDir, {
+          requireSearch: true,
+          envFilePath,
+        });
         const s1 = await workflow.start({ brief, mode });
-        const s2 = await workflow.approveOutline(s1.runId, s1.outline!.version);
-        const directMetrics = summarizeReviewReport("Viết trực tiếp (draft v1)", s2.report!);
+        if (s1.status !== "AWAITING_OUTLINE_APPROVAL" || !s1.outline) {
+          throw new Error(
+            `compare-baseline yêu cầu brief đủ creatorAngle và tạo được dàn ý (trạng thái hiện tại: ${s1.status}).`,
+          );
+        }
+        const s2 = await workflow.approveOutline(s1.runId, s1.outline.version);
+        if (!s2.report) {
+          throw new Error(`Không tạo được báo cáo kiểm chứng cho draft v1 (trạng thái: ${s2.status}).`);
+        }
+        const directMetrics = summarizeReviewReport("Viết trực tiếp (draft v1)", s2.report);
         const s3 = await workflow.reviseDraft(
           s1.runId,
           "Bỏ số liệu thiếu nguồn ở tiêu đề và viết lại đoạn trùng kịch bản cũ",
         );
-        const harnessMetrics = summarizeReviewReport("Sau Harness (draft v2)", s3.report!);
+        if (!s3.report) {
+          throw new Error(`Không tạo được báo cáo kiểm chứng cho draft v2 (trạng thái: ${s3.status}).`);
+        }
+        const harnessMetrics = summarizeReviewReport("Sau Harness (draft v2)", s3.report);
         const comparison = buildBaselineComparison({
           topic: brief.topic,
           modelName: model.modelName,

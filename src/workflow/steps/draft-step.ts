@@ -9,8 +9,12 @@ export async function runDraftWritingStep(
   snapshot: RunSnapshot,
   options: { revisionNote?: string; initialRepairCount?: number } = {},
 ): Promise<RunSnapshot> {
-  if (!snapshot.outline || !snapshot.outlineApproval) {
-    throw new Error("Không thể gọi Writer khi dàn ý chưa được creator duyệt.");
+  if (
+    !snapshot.outline ||
+    !snapshot.outlineApproval ||
+    snapshot.outlineApproval.outlineVersion !== snapshot.outline.version
+  ) {
+    throw new Error("Không thể gọi Writer khi dàn ý phiên bản hiện tại chưa được creator duyệt.");
   }
 
   const maxRepairRounds =
@@ -71,6 +75,7 @@ export async function runDraftWritingStep(
       };
       snapshot.draft = finalizedDraft;
       snapshot.draftHistory.push(finalizedDraft);
+      snapshot.generatedVisuals = [];
       snapshot.pendingRepairCount = repairCount;
       snapshot.pendingRevisionNote = undefined;
       snapshot.repairState = undefined;

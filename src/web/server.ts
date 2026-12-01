@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createImageAdapter } from "../adapters/gemini-image.ts";
 import { createModelAdapter } from "../adapters/model.ts";
 import { MockSearchAdapter, createSearchAdapter } from "../adapters/search.ts";
-import { DeepSeekBriefChatSession } from "../chat-brief.ts";
+import { DeepSeekBriefChatSession, sanitizeChatBriefPatch } from "../chat-brief.ts";
 import { assertLiveEnvReady, loadConfig, loadDotEnvFile } from "../config.ts";
 import {
   CreatorBriefSchema,
@@ -24,7 +24,8 @@ import {
 import { formatRunVersionHistory, listRunSummaries } from "../history.ts";
 import { loadSourcesInputFile } from "../ingestion.ts";
 import { RunStore, assertSafeRunId } from "../run-store.ts";
-import { readJsonFile, writeFileAtomic } from "../utils/fs.ts";
+import { assertPathWithinBaseDir, readJsonFile, writeFileAtomic } from "../utils/fs.ts";
+import { redactSecret } from "../utils/text.ts";
 import {
   VerifierBenchmarkDatasetSchema,
   renderVerifierEvalMarkdown,
@@ -45,23 +46,52 @@ export interface WebServerOptions {
   envFilePath?: string;
 }
 
+const MAX_JSON_BODY_BYTES = 1 * 1024 * 1024; // 1 MB
+const ALLOWED_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".svg"]);
+const MAX_LEGACY_CHAT_SESSIONS = 50;
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
   });
   res.end(body);
 }
 
 async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > MAX_JSON_BODY_BYTES) {
+      throw new HttpError(413, "Dữ liệu gửi lên vượt quá giới hạn 1MB.");
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString("utf8").trim();
   if (!raw) return {};
-  return JSON.parse(raw) as Record<string, unknown>;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new HttpError(400, "Dữ liệu JSON gửi lên không hợp lệ.");
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new HttpError(400, "Thân yêu cầu JSON phải là một đối tượng ({ ... }).");
+  }
+  return parsed as Record<string, unknown>;
 }
 
 function parseMode(raw: unknown): RunMode {
@@ -69,8 +99,8 @@ function parseMode(raw: unknown): RunMode {
 }
 
 function getRunOutputDir(outputBaseDir: string, runId: string): string {
-  const safeId = runId.replace(/[^a-zA-Z0-9._-]/g, "_");
-  return path.join(outputBaseDir, safeId);
+  const safeId = assertSafeRunId(runId);
+  return assertPathWithinBaseDir(safeId, outputBaseDir);
 }
 
 function readExportedFilesIfPresent(outDir: string): Record<string, string> | null {
@@ -136,11 +166,72 @@ function describeRunMilestone(snap: RunSnapshot): string {
   }
 }
 
-function writeLocalDotEnv(envFilePath: string, updates: Record<string, string>): void {
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    h === "localhost" ||
+    h === "0.0.0.0" ||
+    h === "::1" ||
+    h === "::" ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (/^127\./.test(h) || /^10\./.test(h) || /^169\.254\./.test(h) || /^192\.168\./.test(h)) {
+    return true;
+  }
+  const match172 = h.match(/^172\.(\d+)\./);
+  if (match172) {
+    const second = Number(match172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  if (/^(fc|fd|fe80)/i.test(h)) return true;
+  return false;
+}
+
+function assertSafeApiBaseUrl(rawUrl: string, fieldName: string): string {
+  const trimmed = rawUrl.trim();
+  if (/[\r\n\0]/.test(trimmed)) {
+    throw new HttpError(400, `${fieldName} chứa ký tự không hợp lệ.`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new HttpError(400, `${fieldName} không phải là URL hợp lệ.`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new HttpError(400, `${fieldName} bắt buộc sử dụng giao thức https://.`);
+  }
+  if (isPrivateOrLocalHostname(parsed.hostname)) {
+    throw new HttpError(400, `${fieldName} không được trỏ tới địa chỉ nội bộ/localhost.`);
+  }
+  return trimmed.replace(/\/+$/, "");
+}
+
+function serializeEnvValue(val: string): string {
+  if (/[\s#"']/.test(val)) {
+    return `"${val.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  }
+  return val;
+}
+
+function writeLocalDotEnv(
+  envFilePath: string,
+  updates: Record<string, string>,
+  clearKeys: string[] = [],
+): void {
   const existing = loadDotEnvFile(envFilePath);
   const merged: Record<string, string> = { ...existing };
+  for (const k of clearKeys) {
+    delete merged[k];
+  }
   for (const [k, v] of Object.entries(updates)) {
     if (v !== undefined) {
+      if (/[\r\n\0]/.test(v)) {
+        throw new HttpError(400, `Giá trị của ${k} không được chứa ký tự xuống dòng.`);
+      }
       merged[k] = v.trim();
     }
   }
@@ -161,37 +252,48 @@ function writeLocalDotEnv(envFilePath: string, updates: Record<string, string>):
   const lines: string[] = [];
   for (const k of orderedKeys) {
     if (merged[k] !== undefined) {
-      lines.push(`${k}=${merged[k]}`);
+      lines.push(`${k}=${serializeEnvValue(merged[k])}`);
     }
   }
   for (const [k, v] of Object.entries(merged)) {
     if (!orderedKeys.includes(k)) {
-      lines.push(`${k}=${v}`);
+      lines.push(`${k}=${serializeEnvValue(v)}`);
     }
   }
   writeFileAtomic(envFilePath, lines.join("\n") + "\n");
 }
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+const STRICT_LOCAL_HOST_REGEX = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/;
+
+function extractHostPort(hostHeader: string | undefined): string {
+  if (!hostHeader) return "";
+  const trimmed = hostHeader.trim().toLowerCase();
+  if (trimmed.startsWith("[")) {
+    const idx = trimmed.indexOf("]:");
+    return idx >= 0 ? trimmed.slice(idx + 2) : "";
+  }
+  const colonIdx = trimmed.indexOf(":");
+  return colonIdx >= 0 ? trimmed.slice(colonIdx + 1) : "";
+}
 
 function isAllowedLocalHost(hostHeader: string | undefined): boolean {
   if (!hostHeader) return false;
-  const trimmed = hostHeader.trim().toLowerCase();
-  if (trimmed.startsWith("[")) {
-    const endBracket = trimmed.indexOf("]");
-    if (endBracket < 0) return false;
-    const hostPart = trimmed.slice(0, endBracket + 1);
-    return LOCAL_HOSTNAMES.has(hostPart);
-  }
-  const hostname = trimmed.split(":")[0];
-  return LOCAL_HOSTNAMES.has(hostname);
+  return STRICT_LOCAL_HOST_REGEX.test(hostHeader.trim().toLowerCase());
 }
 
-function isAllowedLocalUrlHeader(urlHeader: string | undefined): boolean {
+function isAllowedLocalUrlHeader(
+  urlHeader: string | undefined,
+  reqHostHeader?: string,
+): boolean {
   if (!urlHeader) return true;
   try {
     const parsed = new URL(urlHeader);
-    return LOCAL_HOSTNAMES.has(parsed.hostname.toLowerCase());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (!LOCAL_HOSTNAMES.has(parsed.hostname.toLowerCase())) return false;
+    const expectedPort = extractHostPort(reqHostHeader);
+    if (expectedPort && parsed.port !== expectedPort) return false;
+    return true;
   } catch {
     return false;
   }
@@ -212,18 +314,20 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
   const buildWorkflow = (
     mode: RunMode,
     reqs: {
+      requireModel?: boolean;
       requireSearch?: boolean;
       requireGemini?: boolean;
       allowMockSearchFallback?: boolean;
     } = {},
   ) => {
-    const config = loadConfig({ mode, runsDir, envFilePath });
+    const config = loadConfig({ mode, runsDir, envFilePath, preferFileEnv: true });
     const fallbackSearch =
       mode === "live" &&
       Boolean(reqs.allowMockSearchFallback) &&
       !isConfiguredSecret(config.searchApiKey);
 
     assertLiveEnvReady(config, {
+      requireModel: reqs.requireModel,
       requireSearch: fallbackSearch ? false : reqs.requireSearch,
       requireGemini: reqs.requireGemini,
     });
@@ -248,57 +352,80 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     let snapshot: RunSnapshot | null = null;
     let historyText = "";
     let exportedFiles: Record<string, string> | null = null;
-    if (conv.runId && store.exists(conv.runId)) {
-      snapshot = store.load(conv.runId);
-      historyText = formatRunVersionHistory(snapshot);
-      exportedFiles = readExportedFilesIfPresent(getRunOutputDir(outputBaseDir, conv.runId));
+    if (conv.runId) {
+      try {
+        if (store.exists(conv.runId)) {
+          snapshot = store.load(conv.runId);
+          historyText = formatRunVersionHistory(snapshot);
+          exportedFiles = readExportedFilesIfPresent(getRunOutputDir(outputBaseDir, conv.runId));
+        }
+      } catch {
+        // Corrupt run snapshot must not brick the conversation view
+        snapshot = null;
+      }
     }
     return { conversation: conv, snapshot, historyText, exportedFiles };
   };
 
-  const syncConversationForRun = (runId: string, snapshot: RunSnapshot) => {
-    const linked = convStore.list().find((c) => c.runId === runId);
-    if (!linked) return;
-    convStore.appendMessage(linked, "assistant", describeRunMilestone(snapshot), "run_update");
+  const syncConversationForRun = async (runId: string, snapshot: RunSnapshot) => {
+    await convStore.withLock(() => {
+      const linked = convStore.list().find((c) => c.runId === runId);
+      if (!linked) return;
+      convStore.appendMessage(linked, "assistant", describeRunMilestone(snapshot), "run_update");
+    });
   };
 
   return http.createServer(async (req, res) => {
-    const method = (req.method ?? "GET").toUpperCase();
-    const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
-    const pathname = parsedUrl.pathname;
-
-    // 1. DNS Rebinding guard: allow ONLY localhost / 127.0.0.1 / [::1] Host headers
-    if (!isAllowedLocalHost(req.headers.host)) {
-      sendJson(res, 403, { error: "Host header không hợp lệ (chỉ cho phép truy cập cục bộ localhost/127.0.0.1)." });
-      return;
-    }
-
-    // 2. CSRF guard on state-changing requests: verify local Origin/Referer and JSON Content-Type
-    if (method === "POST" || method === "PATCH" || method === "PUT" || method === "DELETE") {
-      if (req.headers.origin && !isAllowedLocalUrlHeader(req.headers.origin)) {
-        sendJson(res, 403, { error: "Origin không được phép truy cập Local Web Studio." });
+    try {
+      const method = (req.method ?? "GET").toUpperCase();
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+      } catch {
+        sendJson(res, 400, { error: "Đường dẫn yêu cầu không hợp lệ." });
         return;
       }
-      if (!req.headers.origin && req.headers.referer && !isAllowedLocalUrlHeader(req.headers.referer)) {
-        sendJson(res, 403, { error: "Referer không được phép truy cập Local Web Studio." });
+      const pathname = parsedUrl.pathname;
+
+      // 1. DNS Rebinding guard: allow ONLY strict localhost / 127.0.0.1 / [::1] Host headers
+      if (!isAllowedLocalHost(req.headers.host)) {
+        sendJson(res, 403, { error: "Host header không hợp lệ (chỉ cho phép truy cập cục bộ localhost/127.0.0.1)." });
         return;
       }
-      if (method !== "DELETE") {
-        const ct = String(req.headers["content-type"] ?? "").toLowerCase();
-        const hasBody =
-          Number(req.headers["content-length"] ?? 0) > 0 ||
-          Boolean(req.headers["transfer-encoding"]);
-        if ((ct && !ct.includes("application/json")) || (hasBody && !ct.includes("application/json"))) {
-          sendJson(res, 415, { error: "Yêu cầu bắt buộc Content-Type: application/json." });
+
+      // 2. CSRF guard on state-changing requests: verify same-port local Origin/Referer and exact JSON MIME
+      if (method === "POST" || method === "PATCH" || method === "PUT" || method === "DELETE") {
+        if (req.headers.origin && !isAllowedLocalUrlHeader(req.headers.origin, req.headers.host)) {
+          sendJson(res, 403, { error: "Origin không được phép truy cập Local Web Studio." });
           return;
         }
+        if (
+          !req.headers.origin &&
+          req.headers.referer &&
+          !isAllowedLocalUrlHeader(req.headers.referer, req.headers.host)
+        ) {
+          sendJson(res, 403, { error: "Referer không được phép truy cập Local Web Studio." });
+          return;
+        }
+        if (method !== "DELETE") {
+          const rawCt = String(req.headers["content-type"] ?? "").toLowerCase();
+          const mimeEssence = rawCt.split(";")[0].trim();
+          if (mimeEssence !== "application/json") {
+            sendJson(res, 415, { error: "Yêu cầu bắt buộc Content-Type: application/json." });
+            return;
+          }
+        }
       }
-    }
 
-    try {
       if (method === "GET" && (pathname === "/" || pathname === "/index.html")) {
         const html = fs.readFileSync(UI_HTML_PATH, "utf8");
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "X-Frame-Options": "DENY",
+          "Content-Security-Policy": "frame-ancestors 'none'",
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
+        });
         res.end(html);
         return;
       }
@@ -312,7 +439,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
 
       // Settings (strictly masked, never returns raw secret values!)
       if (method === "GET" && pathname === "/api/settings") {
-        const cfg = loadConfig({ mode: "live", runsDir, envFilePath });
+        const cfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
         const doctor = runDoctorDiagnostics({ baseDir, envFilePath });
         sendJson(res, 200, {
           modelName: cfg.modelName,
@@ -333,6 +460,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
 
       if (method === "POST" && pathname === "/api/settings") {
         const body = await readJsonBody(req);
+        const currentCfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
         const updates: Record<string, string> = {};
         const allowList = [
           "MODEL_API_KEY",
@@ -344,13 +472,60 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           "GEMINI_IMAGE_MODEL",
           "GEMINI_BASE_URL",
         ];
+        const urlFields = new Set(["MODEL_BASE_URL", "SEARCH_BASE_URL", "GEMINI_BASE_URL"]);
+        const modelNameFields = new Set(["MODEL_NAME", "GEMINI_IMAGE_MODEL"]);
+
         for (const key of allowList) {
           const val = body[key];
-          if (typeof val === "string" && val.trim().length > 0) {
-            updates[key] = val.trim();
+          if (typeof val !== "string") continue;
+          const trimmed = val.trim();
+          if (trimmed.length === 0) continue;
+          if (/[\r\n\0]/.test(val)) {
+            throw new HttpError(400, `Trường ${key} không được chứa ký tự xuống dòng hoặc null.`);
+          }
+          if (urlFields.has(key)) {
+            updates[key] = assertSafeApiBaseUrl(trimmed, key);
+          } else if (modelNameFields.has(key)) {
+            if (!/^[a-zA-Z0-9._:/-]{1,120}$/.test(trimmed)) {
+              throw new HttpError(400, `Tên model ${key} chứa ký tự không hợp lệ.`);
+            }
+            updates[key] = trimmed;
+          } else {
+            updates[key] = trimmed;
           }
         }
-        writeLocalDotEnv(envFilePath, updates);
+
+        // Prevent SSRF key exfiltration: changing MODEL_BASE_URL host requires re-entering MODEL_API_KEY
+        if (
+          updates.MODEL_BASE_URL &&
+          !updates.MODEL_API_KEY &&
+          isConfiguredSecret(currentCfg.modelApiKey)
+        ) {
+          let oldHost = "";
+          let newHost = "";
+          try {
+            oldHost = new URL(currentCfg.modelBaseUrl).host.toLowerCase();
+            newHost = new URL(updates.MODEL_BASE_URL).host.toLowerCase();
+          } catch {
+            // ignore
+          }
+          if (oldHost && newHost && oldHost !== newHost) {
+            throw new HttpError(
+              400,
+              "Khi đổi MODEL_BASE_URL sang máy chủ khác, vui lòng nhập lại MODEL_API_KEY để bảo vệ khóa API cũ.",
+            );
+          }
+        }
+
+        const clearKeys = Array.isArray(body.clearKeys)
+          ? body.clearKeys.filter((k): k is string => typeof k === "string" && allowList.includes(k))
+          : [];
+
+        await convStore.withLock(() => {
+          writeLocalDotEnv(envFilePath, updates, clearKeys);
+        });
+        legacyChatSessions.clear();
+
         const doctor = runDoctorDiagnostics({ baseDir, envFilePath });
         sendJson(res, 200, {
           saved: true,
@@ -360,25 +535,34 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         return;
       }
 
-      if (method === "GET" && pathname === "/api/settings/models") {
-        const cfg = loadConfig({ mode: "live", runsDir, envFilePath });
+      if (method === "POST" && pathname === "/api/settings/models") {
+        const cfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
         assertLiveEnvReady(cfg, { requireSearch: false });
-        const resp = await fetch(`${cfg.modelBaseUrl}/models`, {
-          headers: { Authorization: `Bearer ${cfg.modelApiKey}` },
-        });
-        if (!resp.ok) {
-          const text = await resp.text().catch(() => "");
-          throw new Error(`Không lấy được danh sách model (HTTP ${resp.status}): ${text.slice(0, 180)}`);
+        const safeBase = assertSafeApiBaseUrl(cfg.modelBaseUrl, "MODEL_BASE_URL");
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), Math.min(cfg.modelTimeoutMs, 30_000));
+        try {
+          const resp = await fetch(`${safeBase}/models`, {
+            headers: { Authorization: `Bearer ${cfg.modelApiKey}` },
+            signal: controller.signal,
+          });
+          if (!resp.ok) {
+            const text = redactSecret(await resp.text().catch(() => ""), cfg.modelApiKey);
+            throw new HttpError(502, `Không lấy được danh sách model (HTTP ${resp.status}): ${text.slice(0, 180)}`);
+          }
+          const data = (await resp.json()) as { data?: Array<{ id?: string }> };
+          const models = (data.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
+          sendJson(res, 200, { models });
+        } finally {
+          clearTimeout(timer);
         }
-        const data = (await resp.json()) as { data?: Array<{ id?: string }> };
-        const models = (data.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
-        sendJson(res, 200, { models });
         return;
       }
 
       if (method === "POST" && pathname === "/api/settings/test-deepseek") {
-        const cfg = loadConfig({ mode: "live", runsDir, envFilePath });
+        const cfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
         assertLiveEnvReady(cfg, { requireSearch: false });
+        assertSafeApiBaseUrl(cfg.modelBaseUrl, "MODEL_BASE_URL");
         const startedAt = Date.now();
         const model = createModelAdapter(cfg);
         const out = await model.generate("chat_brief", {
@@ -410,7 +594,14 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       // =================================================================
       if (method === "GET" && pathname === "/api/conversations") {
         const list = convStore.list().map((c) => {
-          const snap = c.runId && store.exists(c.runId) ? store.load(c.runId) : null;
+          let snap: RunSnapshot | null = null;
+          if (c.runId) {
+            try {
+              if (store.exists(c.runId)) snap = store.load(c.runId);
+            } catch {
+              snap = null;
+            }
+          }
           return {
             id: c.id,
             title: c.title,
@@ -435,7 +626,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         const body = await readJsonBody(req);
         const mode = parseMode(body.mode);
         const title = typeof body.title === "string" ? body.title : undefined;
-        const conv = convStore.create({ mode, title });
+        const conv = await convStore.withLock(() => convStore.create({ mode, title }));
         sendJson(res, 201, buildConversationPayload(conv));
         return;
       }
@@ -457,30 +648,36 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
 
         if (method === "PATCH" && !action) {
           const body = await readJsonBody(req);
-          let conv = convStore.get(convId);
+          const conv = await convStore.withLock(() => {
+            let current = convStore.get(convId);
+            if (!current) return null;
+            if (typeof body.title === "string") {
+              current = convStore.rename(convId, body.title);
+            }
+            if (typeof body.pinned === "boolean") {
+              current = convStore.setPinned(convId, body.pinned);
+            }
+            if (body.bump === true) {
+              current = convStore.bumpToTop(convId);
+            }
+            if (body.mode === "mock" || body.mode === "live") {
+              current =
+                convStore.updateIfExists(convId, (c) => {
+                  c.mode = body.mode as RunMode;
+                }) ?? current;
+            }
+            return current;
+          });
           if (!conv) {
             sendJson(res, 404, { error: "Không tìm thấy cuộc trò chuyện." });
             return;
-          }
-          if (typeof body.title === "string") {
-            conv = convStore.rename(convId, body.title);
-          }
-          if (typeof body.pinned === "boolean") {
-            conv = convStore.setPinned(convId, body.pinned);
-          }
-          if (body.bump === true) {
-            conv = convStore.bumpToTop(convId);
-          }
-          if (body.mode === "mock" || body.mode === "live") {
-            conv.mode = body.mode;
-            conv = convStore.save(conv);
           }
           sendJson(res, 200, buildConversationPayload(conv));
           return;
         }
 
         if (method === "DELETE" && !action) {
-          const deleted = convStore.delete(convId);
+          const deleted = await convStore.withLock(() => convStore.delete(convId));
           if (!deleted) {
             sendJson(res, 404, { error: "Không tìm thấy cuộc trò chuyện để xóa." });
             return;
@@ -491,8 +688,8 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
 
         if (method === "POST" && action === "messages") {
           const body = await readJsonBody(req);
-          let conv = convStore.get(convId);
-          if (!conv) {
+          const initialConv = convStore.get(convId);
+          if (!initialConv) {
             sendJson(res, 404, { error: "Không tìm thấy cuộc trò chuyện." });
             return;
           }
@@ -501,101 +698,135 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             sendJson(res, 400, { error: "Nội dung tin nhắn không được để trống." });
             return;
           }
-          const mode = parseMode(body.mode ?? conv.mode);
-          conv.mode = mode;
-
-          // Record user message & bump to top
-          conv = convStore.appendMessage(conv, "user", content);
-          if (conv.title === "Cuộc trò chuyện mới") {
-            conv = convStore.rename(conv.id, content.slice(0, 64));
-          }
-
+          const mode = parseMode(body.mode ?? initialConv.mode);
+          // Validate env/model BEFORE mutating conversation so failed calls leave zero orphan user turns
           const { model } = buildWorkflow(mode, { requireSearch: false });
-          const session = new DeepSeekBriefChatSession(
-            model,
-            conv.draftBrief as Partial<CreatorBrief>,
-          );
-          // Replay prior user/assistant turns into session state
-          const stateRef = session.getState();
-          void stateRef;
-          const historyForModel = conv.messages
-            .filter((m) => m.role === "user" || m.role === "assistant")
-            .filter((m) => !m.cardType)
-            .map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
+
+          const historyForModel = [
+            ...initialConv.messages
+              .filter((m) => (m.role === "user" || m.role === "assistant") && !m.cardType)
+              .map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+            { role: "user" as const, content },
+          ].slice(-24);
 
           const rawReply = await model.generate("chat_brief", {
             history: historyForModel,
-            currentDraftBrief: conv.draftBrief,
+            currentDraftBrief: initialConv.draftBrief,
           });
           const parsedReply = z
             .object({
-              reply: z.string().min(1),
+              reply: z.string().trim().min(1),
               ready: z.boolean(),
               brief: z.record(z.string(), z.unknown()),
             })
             .parse(rawReply);
 
-          const mergedBrief = { ...conv.draftBrief, ...parsedReply.brief };
-          const briefCheck = CreatorBriefSchema.safeParse(mergedBrief);
-          const hasAngle = Boolean(
-            briefCheck.success &&
-              briefCheck.data.creatorAngle &&
-              briefCheck.data.creatorAngle.trim().length >= 5,
-          );
-          const isReady = parsedReply.ready && briefCheck.success && hasAngle;
+          const safePatch = sanitizeChatBriefPatch(parsedReply.brief);
 
-          conv = convStore.updateBriefState(
-            conv,
-            mergedBrief as Partial<CreatorBrief>,
-            isReady,
-            isReady && briefCheck.success ? briefCheck.data : undefined,
-          );
-          conv = convStore.appendMessage(
-            conv,
-            "assistant",
-            parsedReply.reply,
-            isReady ? "brief_ready" : undefined,
-          );
+          // Atomically reload & commit both turns only if conversation still exists (never resurrects deleted chat)
+          const updatedConv = await convStore.withLock(() => {
+            const latest = convStore.get(convId);
+            if (!latest) return null;
+            const mergedBrief = { ...latest.draftBrief, ...safePatch };
+            const briefCheck = CreatorBriefSchema.safeParse(mergedBrief);
+            const hasAngle = Boolean(
+              briefCheck.success &&
+                briefCheck.data.creatorAngle &&
+                briefCheck.data.creatorAngle.trim().length >= 5,
+            );
+            const isReady = parsedReply.ready && briefCheck.success && hasAngle;
+            const replyText =
+              parsedReply.ready && !isReady
+                ? `${parsedReply.reply}\n\n(Lưu ý: Brief còn thiếu trường bắt buộc hoặc góc nhìn creator chưa đủ 5 ký tự — hãy bổ sung thêm nhé.)`
+                : parsedReply.reply;
 
-          sendJson(res, 200, buildConversationPayload(conv));
+            return convStore.updateIfExists(convId, (c) => {
+              const now = new Date().toISOString();
+              c.mode = mode;
+              c.messages.push(
+                {
+                  id: `msg-${Date.now()}-u`,
+                  role: "user",
+                  content,
+                  timestamp: now,
+                },
+                {
+                  id: `msg-${Date.now()}-a`,
+                  role: "assistant",
+                  content: replyText,
+                  timestamp: new Date().toISOString(),
+                  cardType: isReady ? "brief_ready" : undefined,
+                },
+              );
+              c.draftBrief = mergedBrief;
+              c.briefReady = isReady;
+              c.finalBrief = isReady && briefCheck.success ? briefCheck.data : undefined;
+              if (c.title === "Cuộc trò chuyện mới") {
+                const candidate =
+                  (typeof safePatch.topic === "string" && safePatch.topic) || content;
+                c.title = candidate.slice(0, 80);
+              }
+              c.updatedAt = new Date().toISOString();
+            });
+          });
+
+          if (!updatedConv) {
+            sendJson(res, 404, { error: "Cuộc trò chuyện đã bị xóa trong lúc đang xử lý." });
+            return;
+          }
+          sendJson(res, 200, buildConversationPayload(updatedConv));
           return;
         }
 
         if (method === "POST" && action === "start-run") {
           const body = await readJsonBody(req);
-          let conv = convStore.get(convId);
-          if (!conv) {
+          const initialConv = convStore.get(convId);
+          if (!initialConv) {
             sendJson(res, 404, { error: "Không tìm thấy cuộc trò chuyện." });
             return;
           }
-          const mode = parseMode(body.mode ?? conv.mode);
+          const mode = parseMode(body.mode ?? initialConv.mode);
           const allowMockSearchFallback = Boolean(body.allowMockSearchFallback);
-          const brief = CreatorBriefSchema.parse(body.brief ?? conv.finalBrief ?? conv.draftBrief);
+          const brief = CreatorBriefSchema.parse(
+            body.brief ?? initialConv.finalBrief ?? initialConv.draftBrief,
+          );
 
           const { workflow, usedMockSearchFallback } = buildWorkflow(mode, {
             requireSearch: true,
             allowMockSearchFallback,
           });
 
-          conv.mode = mode;
-          conv.title = brief.topic.slice(0, 80);
-          conv = convStore.save(conv);
-
           const snapshot = await workflow.start({ brief, mode });
-          conv.runId = snapshot.runId;
-          conv = convStore.updateBriefState(conv, brief, true, brief);
 
-          const fallbackNote = usedMockSearchFallback
-            ? "\n*(Đang sử dụng bộ nguồn tham khảo cục bộ kết hợp với DeepSeek Live)*"
-            : "";
-          conv = convStore.appendMessage(
-            conv,
-            "assistant",
-            `${describeRunMilestone(snapshot)}${fallbackNote}`,
-            "run_update",
+          const updatedConv = await convStore.withLock(() =>
+            convStore.updateIfExists(convId, (c) => {
+              const now = new Date().toISOString();
+              c.mode = mode;
+              c.title = brief.topic.slice(0, 80);
+              c.runId = snapshot.runId;
+              c.draftBrief = { ...c.draftBrief, ...brief };
+              c.briefReady = true;
+              c.finalBrief = brief;
+              const fallbackNote = usedMockSearchFallback
+                ? "\n*(Đang sử dụng bộ nguồn tham khảo cục bộ kết hợp với DeepSeek Live)*"
+                : "";
+              c.messages.push({
+                id: `msg-${Date.now()}-r`,
+                role: "assistant",
+                content: `${describeRunMilestone(snapshot)}${fallbackNote}`,
+                timestamp: now,
+                cardType: "run_update",
+              });
+              c.updatedAt = now;
+            }),
           );
 
-          sendJson(res, 201, buildConversationPayload(conv));
+          if (!updatedConv) {
+            sendJson(res, 404, { error: "Cuộc trò chuyện đã bị xóa trong lúc khởi tạo phiên." });
+            return;
+          }
+
+          sendJson(res, 201, buildConversationPayload(updatedConv));
           return;
         }
       }
@@ -638,6 +869,10 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         if (!session) {
           const { model } = buildWorkflow(mode, { requireSearch: false });
           session = new DeepSeekBriefChatSession(model);
+          if (legacyChatSessions.size >= MAX_LEGACY_CHAT_SESSIONS) {
+            const oldestKey = legacyChatSessions.keys().next().value;
+            if (oldestKey) legacyChatSessions.delete(oldestKey);
+          }
           legacyChatSessions.set(key, session);
         }
         const turn = await session.sendUserMessage(message);
@@ -663,14 +898,31 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       const imgMatch = pathname.match(/^\/api\/runs\/([^/]+)\/images\/([^/]+)$/);
       if (method === "GET" && imgMatch) {
         const runId = assertSafeRunId(decodeURIComponent(imgMatch[1]));
-        const fileName = path.basename(decodeURIComponent(imgMatch[2]));
-        const filePath = path.join(getRunOutputDir(outputBaseDir, runId), "images", fileName);
-        if (!fs.existsSync(filePath)) {
+        const rawFileName = decodeURIComponent(imgMatch[2]);
+        const fileName = path.basename(rawFileName);
+        const ext = path.extname(fileName).toLowerCase();
+        if (
+          !fileName ||
+          fileName === "." ||
+          fileName === ".." ||
+          fileName !== rawFileName ||
+          !ALLOWED_IMAGE_EXTS.has(ext)
+        ) {
+          sendJson(res, 400, { error: "Tên file ảnh không hợp lệ." });
+          return;
+        }
+        const imagesDir = path.join(getRunOutputDir(outputBaseDir, runId), "images");
+        const filePath = assertPathWithinBaseDir(fileName, imagesDir);
+        if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
           sendJson(res, 404, { error: "Không tìm thấy ảnh cảnh." });
           return;
         }
         const bytes = fs.readFileSync(filePath);
-        res.writeHead(200, { "Content-Type": contentTypeForImage(fileName) });
+        res.writeHead(200, {
+          "Content-Type": contentTypeForImage(fileName),
+          "Content-Security-Policy": "default-src 'none'; sandbox",
+          "X-Content-Type-Options": "nosniff",
+        });
         res.end(bytes);
         return;
       }
@@ -699,7 +951,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             allowMockSearchFallback: Boolean(body.allowMockSearchFallback),
           });
           const snapshot = await workflow.answer(runId, String(body.angle ?? ""));
-          syncConversationForRun(runId, snapshot);
+          await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -713,7 +965,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             Number(body.version),
             String(body.approvedBy ?? "creator"),
           );
-          syncConversationForRun(runId, snapshot);
+          await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -723,7 +975,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const existing = store.load(runId);
           const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
           const snapshot = await workflow.reviseOutline(runId, String(body.note ?? ""));
-          syncConversationForRun(runId, snapshot);
+          await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -733,7 +985,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const existing = store.load(runId);
           const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
           const snapshot = await workflow.reviseDraft(runId, String(body.note ?? ""));
-          syncConversationForRun(runId, snapshot);
+          await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -745,7 +997,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const updated = loadSourcesInputFile(sourcesFile, baseDir);
           const { workflow } = buildWorkflow(existing.mode, { requireSearch: false });
           const snapshot = await workflow.recheck(runId, updated);
-          syncConversationForRun(runId, snapshot);
+          await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -753,7 +1005,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         if (method === "POST" && action === "approve-final") {
           const body = await readJsonBody(req);
           const decisions = z.array(ReviewDecisionSchema).parse(body.decisions ?? []);
-          const { workflow } = buildWorkflow("mock", { requireSearch: false });
+          const { workflow } = buildWorkflow("mock", { requireModel: false, requireSearch: false });
           const snapshot = workflow.approveFinal({
             runId,
             draftVersion: Number(body.draftVersion),
@@ -761,7 +1013,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             decisions,
             approvedBy: String(body.approvedBy ?? "creator"),
           });
-          syncConversationForRun(runId, snapshot);
+          await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -771,6 +1023,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const existing = store.load(runId);
           const mode = parseMode(body.mode ?? existing.mode);
           const { workflow } = buildWorkflow(mode, {
+            requireModel: false,
             requireSearch: false,
             requireGemini: mode === "live",
           });
@@ -786,12 +1039,13 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const mode = parseMode(body.mode ?? existing.mode);
           const withImages = Boolean(body.withImages);
           const { workflow } = buildWorkflow(mode, {
+            requireModel: false,
             requireSearch: false,
             requireGemini: withImages && mode === "live",
           });
           const outDir = getRunOutputDir(outputBaseDir, runId);
           const { snapshot, result } = await workflow.export(runId, outDir, { withImages });
-          syncConversationForRun(runId, snapshot);
+          await syncConversationForRun(runId, snapshot);
           sendJson(res, 200, {
             snapshot,
             outDir: result.outDir,
@@ -801,13 +1055,28 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         }
 
         if (method === "POST" && action === "resume") {
+          const body = await readJsonBody(req);
           const existing = store.load(runId);
+          const needsModel =
+            existing.status === "INITIALIZED" ||
+            existing.status === "COLLECTING_SOURCES" ||
+            existing.status === "GENERATING_OUTLINE" ||
+            existing.status === "WRITING_DRAFT" ||
+            existing.status === "DRAFT_READY_FOR_VERIFICATION" ||
+            existing.status === "VERIFYING";
           const { workflow } = buildWorkflow(existing.mode, {
+            requireModel: needsModel,
             requireSearch:
               existing.status === "COLLECTING_SOURCES" || existing.status === "INITIALIZED",
+            allowMockSearchFallback: Boolean(body.allowMockSearchFallback),
           });
           const snapshot = await workflow.resume(runId);
-          syncConversationForRun(runId, snapshot);
+          if (
+            snapshot.status !== existing.status ||
+            snapshot.events.length !== existing.events.length
+          ) {
+            await syncConversationForRun(runId, snapshot);
+          }
           sendJson(res, 200, { snapshot, historyText: formatRunVersionHistory(snapshot) });
           return;
         }
@@ -815,8 +1084,20 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
 
       sendJson(res, 404, { error: `Không tìm thấy endpoint: ${method} ${pathname}` });
     } catch (err) {
+      if (err instanceof HttpError) {
+        sendJson(res, err.status, { error: humanizeError(err.message) });
+        return;
+      }
+      if (err instanceof z.ZodError) {
+        const formatted = err.issues
+          .map((i) => `${i.path.join(".") || "Dữ liệu"}: ${i.message}`)
+          .join("; ");
+        sendJson(res, 400, { error: `Dữ liệu chưa hợp lệ — ${formatted}` });
+        return;
+      }
       const rawMessage = err instanceof Error ? err.message : String(err);
-      sendJson(res, 400, { error: humanizeError(rawMessage) });
+      const status = rawMessage.includes("Không tìm thấy phiên làm việc") ? 404 : 400;
+      sendJson(res, status, { error: humanizeError(rawMessage) });
     }
   });
 }
@@ -843,7 +1124,12 @@ const isMain =
   import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isMain) {
-  startHarnessWebServer().then(({ url }) => {
-    console.log(`YouTube Script Harness Local Web Studio đang chạy tại: ${url}`);
-  });
+  startHarnessWebServer()
+    .then(({ url }) => {
+      console.log(`YouTube Script Harness Local Web Studio đang chạy tại: ${url}`);
+    })
+    .catch((err) => {
+      console.error("Không thể khởi động Local Web Studio:", err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    });
 }

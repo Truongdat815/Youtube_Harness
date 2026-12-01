@@ -1,17 +1,31 @@
 import { collectSourcesForBrief } from "../../adapters/search.ts";
 import type { RunSnapshot } from "../../contracts.ts";
+import { validateBriefInputFiles } from "../../ingestion.ts";
 import type { WorkflowDependencies } from "../types.ts";
-import { transitionRunStatus } from "../guards.ts";
+import { markNeedsRepair, transitionRunStatus } from "../guards.ts";
 
 export async function runSourceCollectionStep(
   deps: WorkflowDependencies,
   snapshot: RunSnapshot,
 ): Promise<RunSnapshot> {
-  const outcome = await collectSourcesForBrief({
-    brief: snapshot.brief,
-    searchAdapter: deps.search,
-    baseDir: deps.baseDir,
-  });
+  let outcome;
+  try {
+    // Re-validate local files before firing paid web searches
+    validateBriefInputFiles(snapshot.brief, deps.baseDir);
+    outcome = await collectSourcesForBrief({
+      brief: snapshot.brief,
+      searchAdapter: deps.search,
+      baseDir: deps.baseDir,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return markNeedsRepair(
+      deps.store,
+      snapshot,
+      "collecting_sources",
+      `Lỗi thu thập nguồn tài liệu: ${msg}`,
+    );
+  }
 
   snapshot.sources = outcome.sources;
   snapshot.passages = outcome.passages;
@@ -28,7 +42,6 @@ export async function runSourceCollectionStep(
       searchStatus: outcome.searchStatus,
     },
   );
-  deps.store.save(snapshot);
 
   return transitionRunStatus(
     deps.store,

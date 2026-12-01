@@ -18,7 +18,7 @@ import {
   splitParagraphs,
   tokenizeByWhitespace,
 } from "./utils/text.ts";
-import { deriveOriginIdFromUrl, normalizeUrl } from "./utils/url.ts";
+import { normalizeUrl } from "./utils/url.ts";
 
 export interface LoadedPreviousScript {
   fileName: string;
@@ -67,8 +67,22 @@ export function chunkReferenceText(content: string, maxCharsPerPassage = 900): s
     }
     let start = 0;
     while (start < para.length) {
-      chunks.push(para.slice(start, start + maxCharsPerPassage).trim());
-      start += maxCharsPerPassage;
+      let end = Math.min(para.length, start + maxCharsPerPassage);
+      if (end < para.length) {
+        // Prefer breaking on sentence boundary or whitespace instead of slicing mid-word/mid-number
+        const slice = para.slice(start, end);
+        const lastSentence = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
+        const lastSpace = slice.lastIndexOf(" ");
+        if (lastSentence > maxCharsPerPassage * 0.5) {
+          end = start + lastSentence + 1;
+        } else if (lastSpace > maxCharsPerPassage * 0.4) {
+          end = start + lastSpace;
+        }
+      }
+      const chunk = para.slice(start, end).trim();
+      if (chunk.length > 0) chunks.push(chunk);
+      start = end;
+      while (start < para.length && /\s/.test(para[start])) start += 1;
     }
   }
   return chunks.filter((c) => c.length > 0);
@@ -93,12 +107,13 @@ export function ingestReferenceFiles(
     }
     const content = readTextFile(resolved);
     const fileName = path.basename(resolved);
+    const relPath = path.relative(path.resolve(baseDir), resolved).replace(/\\/g, "/") || fileName;
     const sourceId = formatSourceId(i + 1, "INT");
     sources.push({
       sourceId,
       title: `Tài liệu nội bộ: ${fileName}`,
       authorOrOrg: "Creator (internal)",
-      originId: `internal:${fileName}`,
+      originId: `internal:${relPath}`,
       originConfirmed: true,
       visibility: "internal",
       retrievedAt: new Date().toISOString(),
@@ -116,6 +131,18 @@ export function ingestReferenceFiles(
   }
 
   return { sources, passages };
+}
+
+function splitScriptSegments(content: string): string[] {
+  const paragraphs = splitParagraphs(content);
+  if (paragraphs.length > 1) return paragraphs;
+  // Fallback for single-newline separated scripts so copying a single line cannot evade similarity check
+  const lines = content
+    .normalize("NFC")
+    .split(/\r?\n+/)
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l.length > 0);
+  return lines.length > 1 ? lines : paragraphs;
 }
 
 export function loadPreviousScripts(
@@ -136,7 +163,7 @@ export function loadPreviousScripts(
       fileName: path.basename(resolved),
       filePath: resolved,
       content,
-      paragraphs: splitParagraphs(content),
+      paragraphs: splitScriptSegments(content),
     });
   }
   return loaded;
@@ -171,6 +198,7 @@ export function computeSourcesFingerprint(sources: Source[], passages: Passage[]
       sourceId: s.sourceId,
       url: s.normalizedUrl ?? s.url ?? "",
       originId: s.originId ?? null,
+      originConfirmed: s.originConfirmed ?? null,
       visibility: s.visibility,
     }))
     .sort((a, b) => a.sourceId.localeCompare(b.sourceId));
@@ -179,7 +207,8 @@ export function computeSourcesFingerprint(sources: Source[], passages: Passage[]
     .map((p) => ({
       passageId: p.passageId,
       sourceId: p.sourceId,
-      hash: p.contentHash ?? sha256Short(normalizeForSimilarity(p.text), 16),
+      // Always derive from p.text rather than trusting a potentially stale pre-existing contentHash
+      hash: sha256Short(normalizeForSimilarity(p.text), 16),
     }))
     .sort((a, b) => a.passageId.localeCompare(b.passageId));
 
@@ -190,13 +219,12 @@ export function deduplicateSourcesAndOrigins(
   sources: Source[],
   passages: Passage[],
 ): { sources: Source[]; passages: Passage[] } {
-  const urlToOrigin = new Map<string, string>();
-  const contentHashToOrigin = new Map<string, string>();
   const passageTextBySource = new Map<string, string>();
 
+  // Always recompute contentHash from p.text so edits never carry stale hashes
   const enrichedPassages = passages.map((p) => ({
     ...p,
-    contentHash: p.contentHash ?? sha256Short(normalizeForSimilarity(p.text), 16),
+    contentHash: sha256Short(normalizeForSimilarity(p.text), 16),
   }));
 
   for (const p of enrichedPassages) {
@@ -204,10 +232,94 @@ export function deduplicateSourcesAndOrigins(
     passageTextBySource.set(p.sourceId, prev ? `${prev} ${p.text}` : p.text);
   }
 
-  const seenPublicFingerprints: Array<{ originId: string; shingles: Set<string>; norm: string }> = [];
+  // Two-pass clustering so originId:null near-reposts & same-URL copies unify reliably,
+  // and a known originId is never wiped to null when preceded by an originId:null copy.
+  interface PublicCluster {
+    id: number;
+    knownOriginId: string | null;
+    memberIndices: number[];
+    urls: Set<string>;
+    contentHashes: Set<string>;
+    fingerprints: Array<{ norm: string; shingles: Set<string> }>;
+  }
 
-  const enrichedSources = sources.map((src) => {
+  const clusters: PublicCluster[] = [];
+  const sourceClusterIndex = new Map<number, number>();
+  const normalizedUrlByIndex = new Map<number, string | undefined>();
+  const contentHashByIndex = new Map<number, string>();
+
+  for (let i = 0; i < sources.length; i += 1) {
+    const src = sources[i];
     const normalizedUrl = src.url ? normalizeUrl(src.url) : src.normalizedUrl;
+    normalizedUrlByIndex.set(i, normalizedUrl);
+    if (src.visibility === "internal") continue;
+
+    const combinedText = passageTextBySource.get(src.sourceId) ?? "";
+    const normText = normalizeForSimilarity(combinedText);
+    const contentHash = normText ? sha256Short(normText, 16) : "";
+    contentHashByIndex.set(i, contentHash);
+    const tokens = normText ? tokenizeByWhitespace(normText) : [];
+    const shingles = buildShingles(tokens, SIMILARITY_DEFAULTS.shingleSize);
+
+    let matchedCluster: PublicCluster | undefined;
+    for (const cluster of clusters) {
+      if (normalizedUrl && cluster.urls.has(normalizedUrl)) {
+        matchedCluster = cluster;
+        break;
+      }
+      if (contentHash && cluster.contentHashes.has(contentHash)) {
+        matchedCluster = cluster;
+        break;
+      }
+      if (src.originId && cluster.knownOriginId && src.originId === cluster.knownOriginId) {
+        matchedCluster = cluster;
+        break;
+      }
+      if (normText) {
+        let nearDup = false;
+        for (const fp of cluster.fingerprints) {
+          if (fp.norm === normText) {
+            nearDup = true;
+            break;
+          }
+          if (shingles.size > 0 && fp.shingles.size > 0) {
+            const score = computeJaccardSimilarity(shingles, fp.shingles);
+            if (score >= SIMILARITY_DEFAULTS.repostDuplicateThreshold) {
+              nearDup = true;
+              break;
+            }
+          }
+        }
+        if (nearDup) {
+          matchedCluster = cluster;
+          break;
+        }
+      }
+    }
+
+    if (!matchedCluster) {
+      matchedCluster = {
+        id: clusters.length,
+        knownOriginId: src.originId ?? null,
+        memberIndices: [],
+        urls: new Set(),
+        contentHashes: new Set(),
+        fingerprints: [],
+      };
+      clusters.push(matchedCluster);
+    } else if (!matchedCluster.knownOriginId && src.originId) {
+      matchedCluster.knownOriginId = src.originId;
+    }
+
+    matchedCluster.memberIndices.push(i);
+    if (normalizedUrl) matchedCluster.urls.add(normalizedUrl);
+    if (contentHash) matchedCluster.contentHashes.add(contentHash);
+    if (normText) matchedCluster.fingerprints.push({ norm: normText, shingles });
+    sourceClusterIndex.set(i, matchedCluster.id);
+  }
+
+  const enrichedSources = sources.map((src, idx) => {
+    const normalizedUrl = normalizedUrlByIndex.get(idx);
     if (src.visibility === "internal") {
       return {
         ...src,
@@ -217,67 +329,16 @@ export function deduplicateSourcesAndOrigins(
       };
     }
 
-    const combinedText = passageTextBySource.get(src.sourceId) ?? "";
-    const normText = normalizeForSimilarity(combinedText);
-    const contentHash = normText ? sha256Short(normText, 16) : "";
-
-    let resolvedOrigin: string | null = src.originId;
+    const cluster = clusters[sourceClusterIndex.get(idx)!];
     const isUnconfirmed = src.originConfirmed === false || src.originId === null;
-
-    // 1. Canonical URL match always unifies onto the first seen origin
-    if (normalizedUrl && urlToOrigin.has(normalizedUrl)) {
-      resolvedOrigin = urlToOrigin.get(normalizedUrl) ?? resolvedOrigin;
+    let finalOriginId: string | null = cluster.knownOriginId;
+    if (!finalOriginId && cluster.memberIndices.length > 1) {
+      const seed =
+        [...cluster.contentHashes][0] ??
+        [...cluster.urls][0] ??
+        sources[cluster.memberIndices[0]].sourceId;
+      finalOriginId = `unknown:cluster:${sha256Short(seed, 12)}`;
     }
-
-    // 2. Identical normalized content ALWAYS unifies across different URLs (even if each URL had a derived originId)
-    if (contentHash && contentHashToOrigin.has(contentHash)) {
-      resolvedOrigin = contentHashToOrigin.get(contentHash) ?? resolvedOrigin;
-    } else if (normText) {
-      // 3. Near-identical repost detection via 5-token Jaccard >= 0.85
-      const tokens = tokenizeByWhitespace(normText);
-      const shingles = buildShingles(tokens, SIMILARITY_DEFAULTS.shingleSize);
-      for (const existing of seenPublicFingerprints) {
-        if (existing.norm === normText) {
-          resolvedOrigin = existing.originId;
-          break;
-        }
-        if (shingles.size > 0 && existing.shingles.size > 0) {
-          const score = computeJaccardSimilarity(shingles, existing.shingles);
-          if (score >= SIMILARITY_DEFAULTS.repostDuplicateThreshold) {
-            resolvedOrigin = existing.originId;
-            break;
-          }
-        }
-      }
-    }
-
-    if (resolvedOrigin === undefined) {
-      resolvedOrigin = deriveOriginIdFromUrl(normalizedUrl);
-    }
-
-    // Register fingerprint key even when originId is null (using content hash cluster) so duplicate null-origin copies merge!
-    const clusterKey =
-      resolvedOrigin ?? (contentHash ? `unknown:content:${contentHash}` : `unknown:${src.sourceId}`);
-
-    if (normalizedUrl && !urlToOrigin.has(normalizedUrl) && resolvedOrigin) {
-      urlToOrigin.set(normalizedUrl, resolvedOrigin);
-    }
-    if (contentHash && !contentHashToOrigin.has(contentHash)) {
-      contentHashToOrigin.set(contentHash, resolvedOrigin ?? clusterKey);
-    }
-    if (normText && resolvedOrigin) {
-      const tokens = tokenizeByWhitespace(normText);
-      seenPublicFingerprints.push({
-        originId: resolvedOrigin,
-        shingles: buildShingles(tokens, SIMILARITY_DEFAULTS.shingleSize),
-        norm: normText,
-      });
-    }
-
-    // If a duplicate matched a synthetic unknown cluster, keep originId as null only when unclustered;
-    // when two unconfirmed/null sources share identical content, keep originConfirmed=false so creator still reviews provenance.
-    const finalOriginId =
-      resolvedOrigin && resolvedOrigin.startsWith("unknown:content:") ? null : resolvedOrigin;
 
     return {
       ...src,

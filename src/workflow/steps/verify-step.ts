@@ -3,6 +3,7 @@ import { WORKFLOW_LIMITS } from "../../constants.ts";
 import {
   assessAllClaims,
   buildAllEditorialWarnings,
+  reclassifyUngroundedCreatorViews,
   validateVerifierSchemaAndRefs,
 } from "../../evidence.ts";
 import { computeSourcesFingerprint, loadPreviousScripts } from "../../ingestion.ts";
@@ -74,8 +75,12 @@ export async function runVerificationStep(
     );
 
     if (validation.errors.length === 0 && validation.output) {
-      const assessments = assessAllClaims(
+      const checkedClaims = reclassifyUngroundedCreatorViews(
         validation.output.claims,
+        snapshot.brief,
+      );
+      const assessments = assessAllClaims(
+        checkedClaims,
         validation.output.evidenceLinks,
         snapshot.sources,
         snapshot.passages,
@@ -105,7 +110,7 @@ export async function runVerificationStep(
         searchStatus: snapshot.searchStatus,
         similarityFlags: simResult.flags,
         draft: snapshot.draft,
-        claims: validation.output.claims,
+        claims: checkedClaims,
       });
 
       const nextReportVersion = (snapshot.report?.reportVersion ?? 0) + 1;
@@ -114,7 +119,7 @@ export async function runVerificationStep(
         draftVersion: snapshot.draft.version,
         sourcesHash: computeSourcesFingerprint(snapshot.sources, snapshot.passages),
         searchStatus: snapshot.searchStatus,
-        claims: validation.output.claims,
+        claims: checkedClaims,
         evidenceLinks: validation.output.evidenceLinks,
         assessments,
         similarityFlags: simResult.flags,

@@ -9,8 +9,8 @@ import { WORKFLOW_LIMITS } from "../constants.ts";
 import type { HarnessConfig } from "../config.ts";
 import { deduplicateSourcesAndOrigins, ingestReferenceFiles } from "../ingestion.ts";
 import { formatPassageId, formatSourceId } from "../utils/ids.ts";
-import { normalizeForSimilarity, sha256Short } from "../utils/text.ts";
-import { deriveOriginIdFromUrl, extractDomain, normalizeUrl } from "../utils/url.ts";
+import { normalizeForSimilarity, redactSecret, sha256Short } from "../utils/text.ts";
+import { deriveOriginIdFromUrl, extractDomain, normalizeHttpUrl } from "../utils/url.ts";
 
 export interface SearchHit {
   title: string;
@@ -33,7 +33,7 @@ export function buildPublicSearchQueries(
   // Never leaks internal referenceFiles content into external search queries.
   const queries: string[] = [];
   const pushUnique = (q: string) => {
-    const clean = q.trim();
+    const clean = q.replace(/\s+/g, " ").trim().slice(0, 380).trim();
     if (!clean) return;
     if (!queries.some((existing) => existing.toLowerCase() === clean.toLowerCase())) {
       queries.push(clean);
@@ -165,8 +165,11 @@ export class TavilySearchAdapter implements SearchAdapter {
     fetchImpl: typeof fetch = fetch,
   ) {
     this.apiKey = config.searchApiKey;
-    this.baseUrl = config.searchBaseUrl;
-    this.defaultTimeoutMs = config.searchTimeoutMs;
+    this.baseUrl = config.searchBaseUrl.trim();
+    this.defaultTimeoutMs =
+      Number.isFinite(config.searchTimeoutMs) && config.searchTimeoutMs > 0
+        ? config.searchTimeoutMs
+        : 15_000;
     this.fetchImpl = fetchImpl;
   }
 
@@ -174,7 +177,11 @@ export class TavilySearchAdapter implements SearchAdapter {
     query: string,
     options?: { maxResults?: number; timeoutMs?: number },
   ): Promise<SearchHit[]> {
-    const timeoutMs = options?.timeoutMs ?? this.defaultTimeoutMs;
+    const cleanQuery = query.replace(/\s+/g, " ").trim().slice(0, 400).trim();
+    if (!cleanQuery) return [];
+    const rawTimeout = options?.timeoutMs ?? this.defaultTimeoutMs;
+    const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : this.defaultTimeoutMs;
+    const maxResults = Math.min(20, Math.max(1, Math.trunc(options?.maxResults ?? 5)));
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -187,35 +194,45 @@ export class TavilySearchAdapter implements SearchAdapter {
         },
         body: JSON.stringify({
           api_key: this.apiKey,
-          query,
+          query: cleanQuery,
           search_depth: "advanced",
-          max_results: options?.maxResults ?? 5,
+          max_results: maxResults,
           include_answer: false,
-          include_raw_content: true,
+          include_raw_content: false,
         }),
         signal: controller.signal,
       });
 
       if (!response.ok) {
-        const errBody = await response.text().catch(() => "");
+        const errBody = redactSecret(await response.text().catch(() => ""), this.apiKey);
         throw new Error(`Tavily Search lỗi HTTP ${response.status}: ${errBody.slice(0, 200)}`);
       }
 
-      const data = (await response.json()) as TavilyApiResponse;
-      const items = data.results ?? [];
+      let data: TavilyApiResponse;
+      try {
+        data = (await response.json()) as TavilyApiResponse;
+      } catch (parseErr) {
+        throw new Error(
+          `Tavily Search trả về JSON không hợp lệ: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
+        );
+      }
+      const items = Array.isArray(data?.results) ? data.results : [];
       return items
-        .filter((item) => Boolean((item.content && item.content.trim()) || (item.raw_content && item.raw_content.trim())))
+        .filter(
+          (item): item is TavilyResultItem =>
+            Boolean(item && typeof item === "object") &&
+            Boolean((item.content && item.content.trim()) || (item.raw_content && item.raw_content.trim())),
+        )
         .map((item) => {
-          const cleanUrl = item.url ? normalizeUrl(item.url) : undefined;
+          const cleanUrl = normalizeHttpUrl(item.url);
           const domain = extractDomain(cleanUrl);
-          const rawSnippet = item.raw_content?.trim() ?? "";
           const baseContent = item.content?.trim() ?? "";
-          const passageText =
-            rawSnippet.length > baseContent.length
-              ? rawSnippet.slice(0, 1500)
-              : baseContent;
+          const rawSnippet = item.raw_content?.trim() ?? "";
+          // Prefer Tavily's relevance-extracted `content`; only fall back to `raw_content` when `content` is empty
+          const passageText = (baseContent || rawSnippet).slice(0, 1500);
+          const title = item.title?.trim() || domain || "Nguồn web chưa có tiêu đề";
           return {
-            title: (item.title ?? domain ?? "Nguồn web chưa có tiêu đề").trim(),
+            title,
             url: cleanUrl,
             authorOrOrg: item.author?.trim() || domain || undefined,
             originId: deriveOriginIdFromUrl(cleanUrl),
@@ -224,8 +241,8 @@ export class TavilySearchAdapter implements SearchAdapter {
           };
         });
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
-        throw new Error(`Tavily Search vượt quá thời gian chờ (${timeoutMs}ms) cho truy vấn: ${query}`);
+      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+        throw new Error(`Tavily Search vượt quá thời gian chờ (${timeoutMs}ms) cho truy vấn: ${cleanQuery}`);
       }
       throw error;
     } finally {
@@ -262,6 +279,9 @@ export async function collectSourcesForBrief(options: {
   let anyQueryFailed = false;
 
   for (const query of queries) {
+    if (publicSources.length >= maxPublicSources) {
+      break;
+    }
     let attempts = 0;
     let succeeded = false;
     let lastError: string | undefined;
@@ -276,12 +296,12 @@ export async function collectSourcesForBrief(options: {
           break;
         }
         const hits = await options.searchAdapter.search(query, {
-          maxResults: remaining,
+          maxResults: Math.min(maxPublicSources, Math.max(remaining, 5)),
           timeoutMs: options.timeoutMs,
         });
         for (const hit of hits) {
           if (publicSources.length >= maxPublicSources) break;
-          const normUrl = hit.url ? normalizeUrl(hit.url) : undefined;
+          const normUrl = normalizeHttpUrl(hit.url);
           if (normUrl && seenNormalizedUrls.has(normUrl)) {
             continue;
           }
@@ -289,13 +309,15 @@ export async function collectSourcesForBrief(options: {
 
           const sourceId = formatSourceId(publicSources.length + 1, "SRC");
           const passageId = formatPassageId(publicPassages.length + 1, "P");
+          const resolvedOriginId =
+            hit.originId !== undefined ? hit.originId : deriveOriginIdFromUrl(normUrl);
           publicSources.push({
             sourceId,
-            title: hit.title,
-            url: hit.url,
+            title: hit.title.trim() || extractDomain(normUrl) || "Nguồn web chưa có tiêu đề",
+            url: normUrl,
             authorOrOrg: hit.authorOrOrg,
-            originId: hit.originId !== undefined ? hit.originId : deriveOriginIdFromUrl(normUrl),
-            originConfirmed: hit.originConfirmed ?? (hit.originId !== null),
+            originId: resolvedOriginId,
+            originConfirmed: hit.originConfirmed ?? (resolvedOriginId !== null),
             visibility: "public",
             retrievedAt: new Date().toISOString(),
             normalizedUrl: normUrl,
@@ -311,6 +333,10 @@ export async function collectSourcesForBrief(options: {
         succeeded = true;
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
+        // Do not retry non-transient 4xx auth/validation errors
+        if (/HTTP (400|401|403)\b/.test(lastError)) {
+          break;
+        }
       }
     }
 

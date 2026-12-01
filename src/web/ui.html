@@ -16,6 +16,7 @@
 
     /* Authentic Google Gemini Web — Dark Theme */
     [data-theme="dark"] {
+      color-scheme: dark;
       --bg: #131314;
       --surface-1: #1e1f20;
       --surface-2: #282a2c;
@@ -44,6 +45,7 @@
 
     /* Authentic Google Gemini Web — Light Theme */
     [data-theme="light"] {
+      color-scheme: light;
       --bg: #ffffff;
       --surface-1: #f0f4f9;
       --surface-2: #e9eef6;
@@ -1088,18 +1090,22 @@
     <img id="lightboxImg" class="lightbox-img" alt="Xem ảnh minh họa" />
   </div>
 
+  <!-- SHARED SVG DEFS (avoid duplicate gradient IDs across messages) -->
+  <svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden;" aria-hidden="true">
+    <defs>
+      <linearGradient id="gSpark" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#4285f4"/>
+        <stop offset="55%" stop-color="#9b72cb"/>
+        <stop offset="100%" stop-color="#d96570"/>
+      </linearGradient>
+    </defs>
+  </svg>
+
   <div class="toast" id="toast"></div>
 
   <script>
     const SPARKLE_SVG = `
       <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
-        <defs>
-          <linearGradient id="gSpark" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#4285f4"/>
-            <stop offset="55%" stop-color="#9b72cb"/>
-            <stop offset="100%" stop-color="#d96570"/>
-          </linearGradient>
-        </defs>
         <path d="M14 2C14.7 8.4 19.6 13.3 26 14C19.6 14.7 14.7 19.6 14 26C13.3 19.6 8.4 14.7 2 14C8.4 13.3 13.3 8.4 14 2Z" fill="url(#gSpark)"/>
       </svg>`;
 
@@ -1131,6 +1137,8 @@
       canvasOpen: false,
       canvasTab: "outline",
       exportFile: "script.md",
+      exportWithImages: true,
+      selectSeq: 0,
       busy: false,
     };
 
@@ -1141,14 +1149,22 @@
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
     function md(s) {
-      return esc(s)
+      const codeBlocks = [];
+      const withPlaceholders = esc(s).replace(/`([^`]+)`/g, (_m, code) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(`<code>${code}</code>`);
+        return `\u0000CODE${idx}\u0000`;
+      });
+      const formatted = withPlaceholders
         .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>")
         .replace(/\n/g, "<br/>");
+      return formatted.replace(/\u0000CODE(\d+)\u0000/g, (_m, i) => codeBlocks[Number(i)] || "");
     }
 
     function statusInfo(status) {
@@ -1179,6 +1195,12 @@
       localStorage.setItem("ysh_theme", t);
       document.documentElement.setAttribute("data-theme", t);
       $("themeText").textContent = t === "dark" ? "Giao diện Sáng" : "Giao diện Tối";
+      const svg = $("themeSvg");
+      if (svg) {
+        svg.innerHTML = t === "dark"
+          ? `<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>`
+          : `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>`;
+      }
     }
 
     function applyMode(m) {
@@ -1204,7 +1226,9 @@
     });
 
     function relTime(iso) {
-      const d = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+      const ts = new Date(iso).getTime();
+      if (!Number.isFinite(ts)) return "";
+      const d = Math.max(0, Math.floor((Date.now() - ts) / 1000));
       if (d < 60) return "Vừa xong";
       if (d < 3600) return Math.floor(d / 60) + " phút trước";
       if (d < 86400) return Math.floor(d / 3600) + " giờ trước";
@@ -1262,59 +1286,69 @@
       $("convList").querySelectorAll(".conv-row").forEach((el) => {
         el.onclick = (e) => {
           if (e.target.closest(".conv-hover-bar")) return;
-          selectConversation(el.dataset.id);
+          selectConversation(el.dataset.id).catch((err) => toast(err.message, "err"));
         };
       });
       $("convList").querySelectorAll(".act-bump").forEach((b) => {
         b.onclick = async (e) => {
           e.stopPropagation();
-          await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, {
-            method: "PATCH",
-            body: JSON.stringify({ bump: true }),
-          });
-          await loadConversations();
-          toast("Đã đẩy cuộc trò chuyện lên đầu danh sách");
+          try {
+            await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, {
+              method: "PATCH",
+              body: JSON.stringify({ bump: true }),
+            });
+            await loadConversations();
+            toast("Đã đẩy cuộc trò chuyện lên đầu danh sách");
+          } catch (err) { toast(err.message, "err"); }
         };
       });
       $("convList").querySelectorAll(".act-pin").forEach((b) => {
         b.onclick = async (e) => {
           e.stopPropagation();
-          const next = b.dataset.pin !== "1";
-          await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, {
-            method: "PATCH",
-            body: JSON.stringify({ pinned: next }),
-          });
-          await loadConversations();
-          toast(next ? "Đã ghim cuộc trò chuyện" : "Đã bỏ ghim");
+          try {
+            const next = b.dataset.pin !== "1";
+            await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, {
+              method: "PATCH",
+              body: JSON.stringify({ pinned: next }),
+            });
+            await loadConversations();
+            toast(next ? "Đã ghim cuộc trò chuyện" : "Đã bỏ ghim");
+          } catch (err) { toast(err.message, "err"); }
         };
       });
       $("convList").querySelectorAll(".act-rename").forEach((b) => {
         b.onclick = async (e) => {
           e.stopPropagation();
-          const cur = app.conversations.find((x) => x.id === b.dataset.id);
-          const title = prompt("Đổi tên cuộc trò chuyện:", cur?.title || "");
-          if (!title || !title.trim()) return;
-          await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, {
-            method: "PATCH",
-            body: JSON.stringify({ title: title.trim() }),
-          });
-          await loadConversations();
+          try {
+            const cur = app.conversations.find((x) => x.id === b.dataset.id);
+            const title = prompt("Đổi tên cuộc trò chuyện:", cur?.title || "");
+            if (!title || !title.trim()) return;
+            await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, {
+              method: "PATCH",
+              body: JSON.stringify({ title: title.trim() }),
+            });
+            await loadConversations();
+          } catch (err) { toast(err.message, "err"); }
         };
       });
       $("convList").querySelectorAll(".act-del").forEach((b) => {
         b.onclick = async (e) => {
           e.stopPropagation();
           if (!confirm("Xóa cuộc trò chuyện này?")) return;
-          await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
-          if (app.activeConvId === b.dataset.id) {
-            app.activeConvId = null;
-            app.activeConv = null;
-            app.snapshot = null;
-            setCanvasOpen(false);
-          }
-          await loadConversations();
-          renderAll();
-          toast("Đã xóa cuộc trò chuyện");
+          try {
+            await api(`/api/conversations/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
+            if (app.activeConvId === b.dataset.id) {
+              app.activeConvId = null;
+              app.activeConv = null;
+              app.snapshot = null;
+              app.historyText = "";
+              app.exportedFiles = null;
+              setCanvasOpen(false);
+            }
+            await loadConversations();
+            renderAll();
+            toast("Đã xóa cuộc trò chuyện");
+          } catch (err) { toast(err.message, "err"); }
         };
       });
     }
@@ -1332,9 +1366,11 @@
     }
 
     async function selectConversation(id) {
+      const seq = ++app.selectSeq;
       const data = await api(`/api/conversations/${encodeURIComponent(id)}`);
+      if (seq !== app.selectSeq) return;
       applyPayload(data);
-      if (data.snapshot) setCanvasOpen(true);
+      setCanvasOpen(Boolean(data.snapshot));
       renderSidebar();
     }
 
@@ -1344,6 +1380,9 @@
       app.snapshot = data.snapshot || null;
       app.historyText = data.historyText || "";
       app.exportedFiles = data.exportedFiles || null;
+      if (data.conversation?.mode) {
+        applyMode(data.conversation.mode);
+      }
 
       if (app.snapshot) {
         if (app.snapshot.status === "AWAITING_FINAL_APPROVAL" && app.snapshot.report?.warnings?.length) {
@@ -1483,7 +1522,29 @@
       const oBtn = $("btnOpenCanvasInline");
       if (oBtn) oBtn.onclick = () => setCanvasOpen(true);
       const rBtn = $("btnRetryInline");
-      if (rBtn) rBtn.onclick = () => startRunInConv(app.snapshot.brief);
+      if (rBtn) rBtn.onclick = () => retryNeedsRepair(app.snapshot);
+    }
+
+    async function retryNeedsRepair(snap) {
+      if (!snap || app.busy) return;
+      const step = snap.repairState?.step || "";
+      if (snap.outline && snap.outlineApproval && (step === "writing_draft" || step === "verifying")) {
+        await doRunAction(
+          `/api/runs/${encodeURIComponent(snap.runId)}/revise-draft`,
+          { note: "Sửa lại các lỗi kỹ thuật/trích dẫn theo dàn ý đã duyệt" },
+          "Đã thử chạy lại bước viết & kiểm chứng",
+        );
+        return;
+      }
+      if (snap.outline && step === "outline_generation") {
+        await doRunAction(
+          `/api/runs/${encodeURIComponent(snap.runId)}/revise-outline`,
+          { note: "Tạo lại dàn ý đúng định dạng chuẩn" },
+          "Đã thử lập lại dàn ý",
+        );
+        return;
+      }
+      await startRunInConv(snap.brief);
     }
 
     // ============ RIGHT GEMINI CANVAS RENDER ============
@@ -1523,13 +1584,19 @@
 
       // Retry banner if NEEDS_REPAIR — clean, calm, no scary code dump!
       if (snap.status === "NEEDS_REPAIR") {
+        const retryLabel =
+          snap.outline && snap.outlineApproval
+            ? "Chạy lại bước viết & kiểm chứng"
+            : snap.outline
+              ? "Tạo lại dàn ý"
+              : "Khởi tạo lại phiên";
         out.push(`
           <div class="err-box">
             <div style="font-weight:600;margin-bottom:4px;">Bước vừa rồi chưa hoàn tất</div>
             <div style="font-size:13px;color:var(--text-2);margin-bottom:10px;">
               Hệ thống đã dừng an toàn để không gọi lặp tốn ngân sách. Bạn có thể bấm thử lại hoặc chỉnh hướng dẫn rồi chạy tiếp.
             </div>
-            <button class="btn-pill primary sm" id="cBtnRetryRun">Chạy lại bước này</button>
+            <button class="btn-pill primary sm" id="cBtnRetryRun" ${app.busy ? "disabled" : ""}>${retryLabel}</button>
           </div>
         `);
       }
@@ -1573,8 +1640,14 @@
               <label class="lbl">Muốn điều chỉnh dàn ý?</label>
               <div class="row">
                 <input class="inp" id="cReviseOutlineInp" placeholder="Nhập yêu cầu chỉnh sửa dàn ý..." style="flex:1;" />
-                <button class="btn-pill tonal sm" id="cBtnReviseOutline">Sửa dàn ý</button>
+                <button class="btn-pill tonal sm" id="cBtnReviseOutline" ${app.busy ? "disabled" : ""}>Sửa dàn ý</button>
               </div>
+            </div>
+          `);
+        } else {
+          out.push(`
+            <div class="panel-block">
+              <div style="color:var(--muted);font-size:13px;">Chưa có dàn ý nào được tạo cho phiên này.</div>
             </div>
           `);
         }
@@ -1589,15 +1662,18 @@
                 <h3 style="margin:0;">${esc(snap.draft.title)}</h3>
                 <div style="font-size:12.5px;color:var(--muted);margin-top:3px;">${esc(snap.draft.description)}</div>
               </div>
-              <button class="btn-pill tonal sm" id="cBtnGenImages">Tạo ảnh minh họa</button>
+              <button class="btn-pill tonal sm" id="cBtnGenImages" ${app.busy ? "disabled" : ""}>Tạo ảnh minh họa</button>
             </div>
             ${snap.draft.scenes.map((sc) => {
               const vis = visMap.get(sc.sceneId);
               let imgHtml = "";
               if (vis && vis.filePath && !vis.error) {
                 const fn = vis.filePath.split(/[\\/]/).pop();
-                const url = `/api/runs/${encodeURIComponent(snap.runId)}/images/${encodeURIComponent(fn)}?t=${Date.now()}`;
+                const ver = encodeURIComponent(vis.createdAt || "");
+                const url = `/api/runs/${encodeURIComponent(snap.runId)}/images/${encodeURIComponent(fn)}?v=${ver}`;
                 imgHtml = `<img class="scene-img" src="${url}" data-zoom="${url}" alt="Cảnh ${esc(sc.sceneId)}" />`;
+              } else if (vis && vis.error) {
+                imgHtml = `<div style="font-size:12px;color:var(--err-text);margin-top:8px;">Không tạo được ảnh cảnh ${esc(sc.sceneId)}: ${esc(vis.error)}</div>`;
               }
               return `
                 <div class="scene-item">
@@ -1613,9 +1689,17 @@
             }).join("")}
             <label class="lbl">Sửa kịch bản theo phản hồi của bạn</label>
             <div class="row">
-              <input class="inp" id="cReviseDraftInp" value="Bỏ số liệu thiếu nguồn ở tiêu đề và viết lại đoạn trùng kịch bản cũ" style="flex:1;" />
-              <button class="btn-pill tonal sm" id="cBtnReviseDraft">Sửa kịch bản</button>
+              <input class="inp" id="cReviseDraftInp" placeholder="Ví dụ: Bỏ số liệu thiếu nguồn ở tiêu đề và viết lại đoạn trùng kịch bản cũ" style="flex:1;" />
+              <button class="btn-pill tonal sm" id="cBtnReviseDraft" ${app.busy ? "disabled" : ""}>Sửa kịch bản</button>
             </div>
+          </div>
+        `);
+      }
+
+      if (app.canvasTab === "evidence" && !snap.report) {
+        out.push(`
+          <div class="panel-block">
+            <div style="color:var(--muted);font-size:13px;">Chưa có báo cáo kiểm chứng bằng chứng cho bản nháp hiện tại.</div>
           </div>
         `);
       }
@@ -1692,15 +1776,16 @@
 
       if (app.canvasTab === "export") {
         const files = app.exportedFiles;
+        const canExport = snap.status === "FINAL_APPROVED" || snap.status === "EXPORTED";
         out.push(`
           <div class="panel-block">
             <div class="row between" style="margin-bottom:12px;">
               <h3 style="margin:0;">Bộ 4 tài liệu bàn giao</h3>
               <div class="row">
                 <label class="row" style="font-size:12.5px;color:var(--text-2);cursor:pointer;">
-                  <input type="checkbox" id="cWithImg" checked style="width:auto;" /> Kèm ảnh
+                  <input type="checkbox" id="cWithImg" ${app.exportWithImages ? "checked" : ""} style="width:auto;" /> Kèm ảnh
                 </label>
-                <button class="btn-pill primary sm" id="cBtnExport">Xuất tài liệu</button>
+                <button class="btn-pill primary sm" id="cBtnExport" ${!canExport || app.busy ? "disabled" : ""}>Xuất tài liệu</button>
               </div>
             </div>
             ${files ? `
@@ -1737,8 +1822,11 @@
         img.onclick = () => { $("lightboxImg").src = img.dataset.zoom; openModal("modalLightbox"); };
       });
 
+      const withImgChk = $("cWithImg");
+      if (withImgChk) withImgChk.onchange = () => { app.exportWithImages = withImgChk.checked; };
+
       const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
-      on("cBtnRetryRun", () => startRunInConv(snap.brief));
+      on("cBtnRetryRun", () => retryNeedsRepair(snap));
       on("cBtnAnswer", () => doRunAction(`/api/runs/${encodeURIComponent(snap.runId)}/answer`, {
         angle: $("cAngleInp").value.trim(),
         allowMockSearchFallback: app.fallbackSearch,
@@ -1752,9 +1840,12 @@
       on("cBtnReviseDraft", () => doRunAction(`/api/runs/${encodeURIComponent(snap.runId)}/revise-draft`, {
         note: $("cReviseDraftInp").value.trim(),
       }, "Đã sửa kịch bản và kiểm chứng lại"));
-      on("cBtnRecheck", () => doRunAction(`/api/runs/${encodeURIComponent(snap.runId)}/recheck`, {
-        sourcesFile: "fixtures/sources-conflict.json",
-      }, "Đã kiểm chứng lại trên nguồn mới"));
+      on("cBtnRecheck", () => {
+        if (!confirm("Thao tác này sẽ thay tập nguồn hiện tại bằng bộ nguồn mẫu có mâu thuẫn (fixtures/sources-conflict.json) để kiểm thử. Tiếp tục?")) return;
+        return doRunAction(`/api/runs/${encodeURIComponent(snap.runId)}/recheck`, {
+          sourcesFile: "fixtures/sources-conflict.json",
+        }, "Đã kiểm chứng lại trên nguồn mới");
+      });
       on("cBtnApproveFinal", async () => {
         const decisions = [];
         $("canvasBody").querySelectorAll(".c-dec-inp").forEach((inp) => {
@@ -1769,54 +1860,89 @@
         }, "Đã duyệt cuối thành công");
       });
       on("cBtnGenImages", async () => {
+        if (app.busy) return;
+        app.busy = true;
+        renderCanvas();
         try {
           toast("Đang tạo ảnh minh họa cho từng cảnh...");
-          await api(`/api/runs/${encodeURIComponent(snap.runId)}/generate-images`, {
+          const res = await api(`/api/runs/${encodeURIComponent(snap.runId)}/generate-images`, {
             method: "POST",
-            body: JSON.stringify({ mode: app.mode }),
+            body: JSON.stringify({ mode: snap.mode }),
           });
           await reloadActive();
-          toast("Đã tạo xong ảnh minh họa");
-        } catch (e) { toast(e.message, "err"); }
+          const visuals = res.visuals || [];
+          const okCount = visuals.filter((v) => !v.error && v.filePath).length;
+          if (visuals.length > 0 && okCount === 0) {
+            toast(`Không tạo được ảnh nào (0/${visuals.length}). Xem chi tiết lỗi ở từng cảnh.`, "err");
+          } else if (okCount < visuals.length) {
+            toast(`Tạo được ${okCount}/${visuals.length} ảnh minh họa (một số cảnh bị lỗi).`, "err");
+          } else {
+            toast(`Đã tạo xong ${okCount}/${visuals.length} ảnh minh họa`);
+          }
+        } catch (e) {
+          toast(e.message, "err");
+        } finally {
+          app.busy = false;
+          renderCanvas();
+        }
       });
       on("cBtnExport", async () => {
+        if (app.busy) return;
+        app.busy = true;
+        renderCanvas();
         try {
           toast("Đang xuất 4 tài liệu bàn giao...");
           await api(`/api/runs/${encodeURIComponent(snap.runId)}/export`, {
             method: "POST",
-            body: JSON.stringify({ withImages: $("cWithImg").checked, mode: app.mode }),
+            body: JSON.stringify({ withImages: app.exportWithImages, mode: snap.mode }),
           });
           await reloadActive();
           toast("Đã xuất đủ 4 file bàn giao");
-        } catch (e) { toast(e.message, "err"); }
+        } catch (e) {
+          toast(e.message, "err");
+        } finally {
+          app.busy = false;
+          renderCanvas();
+        }
       });
       on("cBtnCopy", async () => {
         if (!app.exportedFiles) return;
-        await navigator.clipboard.writeText(app.exportedFiles[app.exportFile] || "");
-        toast("Đã sao chép " + app.exportFile);
+        try {
+          await navigator.clipboard.writeText(app.exportedFiles[app.exportFile] || "");
+          toast("Đã sao chép " + app.exportFile);
+        } catch {
+          toast("Trình duyệt không cho phép sao chép tự động. Hãy chọn văn bản và bấm Ctrl+C.", "err");
+        }
       });
     }
 
     async function doRunAction(url, body, okMsg) {
+      if (app.busy) return;
+      const targetConvId = app.activeConvId;
       app.busy = true;
-      renderChat();
+      renderAll();
       try {
         await api(url, { method: "POST", body: JSON.stringify(body) });
-        await reloadActive();
+        if (app.activeConvId === targetConvId) {
+          await reloadActive();
+        }
         await loadConversations();
         toast(okMsg);
       } catch (e) {
         toast(e.message, "err");
       } finally {
         app.busy = false;
-        renderChat();
+        renderAll();
       }
     }
 
     async function reloadActive() {
       if (!app.activeConvId) return;
-      const data = await api(`/api/conversations/${encodeURIComponent(app.activeConvId)}`);
-      applyPayload(data);
+      const targetId = app.activeConvId;
+      const data = await api(`/api/conversations/${encodeURIComponent(targetId)}`);
+      if (app.activeConvId === targetId) {
+        applyPayload(data);
+      }
     }
 
     async function ensureConv() {
@@ -1831,17 +1957,20 @@
       if (!content || app.busy) return;
       inp.value = "";
       inp.style.height = "auto";
-      const cid = await ensureConv();
       app.busy = true;
       renderChat();
       try {
+        const cid = await ensureConv();
         const data = await api(`/api/conversations/${encodeURIComponent(cid)}/messages`, {
           method: "POST",
           body: JSON.stringify({ content, mode: app.mode }),
         });
-        applyPayload(data);
+        if (app.activeConvId === cid) {
+          applyPayload(data);
+        }
         await loadConversations();
       } catch (e) {
+        inp.value = content;
         toast(e.message, "err");
       } finally {
         app.busy = false;
@@ -1850,10 +1979,11 @@
     }
 
     async function startRunInConv(brief) {
-      const cid = await ensureConv();
+      if (app.busy) return;
       app.busy = true;
-      renderChat();
+      renderAll();
       try {
+        const cid = await ensureConv();
         const data = await api(`/api/conversations/${encodeURIComponent(cid)}/start-run`, {
           method: "POST",
           body: JSON.stringify({
@@ -1862,21 +1992,28 @@
             allowMockSearchFallback: app.fallbackSearch,
           }),
         });
-        applyPayload(data);
-        setCanvasOpen(true);
+        if (app.activeConvId === cid) {
+          applyPayload(data);
+          setCanvasOpen(true);
+        }
         await loadConversations();
       } catch (e) {
         toast(e.message, "err");
       } finally {
         app.busy = false;
-        renderChat();
+        renderAll();
       }
     }
 
     async function runPreset(name) {
-      const brief = await api("/api/fixtures/" + name);
-      await createNewConversation(app.mode);
-      await startRunInConv(brief);
+      if (app.busy) return;
+      try {
+        const brief = await api("/api/fixtures/" + name);
+        await createNewConversation(app.mode);
+        await startRunInConv(brief);
+      } catch (e) {
+        toast(e.message, "err");
+      }
     }
 
     // ============ SETTINGS ============
@@ -1895,7 +2032,12 @@
       $("chkFallbackSearch").checked = app.fallbackSearch;
     }
 
-    $("btnOpenSettings").onclick = async () => { await loadSettings(); openModal("modalSettings"); };
+    $("btnOpenSettings").onclick = async () => {
+      try {
+        await loadSettings();
+        openModal("modalSettings");
+      } catch (e) { toast(e.message, "err"); }
+    };
     $("chkFallbackSearch").onchange = () => {
       app.fallbackSearch = $("chkFallbackSearch").checked;
       localStorage.setItem("ysh_fallback_search", String(app.fallbackSearch));
@@ -1924,7 +2066,7 @@
       const el = $("pingNote");
       el.textContent = "Đang tìm model...";
       try {
-        const r = await api("/api/settings/models");
+        const r = await api("/api/settings/models", { method: "POST", body: JSON.stringify({}) });
         if (r.models?.length) {
           $("setModelName").value = r.models[0];
           el.textContent = "Tìm thấy: " + r.models.join(", ");
@@ -1938,7 +2080,7 @@
       const el = $("pingNote");
       el.textContent = "Đang kiểm tra kết nối...";
       try {
-        const r = await api("/api/settings/test-deepseek", { method: "POST" });
+        const r = await api("/api/settings/test-deepseek", { method: "POST", body: JSON.stringify({}) });
         el.textContent = `Kết nối thành công (${r.latencyMs}ms)`;
         toast("Kết nối DeepSeek Live thành công!");
       } catch (e) { el.textContent = e.message; toast(e.message, "err"); }
@@ -1946,29 +2088,43 @@
 
     // Brief Form
     async function fillBrief(name) {
-      const b = await api("/api/fixtures/" + name);
-      $("bfTopic").value = b.topic || "";
-      $("bfAudience").value = b.audience || "";
-      $("bfMinutes").value = b.targetMinutes || 5;
-      $("bfAngle").value = b.creatorAngle || "";
-      $("bfRefs").value = (b.referenceFiles || []).join("\n");
-      $("bfPrev").value = (b.previousScripts || []).join("\n");
+      try {
+        const b = await api("/api/fixtures/" + name);
+        $("bfTopic").value = b.topic || "";
+        $("bfAudience").value = b.audience || "";
+        $("bfMinutes").value = b.targetMinutes || 5;
+        $("bfAngle").value = b.creatorAngle || "";
+        $("bfRefs").value = (b.referenceFiles || []).join("\n");
+        $("bfPrev").value = (b.previousScripts || []).join("\n");
+      } catch (e) { toast(e.message, "err"); }
     }
     $("btnOpenBriefForm").onclick = () => openModal("modalBrief");
     $("btnFillDemo").onclick = () => fillBrief("demo");
     $("btnFillNoAngle").onclick = () => fillBrief("missing-angle");
     $("btnSubmitBrief").onclick = async () => {
+      if (app.busy) return;
+      const topic = $("bfTopic").value.trim();
+      const audience = $("bfAudience").value.trim();
+      const targetMinutes = Number($("bfMinutes").value);
+      if (!topic) { toast("Vui lòng nhập chủ đề video.", "err"); return; }
+      if (!audience) { toast("Vui lòng nhập khán giả mục tiêu.", "err"); return; }
+      if (!Number.isFinite(targetMinutes) || targetMinutes <= 0) {
+        toast("Thời lượng dự kiến phải là số dương.", "err");
+        return;
+      }
       const brief = {
-        topic: $("bfTopic").value.trim(),
-        audience: $("bfAudience").value.trim(),
-        targetMinutes: Number($("bfMinutes").value) || 5,
+        topic,
+        audience,
+        targetMinutes,
         creatorAngle: $("bfAngle").value.trim(),
         referenceFiles: $("bfRefs").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
         previousScripts: $("bfPrev").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       };
       closeModal("modalBrief");
-      await createNewConversation(app.mode);
-      await startRunInConv(brief);
+      try {
+        await createNewConversation(app.mode);
+        await startRunInConv(brief);
+      } catch (e) { toast(e.message, "err"); }
     };
 
     // Verifier Eval
@@ -1984,7 +2140,7 @@
     $("btnEvalLive").onclick = () => runEval("live");
 
     // Global Controls
-    $("btnNewConv").onclick = () => createNewConversation(app.mode);
+    $("btnNewConv").onclick = () => createNewConversation(app.mode).catch((e) => toast(e.message, "err"));
     $("btnCollapseSidebar").onclick = () => {
       $("sidebar").classList.add("collapsed");
       $("btnExpandSidebar").classList.remove("hidden");
@@ -1996,13 +2152,31 @@
     $("btnSearchFocus").onclick = () => $("convSearch").focus();
     $("convSearch").oninput = () => renderSidebar();
     $("btnToggleTheme").onclick = () => applyTheme(app.theme === "dark" ? "light" : "dark");
-    $("modeSelect").onchange = (e) => applyMode(e.target.value);
+    $("modeSelect").onchange = async (e) => {
+      const nextMode = e.target.value;
+      applyMode(nextMode);
+      if (app.activeConvId && !app.snapshot) {
+        try {
+          await api(`/api/conversations/${encodeURIComponent(app.activeConvId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ mode: nextMode }),
+          });
+          await loadConversations();
+        } catch (err) { toast(err.message, "err"); }
+      }
+    };
     $("btnToggleCanvas").onclick = () => setCanvasOpen(!app.canvasOpen);
     $("btnCloseCanvas").onclick = () => setCanvasOpen(false);
     $("btnSend").onclick = sendMessage;
     $("btnQuickDemo").onclick = () => runPreset("demo");
     $("btnCanvasResume").onclick = () => {
-      if (app.snapshot) doRunAction(`/api/runs/${encodeURIComponent(app.snapshot.runId)}/resume`, {}, "Đã cập nhật trạng thái phiên");
+      if (app.snapshot) {
+        doRunAction(
+          `/api/runs/${encodeURIComponent(app.snapshot.runId)}/resume`,
+          { allowMockSearchFallback: app.fallbackSearch },
+          "Đã cập nhật trạng thái phiên",
+        );
+      }
     };
 
     $("composerInput").addEventListener("input", () => {
@@ -2017,18 +2191,30 @@
       }
     });
     document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        document.querySelectorAll(".backdrop.open").forEach((bd) => bd.classList.remove("open"));
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        const tag = e.target?.tagName;
+        if (app.busy || document.querySelector(".backdrop.open") || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+          return;
+        }
         e.preventDefault();
-        createNewConversation(app.mode);
+        createNewConversation(app.mode).catch((err) => toast(err.message, "err"));
       }
     });
 
     (async () => {
-      applyTheme(app.theme);
-      applyMode(app.mode);
-      await loadSettings();
-      await loadConversations();
-      renderAll();
+      try {
+        applyTheme(app.theme);
+        applyMode(app.mode);
+        await loadSettings();
+        await loadConversations();
+        renderAll();
+      } catch (e) {
+        toast(e.message || "Không thể tải dữ liệu khởi tạo.", "err");
+      }
     })();
   </script>
 </body>

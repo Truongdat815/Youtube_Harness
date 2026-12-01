@@ -73,6 +73,7 @@ export async function evaluateDraftDirectSnapshot(input: {
         validated.output.evidenceLinks,
         input.sources,
         input.passages,
+        input.brief,
       )
     : [];
   const prevScripts = loadPreviousScripts(input.brief.previousScripts ?? [], input.baseDir);
@@ -119,6 +120,7 @@ export function buildBaselineComparison(input: {
 export function renderBaselineComparisonMarkdown(report: BaselineComparisonReport): string {
   const a = report.directBaseline;
   const b = report.harnessRevised;
+  const fmtDiff = (diff: number) => (diff > 0 ? `+${diff}` : String(diff));
   return [
     `# So sánh Viết trực tiếp (Baseline) vs Script Harness`,
     "",
@@ -128,12 +130,12 @@ export function renderBaselineComparisonMarkdown(report: BaselineComparisonRepor
     "",
     "| Chỉ số | Viết trực tiếp (v1) | Sau Harness + Sửa (v2) | Chênh lệch |",
     "|---|---:|---:|---:|",
-    `| Tổng phát biểu sự thật | ${a.totalClaims} | ${b.totalClaims} | ${b.totalClaims - a.totalClaims} |`,
-    `| Phát biểu có nguồn hỗ trợ | ${a.supportedClaims} | ${b.supportedClaims} | ${report.delta.supportedClaimsDiff} |`,
-    `| Phát biểu đạt 2+ nguồn | ${a.twoPlusSourceClaims} | ${b.twoPlusSourceClaims} | ${b.twoPlusSourceClaims - a.twoPlusSourceClaims} |`,
-    `| Phát biểu thiếu bằng chứng | ${a.unverifiedClaims} | ${b.unverifiedClaims} | -${report.delta.unverifiedClaimsReduced} |`,
-    `| Cảnh báo trùng kịch bản cũ | ${a.similarityFlagCount} | ${b.similarityFlagCount} | -${report.delta.similarityFlagsReduced} |`,
-    `| Số vòng sửa kỹ thuật | ${a.repairCount} | ${b.repairCount} | ${b.repairCount - a.repairCount} |`,
+    `| Tổng phát biểu sự thật | ${a.totalClaims} | ${b.totalClaims} | ${fmtDiff(b.totalClaims - a.totalClaims)} |`,
+    `| Phát biểu có nguồn hỗ trợ | ${a.supportedClaims} | ${b.supportedClaims} | ${fmtDiff(report.delta.supportedClaimsDiff)} |`,
+    `| Phát biểu đạt 2+ nguồn | ${a.twoPlusSourceClaims} | ${b.twoPlusSourceClaims} | ${fmtDiff(b.twoPlusSourceClaims - a.twoPlusSourceClaims)} |`,
+    `| Phát biểu thiếu bằng chứng | ${a.unverifiedClaims} | ${b.unverifiedClaims} | ${fmtDiff(b.unverifiedClaims - a.unverifiedClaims)} |`,
+    `| Cảnh báo trùng kịch bản cũ | ${a.similarityFlagCount} | ${b.similarityFlagCount} | ${fmtDiff(b.similarityFlagCount - a.similarityFlagCount)} |`,
+    `| Số vòng sửa kỹ thuật | ${a.repairCount} | ${b.repairCount} | ${fmtDiff(b.repairCount - a.repairCount)} |`,
     "",
   ].join("\n");
 }

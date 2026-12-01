@@ -32,12 +32,11 @@ export function exportApprovedRun(snapshot: RunSnapshot, outDir: string): Export
   writeFileAtomic(evidencePath, renderEvidenceMarkdown(snapshot));
   writeFileAtomic(metadataPath, renderYoutubeMetadataMarkdown(snapshot));
 
-  const reportPayload = buildRunReportJson(snapshot, [
-    "script.md",
-    "evidence.md",
-    "youtube-metadata.md",
-    "run-report.json",
-  ]);
+  const reportPayload = buildRunReportJson(
+    snapshot,
+    ["script.md", "evidence.md", "youtube-metadata.md", "run-report.json"],
+    resolvedOut,
+  );
   writeJsonAtomic(runReportPath, reportPayload);
 
   return {

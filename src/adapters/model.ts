@@ -14,6 +14,7 @@ import { BRIEF_ANGLE_QUESTIONS } from "../constants.ts";
 import { buildBriefQuestionPrompt } from "../prompts/brief.ts";
 import { buildChatBriefPrompt, type ChatTurnMessage } from "../prompts/chat.ts";
 import { extractJsonFromModelText } from "../prompts/guard.ts";
+import { redactSecret } from "../utils/text.ts";
 import { buildOutlinePrompt } from "../prompts/outline.ts";
 import { buildVerifierPrompt } from "../prompts/verifier.ts";
 import { buildWriterPrompt } from "../prompts/writer.ts";
@@ -417,10 +418,11 @@ export class MockModelAdapter implements ModelAdapter {
       updated.topic = lastUser.trim();
     } else if (!updated.audience && lastUser) {
       updated.audience = lastUser.trim();
-    } else if (!updated.targetMinutes && lastUser) {
+    } else if ((!updated.targetMinutes || updated.targetMinutes <= 0) && lastUser) {
       const m = lastUser.match(/\d+(\.\d+)?/);
-      updated.targetMinutes = m ? Number(m[0]) : 5;
-    } else if (!updated.creatorAngle && lastUser) {
+      const parsedMin = m ? Number(m[0]) : 5;
+      updated.targetMinutes = parsedMin > 0 ? parsedMin : 5;
+    } else if ((!updated.creatorAngle || updated.creatorAngle.trim().length < 5) && lastUser) {
       updated.creatorAngle = lastUser.trim();
     }
 
@@ -438,17 +440,17 @@ export class MockModelAdapter implements ModelAdapter {
         brief: updated,
       };
     }
-    if (!updated.targetMinutes) {
+    if (!updated.targetMinutes || updated.targetMinutes <= 0) {
       return {
         reply: "Video này dự kiến dài khoảng bao nhiêu phút?",
         ready: false,
         brief: updated,
       };
     }
-    if (!updated.creatorAngle) {
+    if (!updated.creatorAngle || updated.creatorAngle.trim().length < 5) {
       return {
         reply:
-          "Góc nhìn riêng hoặc trải nghiệm cá nhân nào bạn muốn khán giả nhớ nhất sau video này?",
+          "Góc nhìn riêng hoặc trải nghiệm cá nhân nào bạn muốn khán giả nhớ nhất sau video này? (Hãy mô tả ít nhất 5 ký tự)",
         ready: false,
         brief: updated,
       };
@@ -504,8 +506,14 @@ export class DeepSeekModelAdapter implements ModelAdapter {
   ) {
     this.apiKey = config.modelApiKey;
     this.modelName = config.modelName;
-    this.baseUrl = config.modelBaseUrl.replace(/\/+$/, "");
-    this.timeoutMs = config.modelTimeoutMs;
+    this.baseUrl = config.modelBaseUrl
+      .trim()
+      .replace(/\/+$/, "")
+      .replace(/\/chat\/completions$/i, "");
+    this.timeoutMs =
+      Number.isFinite(config.modelTimeoutMs) && config.modelTimeoutMs > 0
+        ? config.modelTimeoutMs
+        : 180_000;
     this.fetchImpl = fetchImpl;
   }
 
@@ -560,6 +568,10 @@ export class DeepSeekModelAdapter implements ModelAdapter {
         });
         return { system: p.system, user: p.user, temperature: 0.4 };
       }
+      default: {
+        const exhaustive: never = role;
+        throw new Error(`Vai trò model không được hỗ trợ: ${String(exhaustive)}`);
+      }
     }
   }
 
@@ -567,6 +579,10 @@ export class DeepSeekModelAdapter implements ModelAdapter {
     const { system, user, temperature } = this.buildRolePrompt(role, input);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const isReasoner = /reasoner|r1\b/i.test(this.modelName);
+    const maxTokens = isReasoner
+      ? Math.max(ROLE_MAX_TOKENS[role] * 2, 4096)
+      : ROLE_MAX_TOKENS[role];
 
     try {
       const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
@@ -578,7 +594,7 @@ export class DeepSeekModelAdapter implements ModelAdapter {
         body: JSON.stringify({
           model: this.modelName,
           temperature,
-          max_tokens: ROLE_MAX_TOKENS[role],
+          max_tokens: maxTokens,
           response_format: { type: "json_object" },
           messages: [
             { role: "system", content: system },
@@ -589,27 +605,40 @@ export class DeepSeekModelAdapter implements ModelAdapter {
       });
 
       if (!response.ok) {
-        const errText = await response.text().catch(() => "");
+        const errText = redactSecret(await response.text().catch(() => ""), this.apiKey);
         throw new Error(`DeepSeek API lỗi HTTP ${response.status}: ${errText.slice(0, 240)}`);
       }
 
-      const payload = (await response.json()) as OpenAIChatCompletionResponse;
+      let payload: OpenAIChatCompletionResponse;
+      try {
+        payload = (await response.json()) as OpenAIChatCompletionResponse;
+      } catch (parseErr) {
+        throw new Error(
+          `DeepSeek API trả về dữ liệu không phải JSON hợp lệ cho vai trò ${role}: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
+        );
+      }
       const choice = payload.choices?.[0];
       if (choice?.finish_reason === "length") {
         throw new Error(
           `Phản hồi DeepSeek API bị cắt cụt (finish_reason=length) cho vai trò ${role}.`,
         );
       }
-      const content = choice?.message?.content;
-      if (!content) {
+      if (choice?.finish_reason === "content_filter") {
         throw new Error(
-          `DeepSeek API không trả nội dung cho vai trò ${role}: ${payload.error?.message ?? "empty choices"}`,
+          `Phản hồi DeepSeek API bị chặn bởi bộ lọc nội dung (finish_reason=content_filter) cho vai trò ${role}.`,
         );
+      }
+      const content = choice?.message?.content;
+      if (!content || !content.trim()) {
+        const reason =
+          payload.error?.message ??
+          (payload.choices && payload.choices.length > 0 ? "empty message content" : "empty choices");
+        throw new Error(`DeepSeek API không trả nội dung cho vai trò ${role}: ${redactSecret(reason, this.apiKey)}`);
       }
 
       return extractJsonFromModelText(content);
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
+      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
         throw new Error(`DeepSeek API vượt quá thời gian chờ (${this.timeoutMs}ms) cho vai trò ${role}`);
       }
       throw error;

@@ -13,19 +13,25 @@ export interface RunListEntry {
 }
 
 export function listRunSummaries(store: RunStore): RunListEntry[] {
-  return store.listRunIds().map((runId) => {
-    const snap = store.load(runId);
-    return {
-      runId: snap.runId,
-      mode: snap.mode,
-      status: snap.status,
-      topic: snap.brief.topic,
-      outlineVersion: snap.outline?.version ?? 0,
-      draftVersion: snap.draft?.version ?? 0,
-      reportVersion: snap.report?.reportVersion ?? 0,
-      updatedAt: snap.updatedAt,
-    };
-  });
+  const entries: RunListEntry[] = [];
+  for (const runId of store.listRunIds()) {
+    try {
+      const snap = store.load(runId);
+      entries.push({
+        runId: snap.runId,
+        mode: snap.mode,
+        status: snap.status,
+        topic: snap.brief.topic,
+        outlineVersion: snap.outline?.version ?? 0,
+        draftVersion: snap.draft?.version ?? 0,
+        reportVersion: snap.report?.reportVersion ?? 0,
+        updatedAt: snap.updatedAt,
+      });
+    } catch {
+      // Skip non-snapshot or corrupted files so one broken JSON never bricks listing
+    }
+  }
+  return entries;
 }
 
 export function formatRunListTable(entries: RunListEntry[]): string {

@@ -1,8 +1,20 @@
 import path from "node:path";
-import type { HarnessConfig } from "../config.ts";
+import { isConfiguredSecret, type HarnessConfig } from "../config.ts";
 import type { CreatorBrief, DraftScene, GeneratedVisual } from "../contracts.ts";
 import { buildGeminiVisualPrompt } from "../prompts/visual.ts";
-import { ensureDir, writeFileAtomic } from "../utils/fs.ts";
+import { assertPathWithinBaseDir, ensureDir, writeFileAtomic } from "../utils/fs.ts";
+import { redactSecret } from "../utils/text.ts";
+
+const SAFE_SCENE_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function resolveSafeSceneImagePath(outputDir: string, sceneId: string, ext: string): string {
+  if (!SAFE_SCENE_ID_REGEX.test(sceneId)) {
+    throw new Error(`sceneId không hợp lệ cho tên file ảnh: ${sceneId}`);
+  }
+  const imagesDir = path.resolve(outputDir, "images");
+  ensureDir(imagesDir);
+  return assertPathWithinBaseDir(`${sceneId}${ext}`, imagesDir);
+}
 
 export interface SceneVisualRequest {
   brief: CreatorBrief;
@@ -50,9 +62,7 @@ export class MockImageAdapter implements ImageAdapter {
       brief: request.brief,
       scene: request.scene,
     });
-    const imagesDir = path.join(request.outputDir, "images");
-    ensureDir(imagesDir);
-    const filePath = path.join(imagesDir, `${request.scene.sceneId}.svg`);
+    const filePath = resolveSafeSceneImagePath(request.outputDir, request.scene.sceneId, ".svg");
     const cueLines = wrapLines(request.scene.visualCue, 64);
 
     const svg = [
@@ -88,12 +98,20 @@ export class MockImageAdapter implements ImageAdapter {
 }
 
 interface GeminiGenerateContentResponse {
+  promptFeedback?: {
+    blockReason?: string;
+  };
   candidates?: Array<{
+    finishReason?: string;
     content?: {
       parts?: Array<{
         text?: string;
         inlineData?: {
           mimeType?: string;
+          data?: string;
+        };
+        inline_data?: {
+          mime_type?: string;
           data?: string;
         };
       }>;
@@ -111,8 +129,9 @@ interface ImagenPredictResponse {
 }
 
 function extensionFromMimeType(mimeType: string): string {
-  if (mimeType.includes("jpeg") || mimeType.includes("jpg")) return ".jpg";
-  if (mimeType.includes("webp")) return ".webp";
+  const lower = mimeType.toLowerCase();
+  if (lower.includes("jpeg") || lower.includes("jpg")) return ".jpg";
+  if (lower.includes("webp")) return ".webp";
   return ".png";
 }
 
@@ -129,9 +148,12 @@ export class GeminiImageAdapter implements ImageAdapter {
     fetchImpl: typeof fetch = fetch,
   ) {
     this.apiKey = config.geminiApiKey;
-    this.modelName = config.geminiImageModel;
-    this.baseUrl = config.geminiBaseUrl.replace(/\/+$/, "");
-    this.timeoutMs = config.geminiTimeoutMs;
+    this.modelName = config.geminiImageModel.trim().replace(/^models\//i, "");
+    this.baseUrl = config.geminiBaseUrl.trim().replace(/\/+$/, "");
+    this.timeoutMs =
+      Number.isFinite(config.geminiTimeoutMs) && config.geminiTimeoutMs > 0
+        ? config.geminiTimeoutMs
+        : 60_000;
     this.fetchImpl = fetchImpl;
   }
 
@@ -155,17 +177,29 @@ export class GeminiImageAdapter implements ImageAdapter {
           signal: controller.signal,
         });
         if (!response.ok) {
-          const text = await response.text().catch(() => "");
+          const text = redactSecret(await response.text().catch(() => ""), this.apiKey);
           throw new Error(`Gemini Imagen API lỗi HTTP ${response.status}: ${text.slice(0, 240)}`);
         }
-        const data = (await response.json()) as ImagenPredictResponse;
+        let data: ImagenPredictResponse;
+        try {
+          data = (await response.json()) as ImagenPredictResponse;
+        } catch (parseErr) {
+          throw new Error(
+            `Gemini Imagen API trả về dữ liệu không phải JSON: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
+          );
+        }
         const pred = data.predictions?.[0];
-        if (!pred?.bytesBase64Encoded) {
+        const b64 = pred?.bytesBase64Encoded?.trim();
+        if (!b64) {
           throw new Error("Gemini Imagen API không trả dữ liệu ảnh base64.");
         }
+        const buffer = Buffer.from(b64, "base64");
+        if (buffer.length === 0) {
+          throw new Error("Gemini Imagen API trả dữ liệu ảnh base64 rỗng/không hợp lệ.");
+        }
         return {
-          buffer: Buffer.from(pred.bytesBase64Encoded, "base64"),
-          mimeType: pred.mimeType ?? "image/png",
+          buffer,
+          mimeType: pred?.mimeType ?? "image/png",
         };
       }
 
@@ -186,24 +220,43 @@ export class GeminiImageAdapter implements ImageAdapter {
       });
 
       if (!response.ok) {
-        const text = await response.text().catch(() => "");
+        const text = redactSecret(await response.text().catch(() => ""), this.apiKey);
         throw new Error(`Gemini Image API lỗi HTTP ${response.status}: ${text.slice(0, 240)}`);
       }
 
-      const data = (await response.json()) as GeminiGenerateContentResponse;
-      const parts = data.candidates?.[0]?.content?.parts ?? [];
-      const imagePart = parts.find((p) => p.inlineData?.data);
-      if (!imagePart?.inlineData?.data) {
+      let data: GeminiGenerateContentResponse;
+      try {
+        data = (await response.json()) as GeminiGenerateContentResponse;
+      } catch (parseErr) {
         throw new Error(
-          `Gemini Image API không trả về ảnh (inlineData trống): ${data.error?.message ?? "no image part"}`,
+          `Gemini Image API trả về dữ liệu không phải JSON: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
         );
       }
-      return {
-        buffer: Buffer.from(imagePart.inlineData.data, "base64"),
-        mimeType: imagePart.inlineData.mimeType ?? "image/png",
-      };
+
+      for (const candidate of data.candidates ?? []) {
+        for (const part of candidate.content?.parts ?? []) {
+          const inlineData = part.inlineData;
+          const inlineSnake = part.inline_data;
+          const b64 = (inlineData?.data ?? inlineSnake?.data ?? "").trim();
+          const mime = (inlineData?.mimeType ?? inlineSnake?.mime_type ?? "image/png").trim();
+          if (b64 && (!mime || mime.toLowerCase().startsWith("image/"))) {
+            const buffer = Buffer.from(b64, "base64");
+            if (buffer.length > 0) {
+              return { buffer, mimeType: mime || "image/png" };
+            }
+          }
+        }
+      }
+
+      const blockReason = data.promptFeedback?.blockReason;
+      const finishReason = data.candidates?.[0]?.finishReason;
+      const reasonDetail =
+        data.error?.message ??
+        (blockReason ? `prompt blocked (${blockReason})` : undefined) ??
+        (finishReason ? `finishReason=${finishReason}` : "no image part");
+      throw new Error(`Gemini Image API không trả về ảnh (inlineData trống): ${reasonDetail}`);
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
+      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
         throw new Error(`Gemini Image API vượt quá thời gian chờ (${this.timeoutMs}ms)`);
       }
       throw error;
@@ -218,10 +271,8 @@ export class GeminiImageAdapter implements ImageAdapter {
       scene: request.scene,
     });
     const { buffer, mimeType } = await this.requestImageBytes(prompt);
-    const imagesDir = path.join(request.outputDir, "images");
-    ensureDir(imagesDir);
     const ext = extensionFromMimeType(mimeType);
-    const filePath = path.join(imagesDir, `${request.scene.sceneId}${ext}`);
+    const filePath = resolveSafeSceneImagePath(request.outputDir, request.scene.sceneId, ext);
     writeFileAtomic(filePath, buffer);
 
     return {
@@ -237,7 +288,7 @@ export class GeminiImageAdapter implements ImageAdapter {
 }
 
 export function createImageAdapter(config: HarnessConfig): ImageAdapter {
-  if (config.mode === "live" && config.geminiApiKey) {
+  if (config.mode === "live" && isConfiguredSecret(config.geminiApiKey)) {
     return new GeminiImageAdapter(config);
   }
   return new MockImageAdapter();

@@ -51,7 +51,10 @@ export class RunStore {
     maxModelCalls?: number;
   }): RunSnapshot {
     const now = new Date().toISOString();
-    const runId = options.runId ?? generateRunId();
+    const runId = options.runId ? assertSafeRunId(options.runId) : generateRunId();
+    if (this.exists(runId)) {
+      throw new Error(`Phiên làm việc với runId "${runId}" đã tồn tại.`);
+    }
     const snapshot: RunSnapshot = {
       runId,
       mode: options.mode,
@@ -114,6 +117,7 @@ export class RunStore {
       .readdirSync(this.runsDir)
       .filter((name) => name.endsWith(".json") && !name.startsWith("."))
       .map((name) => name.slice(0, -5))
+      .filter((id) => id !== "web-conversations" && SAFE_RUN_ID_REGEX.test(id))
       .sort();
   }
 

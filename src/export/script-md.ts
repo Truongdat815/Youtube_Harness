@@ -32,13 +32,16 @@ export function renderScriptMarkdown(snapshot: RunSnapshot, outDir: string): str
     lines.push(scene.narration);
     lines.push("");
     lines.push("### Gợi ý hình ảnh (Visual Cue)");
-    lines.push(`> ${scene.visualCue}`);
+    for (const cueLine of scene.visualCue.split(/\r?\n/)) {
+      lines.push(`> ${cueLine}`);
+    }
     lines.push("");
 
     const visual = visualByScene.get(scene.sceneId);
     if (visual && visual.filePath && !visual.error) {
       const rel = path.relative(outDir, visual.filePath).replace(/\\/g, "/");
-      lines.push(`![Hình minh họa cảnh ${scene.sceneId}](${rel})`);
+      const safeRel = /[\s()]/.test(rel) ? `<${rel}>` : rel;
+      lines.push(`![Hình minh họa cảnh ${scene.sceneId}](${safeRel})`);
       lines.push("");
     }
 
@@ -48,5 +51,5 @@ export function renderScriptMarkdown(snapshot: RunSnapshot, outDir: string): str
     }
   }
 
-  return lines.join("\n");
+  return lines.join("\n") + "\n";
 }

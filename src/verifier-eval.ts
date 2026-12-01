@@ -71,14 +71,17 @@ export interface VerifierEvalReport {
 }
 
 function claimsMatch(expectedText: string, predictedText: string): boolean {
-  if (containsNormalizedQuote(predictedText, expectedText)) return true;
-  if (containsNormalizedQuote(expectedText, predictedText)) return true;
   const a = new Set(normalizeForSimilarity(expectedText).split(" ").filter(Boolean));
   const b = new Set(normalizeForSimilarity(predictedText).split(" ").filter(Boolean));
   if (a.size === 0 || b.size === 0) return false;
+  const lenRatio = Math.min(a.size, b.size) / Math.max(a.size, b.size);
+  if (lenRatio >= 0.5 && (containsNormalizedQuote(predictedText, expectedText) || containsNormalizedQuote(expectedText, predictedText))) {
+    return true;
+  }
   let inter = 0;
   for (const t of a) if (b.has(t)) inter += 1;
-  return inter / Math.min(a.size, b.size) >= 0.7;
+  const f1 = (2 * inter) / (a.size + b.size);
+  return f1 >= 0.7;
 }
 
 export function scoreVerifierOutput(
@@ -94,12 +97,18 @@ export function scoreVerifierOutput(
   );
   const errorCases: VerifierEvalErrorCase[] = [];
   const expectedToPredictedId = new Map<string, string>();
+  const usedPredIds = new Set<string>();
 
   for (const exp of dataset.expectedClaims) {
     const match = predicted.claims.find(
-      (pred) => pred.location === exp.location && claimsMatch(exp.text, pred.text),
+      (pred) =>
+        !usedPredIds.has(pred.claimId) &&
+        pred.location === exp.location &&
+        pred.kind === exp.kind &&
+        claimsMatch(exp.text, pred.text),
     );
     if (match) {
+      usedPredIds.add(match.claimId);
       expectedToPredictedId.set(exp.expectedClaimId, match.claimId);
     } else {
       errorCases.push({
@@ -120,12 +129,15 @@ export function scoreVerifierOutput(
       (c) => c.expectedClaimId === expLink.expectedClaimId,
     );
     const predClaimId = expectedToPredictedId.get(expLink.expectedClaimId);
-    const predLink = predClaimId
-      ? predicted.evidenceLinks.find(
+    const predLinks = predClaimId
+      ? predicted.evidenceLinks.filter(
           (l) => l.claimId === predClaimId && l.passageId === expLink.passageId,
         )
-      : undefined;
-    const predictedVerdict = predLink?.verdict ?? "missing";
+      : [];
+    const hasSupportVerdict = predLinks.some((l) => l.verdict === "supports");
+    const predictedVerdict: string = hasSupportVerdict
+      ? "supports"
+      : (predLinks[0]?.verdict ?? "missing");
 
     if (expLink.expectedVerdict !== "supports") {
       totalNonSupportPairs += 1;
@@ -200,8 +212,43 @@ export async function runVerifierBenchmark(
     sources: dataset.sources,
     passages: dataset.passages,
   });
-  const parsed = VerifierModelOutputSchema.parse(raw);
-  return scoreVerifierOutput(dataset, parsed, {
+  const parsed = VerifierModelOutputSchema.safeParse(raw);
+  if (!parsed.success) {
+    const validation = validateVerifierSchemaAndRefs(
+      raw,
+      dataset.draft,
+      dataset.sources,
+      dataset.passages,
+    );
+    const totalExpectedClaims = dataset.expectedClaims.length;
+    const totalNonSupportPairs = dataset.expectedLinks.filter(
+      (l) => l.expectedVerdict !== "supports",
+    ).length;
+    return {
+      datasetName: dataset.datasetName,
+      modelName: modelAdapter.modelName,
+      providerName: modelAdapter.providerName,
+      promptVersion: PROMPT_VERSIONS.verifier,
+      evaluatedAt: new Date().toISOString(),
+      totalExpectedClaims,
+      matchedClaims: 0,
+      missedClaimsCount: totalExpectedClaims,
+      missedClaimsRate: totalExpectedClaims > 0 ? 1 : 0,
+      totalNonSupportPairs,
+      falsePositiveSupportsCount: 0,
+      falsePositiveSupportsRate: 0,
+      exactVerdictMatches: 0,
+      totalExpectedPairs: dataset.expectedLinks.length,
+      technicalErrors: validation.errors,
+      errorCases: dataset.expectedClaims.map((exp) => ({
+        type: "missed_claim",
+        expectedClaimId: exp.expectedClaimId,
+        location: exp.location,
+        expectedText: exp.text,
+      })),
+    };
+  }
+  return scoreVerifierOutput(dataset, parsed.data, {
     modelName: modelAdapter.modelName,
     providerName: modelAdapter.providerName,
     promptVersion: PROMPT_VERSIONS.verifier,

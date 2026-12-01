@@ -76,7 +76,7 @@ export function runDoctorDiagnostics(options: {
   });
 
   const majorNode = Number.parseInt(process.versions.node.split(".")[0] ?? "0", 10);
-  const modelReady = isConfiguredSecret(config.modelApiKey);
+  const modelReady = isConfiguredSecret(config.modelApiKey) && config.modelName.trim().length > 0;
   const searchReady = isConfiguredSecret(config.searchApiKey);
   const geminiReady = isConfiguredSecret(config.geminiApiKey);
 

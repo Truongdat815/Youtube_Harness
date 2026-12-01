@@ -94,10 +94,10 @@ export function findUncoveredNumericWarnings(
     })),
   ];
 
-  // Match factual statistics/measurements like 92%, 30%, 450nm, 150 triệu, 2024 (ignore casual "30 giây" recap phrasing)
-  // Avoid \b after % or Vietnamese diacritic units (độ, tỷ, triệu...) since JS \b only handles ASCII \w
+  // Match factual statistics, years, ratios, temperatures, and measurements
+  // (intentionally ignores casual "30 giây" recap phrasing).
   const numericRegex =
-    /\b\d+(?:[.,]\d+)?(?:\s*%|\s*(?:nm|km|m\/s|kg|độ|triệu|tỷ|nghìn|năm))(?=\s|$|[.,!?;:)"'\u201d])/i;
+    /(?:\bnăm\s+(?:1[0-9]{3}|20[0-9]{2})|\b\d+(?:[.,]\d+)*(?:\s*%|\s*°[CFK]|\s*(?:km\/s|m\/s|nm|mm|cm|km|mg|kg|lít|ml|độ|triệu|tỷ|tỉ|nghìn|ngàn|năm|lần|hz|khz|mhz|ghz|usd|vnd|đồng))|\b\d+\s*:\s*\d+)(?=\s|$|[.,!?;:)"'\u201d/–—-])/gi;
 
   for (const target of targets) {
     const sentences = target.text
@@ -108,18 +108,24 @@ export function findUncoveredNumericWarnings(
 
     for (let i = 0; i < sentences.length; i += 1) {
       const sentence = sentences[i];
-      if (!numericRegex.test(sentence)) continue;
-      const covered = locClaims.some(
-        (c) =>
-          containsNormalizedQuote(sentence, c.text) ||
-          containsNormalizedQuote(c.text, sentence),
+      const numericMatches = [...sentence.matchAll(numericRegex)].map((m) => m[0].trim());
+      if (numericMatches.length === 0) continue;
+
+      const uncoveredNumbers = numericMatches.filter(
+        (numToken) =>
+          !locClaims.some(
+            (c) =>
+              containsNormalizedQuote(c.text, numToken) &&
+              (containsNormalizedQuote(sentence, c.text) ||
+                containsNormalizedQuote(c.text, sentence)),
+          ),
       );
-      if (!covered) {
+      if (uncoveredNumbers.length > 0) {
         warnings.push({
           warningId: makeWarningId("unverified_claim", `numeric:${target.location}:${i + 1}`),
           category: "unverified_claim",
           location: target.location,
-          message: `[${formatHumanLocation(target.location)}] Phát hiện câu chứa số liệu chưa được Verifier bao phủ: "${sentence}"`,
+          message: `[${formatHumanLocation(target.location)}] Phát hiện câu chứa số liệu (${uncoveredNumbers.join(", ")}) chưa được Verifier bao phủ: "${sentence}"`,
           requiresDecision: true,
         });
       }

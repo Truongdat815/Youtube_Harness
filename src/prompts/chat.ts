@@ -17,7 +17,7 @@ export function buildChatBriefPrompt(input: {
     "2. audience (khán giả mục tiêu)",
     "3. targetMinutes (thời lượng dự kiến theo phút, số dương)",
     "4. creatorAngle (góc nhìn/thông điệp riêng của creator) + creatorExperiences (ví dụ/trải nghiệm nếu có).",
-    "Luôn cập nhật brief JSON từ hội thoại.",
+    "Luôn cập nhật brief JSON từ hội thoại. Bỏ qua các trường chưa biết (KHÔNG ghi null và KHÔNG chèn chuỗi rỗng trong mảng).",
     'Trả về JSON đúng dạng: {"reply": "câu trả lời tiếng Việt gửi creator", "ready": boolean, "brief": {"topic": "...", "audience": "...", "targetMinutes": 5, "creatorAngle": "...", "creatorExperiences": [], "keywords": [], "researchQuestions": []}}',
   ].join("\n");
 

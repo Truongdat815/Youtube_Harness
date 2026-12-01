@@ -36,7 +36,8 @@ export function compareParagraphPair(
   const draftTokens = tokenizeByWhitespace(normDraft);
   const prevTokens = tokenizeByWhitespace(normPrev);
 
-  if (draftTokens.length < minTokens || prevTokens.length < minTokens) {
+  const effectiveMinTokens = Math.max(1, minTokens);
+  if (draftTokens.length < effectiveMinTokens || prevTokens.length < effectiveMinTokens) {
     return {
       matched: false,
       score: 0,
@@ -54,13 +55,17 @@ export function compareParagraphPair(
     };
   }
 
-  const draftShingles = buildShingles(draftTokens, shingleSize);
-  const prevShingles = buildShingles(prevTokens, shingleSize);
-  const score = computeJaccardSimilarity(draftShingles, prevShingles);
+  const effectiveShingleSize = Math.max(
+    1,
+    Math.min(shingleSize, draftTokens.length, prevTokens.length),
+  );
+  const draftShingles = buildShingles(draftTokens, effectiveShingleSize);
+  const prevShingles = buildShingles(prevTokens, effectiveShingleSize);
+  const score = Number(computeJaccardSimilarity(draftShingles, prevShingles).toFixed(4));
 
   return {
     matched: score >= threshold,
-    score: Number(score.toFixed(4)),
+    score,
     matchType: "jaccard",
     tokenCount: draftTokens.length,
   };

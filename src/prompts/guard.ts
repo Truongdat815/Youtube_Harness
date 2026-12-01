@@ -9,7 +9,13 @@ export function sanitizeUntrustedText(text: string): string {
   return text
     .replace(/<\/?UNTRUSTED_SOURCE_PASSAGES>/gi, "[REDACTED_TAG]")
     .replace(/</g, "‹")
-    .replace(/>/g, "›");
+    .replace(/>/g, "›")
+    .replace(/[\r\n]+/g, " ")
+    .trim();
+}
+
+function sanitizeHeaderField(val: string): string {
+  return sanitizeUntrustedText(val).replace(/[\[\]|]/g, "_");
 }
 
 export function wrapUntrustedPassages(
@@ -17,30 +23,89 @@ export function wrapUntrustedPassages(
 ): string {
   const lines = passages.map(
     (p) =>
-      `[${p.passageId} | source=${p.sourceId} | visibility=${p.visibility ?? "public"}] ${sanitizeUntrustedText(p.text)}`,
+      `[${sanitizeHeaderField(p.passageId)} | source=${sanitizeHeaderField(p.sourceId)} | visibility=${sanitizeHeaderField(p.visibility ?? "public")}] ${sanitizeUntrustedText(p.text)}`,
   );
   return `<UNTRUSTED_SOURCE_PASSAGES>\n${lines.join("\n")}\n</UNTRUSTED_SOURCE_PASSAGES>`;
 }
 
+function extractBalancedJsonObjects(text: string): string[] {
+  const candidates: string[] = [];
+  let inString = false;
+  let escaped = false;
+  let depth = 0;
+  let start = -1;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === "}") {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && start >= 0) {
+          candidates.push(text.slice(start, i + 1));
+          start = -1;
+        }
+      }
+    }
+  }
+  return candidates;
+}
+
 export function extractJsonFromModelText(rawText: string): unknown {
-  const trimmed = rawText.trim();
-  if (!trimmed) {
+  // 1. Strip reasoning blocks (<think>...</think>) before looking for JSON
+  const cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  if (!cleaned) {
     throw new Error("Model trả về chuỗi rỗng, không thể đọc JSON.");
   }
 
+  // 2. Direct JSON parse
   try {
-    return JSON.parse(trimmed);
+    return JSON.parse(cleaned);
   } catch {
-    // Strip markdown json fences if model wrapped JSON
-    const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fenceMatch && fenceMatch[1]) {
-      return JSON.parse(fenceMatch[1].trim());
-    }
-    const firstBrace = trimmed.indexOf("{");
-    const lastBrace = trimmed.lastIndexOf("}");
-    if (firstBrace >= 0 && lastBrace > firstBrace) {
-      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
-    }
-    throw new Error(`Không tìm thấy JSON hợp lệ trong phản hồi model: ${trimmed.slice(0, 160)}`);
+    // continue to fallbacks
   }
+
+  // 3. Try fenced code blocks (preferring ```json blocks first), safely skipping invalid fences
+  const fences = [...cleaned.matchAll(/```(json)?\s*\r?\n?([\s\S]*?)```/gi)];
+  const orderedFences = [
+    ...fences.filter((m) => Boolean(m[1])),
+    ...fences.filter((m) => !m[1]),
+  ];
+  for (const match of orderedFences) {
+    const candidate = (match[2] ?? "").trim();
+    if (!candidate) continue;
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // keep trying other fences or balanced-brace fallback
+    }
+  }
+
+  // 4. String-aware balanced `{ ... }` scanner (handles braces in prose or triple backticks inside JSON strings)
+  const objectCandidates = extractBalancedJsonObjects(cleaned);
+  for (const candidate of objectCandidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // try next candidate
+    }
+  }
+
+  throw new Error(`Không tìm thấy JSON hợp lệ trong phản hồi model: ${cleaned.slice(0, 160)}`);
 }

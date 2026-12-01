@@ -1,5 +1,14 @@
 import type { RunSnapshot } from "../contracts.ts";
 import { formatHumanLocation } from "../evidence.ts";
+import { makeWarningId } from "../utils/ids.ts";
+
+function collapseInline(s: string): string {
+  return s.replace(/[\r\n]+/g, " ").trim();
+}
+
+function escapeTableCell(s: string): string {
+  return collapseInline(s).replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
+}
 
 export function renderEvidenceMarkdown(snapshot: RunSnapshot): string {
   const report = snapshot.report!;
@@ -50,9 +59,8 @@ export function renderEvidenceMarkdown(snapshot: RunSnapshot): string {
       return d ? `${d.action}: ${d.reason}` : "Đã xử lý";
     });
 
-    const esc = (s: string) => s.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
     lines.push(
-      `| ${a.claimId} | ${esc(formatHumanLocation(a.location))} | ${esc(a.text)} | ${a.kind} | ${esc(a.evidenceLabel)} | ${esc(flags.join("; ") || "—")} | ${esc(sourceNames.join(", ") || "Trống")} | ${esc(decTexts.join("; ") || "Đạt chuẩn")} |`,
+      `| ${escapeTableCell(a.claimId)} | ${escapeTableCell(formatHumanLocation(a.location))} | ${escapeTableCell(a.text)} | ${a.kind} | ${escapeTableCell(a.evidenceLabel)} | ${escapeTableCell(flags.join("; ") || "—")} | ${escapeTableCell(sourceNames.join(", ") || "Trống")} | ${escapeTableCell(decTexts.join("; ") || "Đạt chuẩn")} |`,
     );
   }
 
@@ -61,7 +69,7 @@ export function renderEvidenceMarkdown(snapshot: RunSnapshot): string {
     const src = sourceMap.get(p.sourceId);
     const vis = src?.visibility ?? "public";
     lines.push(
-      `- **${p.passageId}** (\`${p.sourceId}\` · \`${vis}\` · origin=\`${src?.originId ?? "null"}\`) — ${src?.title ?? ""}: "${p.text}"`,
+      `- **${p.passageId}** (\`${p.sourceId}\` · \`${vis}\` · origin=\`${src?.originId ?? "null"}\`) — ${collapseInline(src?.title ?? "")}: "${collapseInline(p.text)}"`,
     );
   }
 
@@ -72,17 +80,18 @@ export function renderEvidenceMarkdown(snapshot: RunSnapshot): string {
     lines.push("Không phát hiện đoạn lời thoại nào trùng lặp vượt ngưỡng với kịch bản cũ.");
   } else {
     for (const flag of report.similarityFlags) {
+      const expectedWarningId = makeWarningId("similarity_overlap", flag.flagId);
       const matchingWarn = report.warnings.find(
-        (w) => w.category === "similarity_overlap" && w.warningId.includes(flag.flagId),
+        (w) => w.category === "similarity_overlap" && w.warningId === expectedWarningId,
       );
       const dec = matchingWarn ? decisionByWarning.get(matchingWarn.warningId) : undefined;
       lines.push(
         `- **${flag.flagId}** | Cảnh \`${flag.sceneId}\` vs \`${flag.previousFile}\` | Điểm: **${flag.score.toFixed(2)}** (${flag.matchType})`,
       );
-      lines.push(`  - Bản nháp: "${flag.draftExcerpt}"`);
-      lines.push(`  - Kịch bản cũ: "${flag.previousExcerpt}"`);
+      lines.push(`  - Bản nháp: "${collapseInline(flag.draftExcerpt)}"`);
+      lines.push(`  - Kịch bản cũ: "${collapseInline(flag.previousExcerpt)}"`);
       if (dec) {
-        lines.push(`  - Quyết định creator: \`${dec.action}\` — ${dec.reason}`);
+        lines.push(`  - Quyết định creator: \`${dec.action}\` — ${collapseInline(dec.reason)}`);
       }
     }
   }
@@ -93,13 +102,14 @@ export function renderEvidenceMarkdown(snapshot: RunSnapshot): string {
       const d = decisionByWarning.get(w.warningId);
       const passageSnippets = (w.passageIds ?? [])
         .map((pid) => passageMap.get(pid)?.text)
-        .filter(Boolean);
-      lines.push(`- **${w.warningId}** (${w.category}): ${w.message}`);
+        .filter((t): t is string => Boolean(t))
+        .map((t) => collapseInline(t));
+      lines.push(`- **${w.warningId}** (${w.category}): ${collapseInline(w.message)}`);
       if (passageSnippets.length > 0) {
         lines.push(`  - Đoạn liên quan: ${passageSnippets.join(" / ")}`);
       }
       if (d) {
-        lines.push(`  - Quyết định: \`${d.action}\` — ${d.reason}`);
+        lines.push(`  - Quyết định: \`${d.action}\` — ${collapseInline(d.reason)}`);
       }
     }
   }

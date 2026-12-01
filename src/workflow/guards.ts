@@ -86,6 +86,16 @@ export function assertFinalApprovalEligible(
   if (!snapshot.draft || !snapshot.report) {
     throw new Error("Thiếu bản nháp hoặc báo cáo kiểm chứng để duyệt cuối.");
   }
+  if (
+    !snapshot.outline ||
+    !snapshot.outlineApproval ||
+    snapshot.outlineApproval.outlineVersion !== snapshot.outline.version ||
+    snapshot.draft.outlineVersion !== snapshot.outline.version
+  ) {
+    throw new Error(
+      `Dàn ý chưa được duyệt hoặc không khớp với bản nháp hiện tại (outline v${snapshot.outline?.version ?? 0}, approved v${snapshot.outlineApproval?.outlineVersion ?? 0}, draft.outlineVersion v${snapshot.draft.outlineVersion}).`,
+    );
+  }
   if (snapshot.draft.version !== draftVersion) {
     throw new Error(
       `Sai phiên bản bản nháp: hiện tại là draft v${snapshot.draft.version}, nhưng lệnh duyệt truyền v${draftVersion}.`,
@@ -145,8 +155,23 @@ export function assertExportEligible(snapshot: RunSnapshot): void {
       "Từ chối xuất tài liệu: phiên chưa có lần duyệt cuối hợp lệ (hoặc lần duyệt cũ đã hết hiệu lực do đổi bản nháp/nguồn).",
     );
   }
+  if (snapshot.status !== "FINAL_APPROVED" && snapshot.status !== "EXPORTED") {
+    throw new Error(
+      `Từ chối xuất tài liệu: phiên đang ở trạng thái ${snapshot.status}, cần ở FINAL_APPROVED hoặc EXPORTED.`,
+    );
+  }
   if (!snapshot.draft || !snapshot.report) {
     throw new Error("Từ chối xuất tài liệu: thiếu bản nháp hoặc báo cáo kiểm chứng.");
+  }
+  if (
+    !snapshot.outline ||
+    !snapshot.outlineApproval ||
+    snapshot.outlineApproval.outlineVersion !== snapshot.outline.version ||
+    snapshot.draft.outlineVersion !== snapshot.outline.version
+  ) {
+    throw new Error(
+      "Từ chối xuất tài liệu: dàn ý đã thay đổi hoặc chưa được duyệt khớp với bản nháp hiện tại.",
+    );
   }
   if (snapshot.report.errors.length > 0) {
     throw new Error("Từ chối xuất tài liệu: báo cáo vẫn còn lỗi kỹ thuật.");
@@ -168,8 +193,21 @@ export function assertExportEligible(snapshot: RunSnapshot): void {
   }
   const decCheck = validateEditorialDecisions(snapshot.report, snapshot.finalApproval.decisions);
   if (!decCheck.valid) {
+    const parts: string[] = [];
+    if (decCheck.missingWarningIds.length > 0) {
+      parts.push(`thiếu quyết định: ${decCheck.missingWarningIds.join(", ")}`);
+    }
+    if (decCheck.invalidReasonWarningIds.length > 0) {
+      parts.push(`thiếu lý do: ${decCheck.invalidReasonWarningIds.join(", ")}`);
+    }
+    if (decCheck.unknownWarningIds.length > 0) {
+      parts.push(`ID không tồn tại: ${decCheck.unknownWarningIds.join(", ")}`);
+    }
+    if (decCheck.duplicateWarningIds.length > 0) {
+      parts.push(`trùng quyết định: ${decCheck.duplicateWarningIds.join(", ")}`);
+    }
     throw new Error(
-      `Từ chối xuất tài liệu: danh sách quyết định duyệt cuối không còn khớp các cảnh báo mở (${decCheck.missingWarningIds.join(", ")}).`,
+      `Từ chối xuất tài liệu: danh sách quyết định duyệt cuối không còn khớp các cảnh báo mở (${parts.join("; ")}).`,
     );
   }
 }

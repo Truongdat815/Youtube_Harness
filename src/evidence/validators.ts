@@ -146,7 +146,17 @@ export function validateVerifierSchemaAndRefs(
     }
   }
 
+  const seenLinks = new Set<string>();
   for (const link of output.evidenceLinks) {
+    const pairKey = `${link.claimId}::${link.passageId}`;
+    if (seenLinks.has(pairKey)) {
+      errors.push({
+        code: "SCHEMA_INVALID",
+        location: `evidenceLinks.${link.claimId}.${link.passageId}`,
+        message: `Cặp liên kết (${link.claimId}, ${link.passageId}) bị trùng lặp trong kết quả Verifier.`,
+      });
+    }
+    seenLinks.add(pairKey);
     if (!claimIds.has(link.claimId)) {
       errors.push({
         code: "UNKNOWN_CLAIM_ID",
