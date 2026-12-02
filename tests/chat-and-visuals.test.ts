@@ -8,6 +8,7 @@ import { MockModelAdapter } from "../src/adapters/model.ts";
 import { MockSearchAdapter } from "../src/adapters/search.ts";
 import { DeepSeekBriefChatSession } from "../src/chat-brief.ts";
 import { CreatorBriefSchema } from "../src/contracts.ts";
+import { executeCli } from "../src/cli/commands.ts";
 import { RunStore } from "../src/run-store.ts";
 import { readJsonFile } from "../src/utils/fs.ts";
 import { ScriptHarnessWorkflow } from "../src/workflow.ts";
@@ -87,4 +88,97 @@ test("workflow.export with withImages=true embeds relative image links in script
   assert.ok(scriptMd.includes("![Hình minh họa cảnh S01](images/S01.svg)"));
   const runReport = readJsonFile<{ generatedVisuals: unknown[] }>(result.files.runReport);
   assert.equal(runReport.generatedVisuals.length, 4);
+});
+
+test("CLI generate-images and export --with-images check NINEROUTER_API_KEY only when IMAGE_PROVIDER=9router", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-9r-runs-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-9r-out-"));
+  const envPath = path.join(runsDir, ".env.test");
+  fs.writeFileSync(
+    envPath,
+    "IMAGE_PROVIDER=9router\nNINEROUTER_URL=http://127.0.0.1:20128\nNINEROUTER_IMAGE_MODEL=gemini-3.1-flash-image\n",
+    "utf8",
+  );
+
+  const workflow = new ScriptHarnessWorkflow({
+    store: new RunStore(runsDir),
+    model: new MockModelAdapter({ includeUnsupportedTitleStat: false, includeDuplicateParagraph: false }),
+    search: new MockSearchAdapter(),
+    baseDir: process.cwd(),
+  });
+  const brief = CreatorBriefSchema.parse(readJsonFile("fixtures/brief-no-history.json"));
+  const s1 = await workflow.start({ brief, mode: "mock" });
+  const s2 = await workflow.approveOutline(s1.runId, 1);
+  workflow.approveFinal({
+    runId: s1.runId,
+    draftVersion: s2.draft!.version,
+    reportVersion: s2.report!.reportVersion,
+    decisions: [],
+  });
+
+  const runCli = async (args: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await executeCli(args, { stdout: (t) => out.push(t), stderr: (t) => err.push(t) });
+    return { code, stdout: out.join("\n"), stderr: err.join("\n") };
+  };
+
+  // In live image mode with IMAGE_PROVIDER=9router and missing key, must ask for NINEROUTER_API_KEY (not GEMINI_API_KEY)
+  const genLiveErr = await runCli([
+    "generate-images",
+    s1.runId,
+    "--out",
+    outDir,
+    "--mode",
+    "live",
+    "--runs-dir",
+    runsDir,
+    "--env-file",
+    envPath,
+  ]);
+  assert.equal(genLiveErr.code, 1);
+  assert.match(genLiveErr.stderr, /NINEROUTER_API_KEY/);
+  assert.equal(genLiveErr.stderr.includes("GEMINI_API_KEY"), false);
+
+  const expLiveErr = await runCli([
+    "export",
+    s1.runId,
+    "--out",
+    outDir,
+    "--with-images",
+    "--mode",
+    "live",
+    "--runs-dir",
+    runsDir,
+    "--env-file",
+    envPath,
+  ]);
+  assert.equal(expLiveErr.code, 1);
+  assert.match(expLiveErr.stderr, /NINEROUTER_API_KEY/);
+  assert.equal(expLiveErr.stderr.includes("GEMINI_API_KEY"), false);
+
+  // In mock mode, stamps draftVersion & visualCueHash cleanly
+  const genMockOk = await runCli([
+    "generate-images",
+    s1.runId,
+    "--out",
+    outDir,
+    "--mode",
+    "mock",
+    "--runs-dir",
+    runsDir,
+    "--env-file",
+    envPath,
+    "--json",
+  ]);
+  assert.equal(genMockOk.code, 0, genMockOk.stderr);
+  const visuals = JSON.parse(genMockOk.stdout) as Array<{
+    draftVersion?: number;
+    visualCueHash?: string;
+    filePath: string;
+  }>;
+  assert.equal(visuals.length, s2.draft!.scenes.length);
+  assert.equal(visuals[0].draftVersion, s2.draft!.version);
+  assert.ok(visuals[0].visualCueHash);
+  assert.ok(fs.existsSync(visuals[0].filePath));
 });

@@ -51,6 +51,8 @@ import {
 } from "../benchmark-compare.ts";
 import { formatDoctorReport, runDoctorDiagnostics } from "../doctor.ts";
 import { formatRunListTable, formatRunVersionHistory, listRunSummaries } from "../history.ts";
+import { VideoRenderError } from "../video/contracts.ts";
+import { renderApprovedVideo } from "../video/render-video.ts";
 import { ScriptHarnessWorkflow } from "../workflow.ts";
 import {
   getBooleanFlag,
@@ -83,11 +85,15 @@ function buildWorkflow(
     requireModel?: boolean;
     requireSearch?: boolean;
     requireGemini?: boolean;
+    requireImage?: boolean;
     envFilePath?: string;
   } = {},
 ) {
   const config = loadConfig({ mode, runsDir, envFilePath: options.envFilePath });
-  assertLiveEnvReady(config, options);
+  assertLiveEnvReady(config, {
+    ...options,
+    requireImage: options.requireImage ?? options.requireGemini,
+  });
   const store = new RunStore(config.runsDir);
   const model = createModelAdapter(config);
   const search = createSearchAdapter(config);
@@ -124,6 +130,7 @@ export function getHelpText(): string {
     "  approve <run-id> final --draft-version <d> --report-version <r> [--decisions <decisions.json>]",
     "  export <run-id> --out <output-dir> [--with-images]",
     "  generate-images <run-id> --out <output-dir> [--mode mock|live]",
+    "  render-video <run-id> [--out <output-dir>] [--mode mock|live] [--force-regenerate]",
     "  chat [--mode mock|live] [--out brief.json] [--auto-start]",
     "  eval-verifier [--dataset fixtures/verifier-benchmark/dataset.json] [--mode mock|live] [--out output/verifier-eval]",
     "  compare-baseline --brief <file.json> [--mode mock|live] [--out output/comparison]",
@@ -692,7 +699,7 @@ export async function executeCli(
         const { workflow } = buildWorkflow(imgMode, runsDir, {
           requireModel: false,
           requireSearch: false,
-          requireGemini: withImages && imgMode === "live",
+          requireImage: withImages && imgMode === "live",
           envFilePath,
         });
         const { snapshot, result } = await workflow.export(runId, outDir, { withImages });
@@ -719,7 +726,7 @@ export async function executeCli(
         const { workflow } = buildWorkflow(mode, runsDir, {
           requireModel: false,
           requireSearch: false,
-          requireGemini: mode === "live",
+          requireImage: mode === "live",
           envFilePath,
         });
         const visuals = await workflow.generateImages(runId, outDir);
@@ -734,6 +741,38 @@ export async function executeCli(
                 : `  - ${v.sceneId} [${v.provider}/${v.model}]: ${v.filePath}`,
             );
           }
+        }
+        return 0;
+      }
+
+      case "render-video": {
+        const runId = parsed.positionals[0];
+        if (!runId) throw new Error("Thiếu <run-id> cho lệnh render-video.");
+        const outDir = getStringFlag(parsed.flags, "out") ?? "output";
+        const modeFlag = getStringFlag(parsed.flags, "mode");
+        const mode = modeFlag ? resolveMode(modeFlag) : undefined;
+        const forceRegenerateMedia = getBooleanFlag(parsed.flags, "force-regenerate");
+        const manifest = await renderApprovedVideo(runId, {
+          runsDir,
+          outputBaseDir: outDir,
+          mode,
+          envFilePath,
+          forceRegenerateMedia,
+          onProgress: jsonOutput
+            ? undefined
+            : (ev) => {
+                io.stdout(`  [render-video] ${ev.stage}`);
+              },
+        });
+        if (jsonOutput) {
+          io.stdout(JSON.stringify(manifest, null, 2));
+        } else {
+          io.stdout(
+            `Đã dựng xong video (${manifest.resolution}, ${manifest.fps}fps, ${manifest.totalActualDurationSec}s / dự kiến ${manifest.totalPlannedSeconds}s):`,
+          );
+          io.stdout(`  - MP4: ${manifest.files.video}`);
+          io.stdout(`  - SRT: ${manifest.files.subtitles}`);
+          io.stdout(`  - Manifest: ${manifest.files.manifest}`);
         }
         return 0;
       }
@@ -880,6 +919,10 @@ export async function executeCli(
         .map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
         .join("; ");
       io.stderr(`LỖI DỮ LIỆU: ${details}`);
+      return 1;
+    }
+    if (err instanceof VideoRenderError && err.sceneErrors.length > 0 && jsonOutput) {
+      io.stderr(JSON.stringify({ error: err.message, sceneErrors: err.sceneErrors }, null, 2));
       return 1;
     }
     const message = err instanceof Error ? err.message : String(err);
