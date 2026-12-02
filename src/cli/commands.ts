@@ -12,6 +12,13 @@ import { createImageAdapter } from "../adapters/gemini-image.ts";
 import { createModelAdapter } from "../adapters/model.ts";
 import { createSearchAdapter } from "../adapters/search.ts";
 import { DeepSeekBriefChatSession } from "../chat-brief.ts";
+import { ClubPostsSelectionArraySchema, type ClubPost } from "../club-news/contracts.ts";
+import {
+  getVietnamWeekWindow,
+  saveClubScanBundle,
+  scanClubs,
+  validateScanWindow,
+} from "../club-news/scan.ts";
 import { loadSourcesInputFile } from "../ingestion.ts";
 import { RunStore } from "../run-store.ts";
 import { readJsonFile, writeFileAtomic, writeJsonAtomic } from "../utils/fs.ts";
@@ -87,7 +94,8 @@ export function getHelpText(): string {
     "YouTube Script Harness CLI (DeepSeek Harness + Tavily Search + Gemini Image)",
     "",
     "Các lệnh hỗ trợ:",
-    "  start --brief <file.json> [--mode mock|live] [--runs-dir runs]",
+    "  start --brief <file.json> [--club-news <selected-posts.json>] [--mode mock|live] [--runs-dir runs]",
+    "  scan-clubs [--from YYYY-MM-DD --to YYYY-MM-DD | --week current] [--out <file> | --out-dir <dir>]",
     "  show <run-id> [--runs-dir runs]",
     '  answer <run-id> --angle "<góc nhìn creator>" [--runs-dir runs]',
     "  approve <run-id> outline --version <n> [--by creator]",
@@ -137,12 +145,71 @@ export async function executeCli(
       case "start": {
         const briefPath = getStringFlag(parsed.flags, "brief");
         if (!briefPath) throw new Error("Thiếu tham số --brief <path-to-brief.json>");
+        const clubNewsPath = getStringFlag(parsed.flags, "club-news");
         const mode = resolveMode(getStringFlag(parsed.flags, "mode"));
         const rawBrief = readJsonFile(path.resolve(briefPath));
         const brief = CreatorBriefSchema.parse(rawBrief);
-        const { workflow } = buildWorkflow(mode, runsDir, { requireSearch: true, envFilePath });
-        const snapshot = await workflow.start({ brief, mode });
+        let clubPosts: ClubPost[] | undefined;
+        if (clubNewsPath) {
+          const rawClub = readJsonFile(path.resolve(clubNewsPath)) as unknown;
+          const items =
+            rawClub && typeof rawClub === "object" && !Array.isArray(rawClub) && "posts" in rawClub
+              ? (rawClub as { posts: unknown }).posts
+              : rawClub;
+          clubPosts = ClubPostsSelectionArraySchema.parse(items);
+        }
+        const { workflow } = buildWorkflow(mode, runsDir, {
+          requireSearch: !clubPosts,
+          envFilePath,
+        });
+        const snapshot = await workflow.start({ brief, mode, clubPosts });
         emitSnapshot(snapshot);
+        return 0;
+      }
+
+      case "scan-clubs": {
+        const fromFlag = getStringFlag(parsed.flags, "from");
+        const toFlag = getStringFlag(parsed.flags, "to");
+        const weekFlag = getStringFlag(parsed.flags, "week");
+        const outFile = getStringFlag(parsed.flags, "out");
+        const outDirFlag = getStringFlag(parsed.flags, "out-dir");
+
+        const window =
+          fromFlag || toFlag
+            ? (() => {
+                if (!fromFlag || !toFlag) {
+                  throw new Error("Cần truyền đủ cả --from <YYYY-MM-DD> và --to <YYYY-MM-DD>.");
+                }
+                return validateScanWindow(fromFlag, toFlag);
+              })()
+            : !weekFlag || weekFlag === "current"
+              ? getVietnamWeekWindow()
+              : (() => {
+                  throw new Error(`Giá trị --week không hợp lệ: "${weekFlag}". Chỉ hỗ trợ "current".`);
+                })();
+
+        const bundle = await scanClubs(window);
+        const cfg = loadConfig({ runsDir, envFilePath });
+        let savedPath: string;
+        if (outFile) {
+          savedPath = path.resolve(outFile);
+          writeJsonAtomic(savedPath, bundle);
+        } else {
+          const archiveDir = path.resolve(outDirFlag ?? path.join(cfg.runsDir, "_club-news"));
+          savedPath = saveClubScanBundle(archiveDir, bundle);
+        }
+
+        if (jsonOutput) {
+          io.stdout(JSON.stringify({ savedPath, bundle }, null, 2));
+        } else {
+          io.stdout(`Đã quét tuần ${bundle.window.from} .. ${bundle.window.to} (${bundle.window.timezone})`);
+          for (const res of bundle.results) {
+            io.stdout(
+              `  - ${res.clubName} (${res.clubId}): status=${res.status}, posts=${res.posts.length}, errors=${res.errors.length}`,
+            );
+          }
+          io.stdout(`Đã lưu kết quả tại: ${savedPath}`);
+        }
         return 0;
       }
 
@@ -162,8 +229,9 @@ export async function executeCli(
         if (!angle) throw new Error('Thiếu --angle "Góc nhìn của creator"');
         const store = new RunStore(loadConfig({ runsDir, envFilePath }).runsDir);
         const existing = store.load(runId);
+        const hasClubPosts = Boolean(existing.clubPosts && existing.clubPosts.length > 0);
         const { workflow } = buildWorkflow(existing.mode, runsDir, {
-          requireSearch: true,
+          requireSearch: !hasClubPosts,
           envFilePath,
         });
         const snapshot = await workflow.answer(runId, angle);
@@ -265,9 +333,12 @@ export async function executeCli(
           existing.status === "WRITING_DRAFT" ||
           existing.status === "DRAFT_READY_FOR_VERIFICATION" ||
           existing.status === "VERIFYING";
+        const hasClubPosts = Boolean(existing.clubPosts && existing.clubPosts.length > 0);
         const { workflow } = buildWorkflow(existing.mode, runsDir, {
           requireModel: needsModel,
-          requireSearch: existing.status === "COLLECTING_SOURCES" || existing.status === "INITIALIZED",
+          requireSearch:
+            !hasClubPosts &&
+            (existing.status === "COLLECTING_SOURCES" || existing.status === "INITIALIZED"),
           envFilePath,
         });
         const snapshot = await workflow.resume(runId);

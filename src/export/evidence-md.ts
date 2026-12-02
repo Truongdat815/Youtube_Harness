@@ -50,7 +50,8 @@ export function renderEvidenceMarkdown(snapshot: RunSnapshot): string {
       if (seenOrigins.has(dedupKey)) continue;
       seenOrigins.add(dedupKey);
       const badge = s.visibility === "internal" ? " [internal]" : "";
-      sourceNames.push(`${s.authorOrOrg ?? s.title}${badge}`);
+      const urlNote = s.visibility === "public" && s.url ? ` (${s.url})` : "";
+      sourceNames.push(`${s.authorOrOrg ?? s.title}${badge}${urlNote}`);
     }
 
     const relatedWarnings = report.warnings.filter((w) => w.claimId === a.claimId);
@@ -68,8 +69,9 @@ export function renderEvidenceMarkdown(snapshot: RunSnapshot): string {
   for (const p of snapshot.passages) {
     const src = sourceMap.get(p.sourceId);
     const vis = src?.visibility ?? "public";
+    const urlNote = vis === "public" && src?.url ? ` (${src.url})` : "";
     lines.push(
-      `- **${p.passageId}** (\`${p.sourceId}\` · \`${vis}\` · origin=\`${src?.originId ?? "null"}\`) — ${collapseInline(src?.title ?? "")}: "${collapseInline(p.text)}"`,
+      `- **${p.passageId}** (\`${p.sourceId}\` · \`${vis}\` · origin=\`${src?.originId ?? "null"}\`) — ${collapseInline(src?.title ?? "")}${urlNote}: "${collapseInline(p.text)}"`,
     );
   }
 

@@ -13,6 +13,12 @@ import {
 import { TaskCheckpointStore } from "../adapters/task-checkpoint.ts";
 import { MockSearchAdapter, createSearchAdapter } from "../adapters/search.ts";
 import { DeepSeekBriefChatSession, sanitizeChatBriefPatch } from "../chat-brief.ts";
+import { ClubPostsSelectionArraySchema, type ClubPost } from "../club-news/contracts.ts";
+import {
+  getVietnamWeekWindow,
+  loadWeeklyClubNews,
+  validateScanWindow,
+} from "../club-news/scan.ts";
 import { assertLiveEnvReady, loadConfig, loadDotEnvFile } from "../config.ts";
 import {
   CreatorBriefSchema,
@@ -1067,17 +1073,21 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const mode = parseMode(body.mode ?? initialConv.mode);
           const allowMockSearchFallback = Boolean(body.allowMockSearchFallback);
           const runInBackground = body.background === true;
+          const clubPosts: ClubPost[] | undefined =
+            body.clubPosts !== undefined
+              ? ClubPostsSelectionArraySchema.parse(body.clubPosts)
+              : undefined;
           const brief = CreatorBriefSchema.parse(
             body.brief ?? initialConv.finalBrief ?? initialConv.draftBrief,
           );
 
           const { workflow, usedMockSearchFallback } = buildWorkflow(mode, {
-            requireSearch: true,
+            requireSearch: !clubPosts,
             allowMockSearchFallback,
           });
 
           const executeStartRun = async (onRunId?: (id: string) => void): Promise<WebConversation | null> => {
-            const snapshot = await workflow.start({ brief, mode });
+            const snapshot = await workflow.start({ brief, mode, clubPosts });
             onRunId?.(snapshot.runId);
             return convStore.withLock(() =>
               convStore.updateIfExists(convId, (c) => {
@@ -1140,6 +1150,27 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       }
 
       // =================================================================
+      // Club News Weekly Archive API
+      // =================================================================
+      if (method === "GET" && pathname === "/api/club-news") {
+        const fromParam = parsedUrl.searchParams.get("from");
+        const toParam = parsedUrl.searchParams.get("to");
+        const window =
+          fromParam !== null || toParam !== null
+            ? (() => {
+                if (!fromParam || !toParam) {
+                  throw new HttpError(400, "Cần truyền đủ cả tham số from và to (YYYY-MM-DD).");
+                }
+                return validateScanWindow(fromParam, toParam);
+              })()
+            : getVietnamWeekWindow();
+        const clubNewsDir = path.join(runsDir, "_club-news");
+        const feed = loadWeeklyClubNews(clubNewsDir, window);
+        sendJson(res, 200, feed);
+        return;
+      }
+
+      // =================================================================
       // Runs API (full backward compatibility + conversation sync)
       // =================================================================
       if (method === "GET" && pathname === "/api/runs") {
@@ -1150,12 +1181,16 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       if (method === "POST" && pathname === "/api/runs") {
         const body = await readJsonBody(req);
         const mode = parseMode(body.mode);
+        const clubPosts: ClubPost[] | undefined =
+          body.clubPosts !== undefined
+            ? ClubPostsSelectionArraySchema.parse(body.clubPosts)
+            : undefined;
         const brief = CreatorBriefSchema.parse(body.brief);
         const { workflow } = buildWorkflow(mode, {
-          requireSearch: true,
+          requireSearch: !clubPosts,
           allowMockSearchFallback: Boolean(body.allowMockSearchFallback),
         });
-        const snapshot = await workflow.start({ brief, mode });
+        const snapshot = await workflow.start({ brief, mode, clubPosts });
         sendJson(res, 201, {
           snapshot,
           historyText: formatRunVersionHistory(snapshot),
@@ -1255,8 +1290,9 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const body = await readJsonBody(req);
           const existing = store.load(runId);
           const angle = String(body.angle ?? "");
+          const hasClubPosts = Boolean(existing.clubPosts && existing.clubPosts.length > 0);
           const { workflow } = buildWorkflow(existing.mode, {
-            requireSearch: true,
+            requireSearch: !hasClubPosts,
             allowMockSearchFallback: Boolean(body.allowMockSearchFallback),
           });
           if (body.background === true) {
@@ -1525,10 +1561,12 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             existing.status === "WRITING_DRAFT" ||
             existing.status === "DRAFT_READY_FOR_VERIFICATION" ||
             existing.status === "VERIFYING";
+          const hasClubPosts = Boolean(existing.clubPosts && existing.clubPosts.length > 0);
           const { workflow } = buildWorkflow(existing.mode, {
             requireModel: needsModel,
             requireSearch:
-              existing.status === "COLLECTING_SOURCES" || existing.status === "INITIALIZED",
+              !hasClubPosts &&
+              (existing.status === "COLLECTING_SOURCES" || existing.status === "INITIALIZED"),
             allowMockSearchFallback: Boolean(body.allowMockSearchFallback),
           });
           if (body.background === true) {

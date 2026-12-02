@@ -399,3 +399,176 @@ test("Local Web Studio serves SVG favicon and executes background jobs via HTTP 
     server.close();
   }
 });
+
+test("Local Web Studio supports club-news selection via /api/runs, /api/conversations/:id/start-run, answer/resume without SEARCH_API_KEY, and /api/club-news archive", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-club-runs-"));
+  const outputBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-club-out-"));
+  const tempEnvPath = path.join(runsDir, ".env.club");
+  fs.writeFileSync(tempEnvPath, "MODEL_API_KEY=dummy-key\nSEARCH_API_KEY=\n", "utf8");
+
+  const { server, url } = await startHarnessWebServer({
+    port: 0,
+    runsDir,
+    outputBaseDir,
+    envFilePath: tempEnvPath,
+    baseDir: process.cwd(),
+  });
+
+  try {
+    // 1. UI HTML includes Bản tin CLB & Evidence source link column
+    const uiHtml = await (await fetch(`${url}/`)).text();
+    assert.ok(uiHtml.includes("Bản tin CLB"));
+    assert.ok(uiHtml.includes("modalClubNews"));
+    assert.ok(uiHtml.includes("Nguồn gốc"));
+
+    const clubBrief = {
+      topic: "Bản tin CLB tuần này",
+      audience: "Sinh viên FPTU",
+      targetMinutes: 3,
+      creatorAngle: "Điểm nhanh hoạt động kèm link gốc để đối chiếu",
+    };
+
+    const validPosts = [
+      {
+        clubId: "coc-sai-gon",
+        clubName: "Cóc Sài Gòn",
+        providerPostId: "p1",
+        url: "https://cocsaigon.club/project/workshop-1",
+        title: "Workshop Video Ngắn 2026",
+        text: "CLB Truyền thông Cóc Sài Gòn tổ chức Workshop vào ngày 05/12/2026 tại Hội trường A.",
+        sourceKind: "club_website" as const,
+        eventDate: "2026-12-05",
+        organizer: "CLB Truyền thông Cóc Sài Gòn",
+        retrievedAt: "2026-12-02T09:00:00+07:00",
+      },
+    ];
+
+    // 2. Reject invalid clubPosts (empty or missing caption) with 400 and create zero runs
+    const badRes = await fetch(`${url}/api/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "mock",
+        brief: clubBrief,
+        clubPosts: [{ ...validPosts[0], text: "" }],
+      }),
+    });
+    assert.equal(badRes.status, 400);
+    const listBefore = (await (await fetch(`${url}/api/runs`)).json()) as unknown[];
+    assert.equal(listBefore.length, 0);
+
+    // 3. Valid POST /api/runs with clubPosts creates run with exact selected URL
+    const goodRes = await fetch(`${url}/api/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "mock",
+        brief: clubBrief,
+        clubPosts: validPosts,
+      }),
+    });
+    assert.equal(goodRes.status, 201);
+    const goodData = (await goodRes.json()) as {
+      snapshot: { status: string; sources: Array<{ url?: string }> };
+    };
+    assert.equal(goodData.snapshot.status, "AWAITING_OUTLINE_APPROVAL");
+    assert.ok(
+      goodData.snapshot.sources.some((s) => s.url === "https://cocsaigon.club/project/workshop-1"),
+    );
+
+    // 4. POST /api/conversations/:id/start-run with background: true and missing angle -> answer reuses clubPosts
+    const convCreate = (await (
+      await fetch(`${url}/api/conversations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Bản tin CLB", mode: "mock" }),
+      })
+    ).json()) as { conversation: { id: string } };
+    const convId = convCreate.conversation.id;
+
+    const startConvRes = await fetch(`${url}/api/conversations/${convId}/start-run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "mock",
+        background: true,
+        brief: { ...clubBrief, creatorAngle: "" },
+        clubPosts: validPosts,
+      }),
+    });
+    assert.equal(startConvRes.status, 202);
+    const startJob = (await startConvRes.json()) as { job: { id: string } };
+    for (let i = 0; i < 40; i++) {
+      const j = (await (await fetch(`${url}/api/jobs/${startJob.job.id}`)).json()) as {
+        status: string;
+      };
+      if (j.status !== "running") {
+        assert.equal(j.status, "done");
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+
+    const convAfterStart = (await (await fetch(`${url}/api/conversations/${convId}`)).json()) as {
+      snapshot: { runId: string; status: string };
+    };
+    assert.equal(convAfterStart.snapshot.status, "AWAITING_BRIEF_ANGLE");
+
+    const ansRes = await fetch(`${url}/api/runs/${convAfterStart.snapshot.runId}/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ angle: "Tổng hợp nhanh tin nổi bật tuần này cho tân sinh viên" }),
+    });
+    assert.equal(ansRes.status, 200);
+    const ansData = (await ansRes.json()) as {
+      snapshot: { status: string; sources: Array<{ sourceId: string }> };
+    };
+    assert.equal(ansData.snapshot.status, "AWAITING_OUTLINE_APPROVAL");
+    assert.ok(ansData.snapshot.sources.some((s) => s.sourceId === "CLUB01"));
+
+    // Resume on AWAITING_OUTLINE_APPROVAL returns cleanly
+    const resRes = await fetch(`${url}/api/runs/${convAfterStart.snapshot.runId}/resume`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(resRes.status, 200);
+
+    // 5. GET /api/club-news validates dates and reads weekly archive
+    const badNewsRes = await fetch(`${url}/api/club-news?from=2026-12-10&to=2026-12-01`);
+    assert.equal(badNewsRes.status, 400);
+
+    const { saveClubScanBundle, validateScanWindow } = await import("../src/club-news/scan.ts");
+    const win = validateScanWindow("2026-11-30", "2026-12-06");
+    saveClubScanBundle(path.join(runsDir, "_club-news"), {
+      scannedAt: "2026-12-02T09:30:00.000Z",
+      window: win,
+      results: [
+        {
+          clubId: "coc-sai-gon",
+          clubName: "Cóc Sài Gòn",
+          sourceKind: "club_website" as const,
+          window: win,
+          scannedAt: "2026-12-02T09:30:00.000Z",
+          status: "complete",
+          posts: validPosts,
+          errors: [],
+        },
+      ],
+    });
+
+    const newsRes = await fetch(`${url}/api/club-news?from=2026-11-30&to=2026-12-06`);
+    assert.equal(newsRes.status, 200);
+    const newsData = (await newsRes.json()) as {
+      allSucceeded: boolean;
+      clubs: Array<{ clubId: string; status: string }>;
+      posts: Array<{ title: string }>;
+    };
+    assert.equal(newsData.allSucceeded, true);
+    assert.equal(newsData.clubs[0].clubId, "coc-sai-gon");
+    assert.equal(newsData.posts.length, 1);
+    assert.equal(newsData.posts[0].title, "Workshop Video Ngắn 2026");
+  } finally {
+    server.close();
+  }
+});

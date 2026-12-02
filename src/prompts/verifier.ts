@@ -45,25 +45,31 @@ export function buildSingleScopeVerifierPrompt(input: {
   passages: Passage[];
   previousErrors?: TechnicalError[];
 }): { system: string; user: string; promptVersion: string } {
-  const sourceVisibility = new Map(input.sources.map((s) => [s.sourceId, s.visibility]));
+  const sourceMap = new Map(input.sources.map((s) => [s.sourceId, s]));
   const focusText =
     input.scope === "meta"
       ? `${input.title ?? ""} ${input.description ?? ""}`
       : (input.scene?.narration ?? "");
+  const maxCount = input.scope === "meta" ? 10 : 6;
   const chosenPassages = selectTopPassagesForText(
     focusText,
     input.passages,
     input.scope === "scene" ? input.scene?.passageIds : [],
-    4,
+    maxCount,
   ).map((p) => ({
     ...p,
     text: p.text.length > 460 ? `${p.text.slice(0, 460)}...` : p.text,
   }));
   const wrapped = wrapUntrustedPassages(
-    chosenPassages.map((p) => ({
-      ...p,
-      visibility: sourceVisibility.get(p.sourceId) ?? "public",
-    })),
+    chosenPassages.map((p) => {
+      const src = sourceMap.get(p.sourceId);
+      return {
+        ...p,
+        visibility: src?.visibility ?? "public",
+        title: src?.title,
+        authorOrOrg: src?.authorOrOrg,
+      };
+    }),
   );
 
   const locationRule =
@@ -107,12 +113,17 @@ export function buildVerifierPrompt(input: {
   passages: Passage[];
   previousErrors?: TechnicalError[];
 }): { system: string; user: string; promptVersion: string } {
-  const sourceVisibility = new Map(input.sources.map((s) => [s.sourceId, s.visibility]));
+  const sourceMap = new Map(input.sources.map((s) => [s.sourceId, s]));
   const wrapped = wrapUntrustedPassages(
-    input.passages.map((p) => ({
-      ...p,
-      visibility: sourceVisibility.get(p.sourceId) ?? "public",
-    })),
+    input.passages.map((p) => {
+      const src = sourceMap.get(p.sourceId);
+      return {
+        ...p,
+        visibility: src?.visibility ?? "public",
+        title: src?.title,
+        authorOrOrg: src?.authorOrOrg,
+      };
+    }),
   );
 
   const system = [

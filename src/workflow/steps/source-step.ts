@@ -1,6 +1,11 @@
 import { collectSourcesForBrief } from "../../adapters/search.ts";
+import { buildClubSourceBundle } from "../../club-news/sources.ts";
 import type { RunSnapshot } from "../../contracts.ts";
-import { validateBriefInputFiles } from "../../ingestion.ts";
+import {
+  deduplicateSourcesAndOrigins,
+  ingestReferenceFiles,
+  validateBriefInputFiles,
+} from "../../ingestion.ts";
 import type { WorkflowDependencies } from "../types.ts";
 import { markNeedsRepair, transitionRunStatus } from "../guards.ts";
 
@@ -10,13 +15,28 @@ export async function runSourceCollectionStep(
 ): Promise<RunSnapshot> {
   let outcome;
   try {
-    // Re-validate local files before firing paid web searches
+    // Re-validate local files before collecting sources or firing paid web searches
     validateBriefInputFiles(snapshot.brief, deps.baseDir);
-    outcome = await collectSourcesForBrief({
-      brief: snapshot.brief,
-      searchAdapter: deps.search,
-      baseDir: deps.baseDir,
-    });
+    if (snapshot.clubPosts && snapshot.clubPosts.length > 0) {
+      const clubBundle = buildClubSourceBundle(snapshot.clubPosts);
+      const internal = ingestReferenceFiles(snapshot.brief.referenceFiles ?? [], deps.baseDir);
+      const combined = deduplicateSourcesAndOrigins(
+        [...clubBundle.sources, ...internal.sources],
+        [...clubBundle.passages, ...internal.passages],
+      );
+      outcome = {
+        sources: combined.sources,
+        passages: combined.passages,
+        searchStatus: "complete" as const,
+        searchLogs: [],
+      };
+    } else {
+      outcome = await collectSourcesForBrief({
+        brief: snapshot.brief,
+        searchAdapter: deps.search,
+        baseDir: deps.baseDir,
+      });
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return markNeedsRepair(

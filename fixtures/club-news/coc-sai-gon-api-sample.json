@@ -1,0 +1,65 @@
+{
+  "projects": [
+    {
+      "id": "new-category-1775726001626",
+      "title": "HAPPY BIRTHDAY",
+      "subtitle": "",
+      "year": "Chuyên mục",
+      "category": "event",
+      "ongoing": false,
+      "description": "Chuyên mục sinh nhật thành viên.",
+      "milestones": [],
+      "links": []
+    },
+    {
+      "id": "ended-despite-ongoing-flag",
+      "title": "TUYỂN CỘNG TÁC VIÊN 2026",
+      "subtitle": "Hành trình tuyển cộng tác viên 2026 của CLB Truyền thông Cóc Sài Gòn.",
+      "year": "2026",
+      "category": "event",
+      "ongoing": true,
+      "description": "CLB Truyền thông Cóc Sài Gòn mở đơn tuyển cộng tác viên từ 17/09/2026 đến 24/09/2026.",
+      "milestones": [
+        { "date": "2026-09-17", "label": "Bắt đầu" },
+        { "date": "2026-09-24", "label": "Kết thúc" }
+      ],
+      "links": [
+        { "url": "https://www.facebook.com/share/p/1G8LUcsfTm/", "label": "Bài viết" }
+      ]
+    },
+    {
+      "id": "coc-workshop-tuan-nay",
+      "title": "WORKSHOP SẢN XUẤT VIDEO NGẮN 2026",
+      "subtitle": "Chia sẻ thực chiến kỹ năng quay dựng cho sinh viên FPTU.",
+      "year": "2026",
+      "category": "talkshow",
+      "ongoing": true,
+      "description": "CLB Truyền thông Cóc Sài Gòn tổ chức Workshop Sản xuất Video Ngắn 2026 vào ngày 05/12/2026 tại Hội trường A.",
+      "milestones": [
+        { "date": "2026-12-05", "label": "Ngày diễn ra" },
+        { "date": "2026-12-04", "label": "Hạn đăng ký" }
+      ],
+      "links": [
+        { "url": "https://www.facebook.com/cocsaigonfptu/posts/workshop2026", "label": "Bài viết" }
+      ]
+    },
+    {
+      "id": "du-an-thieu-ngay",
+      "title": "CHIẾN DỊCH TRUYỀN THÔNG MÙA ĐÔNG",
+      "subtitle": "Hoạt động cộng đồng cuối năm của Cóc Sài Gòn.",
+      "year": "2026",
+      "category": "event",
+      "ongoing": false,
+      "description": "Chiến dịch truyền thông mùa đông đang cập nhật lịch trình chi tiết trên fanpage Cóc Sài Gòn.",
+      "milestones": [],
+      "links": []
+    },
+    {
+      "id": "broken-missing-title",
+      "title": "",
+      "year": "2026",
+      "ongoing": false,
+      "description": "Mục lỗi thiếu tiêu đề."
+    }
+  ]
+}

@@ -12,12 +12,17 @@ import { PROMPT_VERSIONS } from "../constants.ts";
 import { UNTRUSTED_SOURCE_GUARD, wrapUntrustedPassages } from "./guard.ts";
 
 function buildWrappedPassages(sources: Source[], passages: Passage[]): string {
-  const sourceVisibility = new Map(sources.map((s) => [s.sourceId, s.visibility]));
+  const sourceMap = new Map(sources.map((s) => [s.sourceId, s]));
   return wrapUntrustedPassages(
-    passages.map((p) => ({
-      ...p,
-      visibility: sourceVisibility.get(p.sourceId) ?? "public",
-    })),
+    passages.map((p) => {
+      const src = sourceMap.get(p.sourceId);
+      return {
+        ...p,
+        visibility: src?.visibility ?? "public",
+        title: src?.title,
+        authorOrOrg: src?.authorOrOrg,
+      };
+    }),
   );
 }
 
@@ -39,7 +44,7 @@ export function buildSingleSceneWriterPrompt(input: {
   const selectedPassages = (
     preferredPassages.length > 0 ? preferredPassages : input.passages
   )
-    .slice(0, 3)
+    .slice(0, 6)
     .map((p) => ({
       ...p,
       text: p.text.length > 420 ? `${p.text.slice(0, 420)}...` : p.text,
@@ -120,13 +125,7 @@ export function buildWriterPrompt(input: {
   previousDraft?: DraftBundle;
   technicalErrors?: TechnicalError[];
 }): { system: string; user: string; promptVersion: string } {
-  const sourceVisibility = new Map(input.sources.map((s) => [s.sourceId, s.visibility]));
-  const wrapped = wrapUntrustedPassages(
-    input.passages.map((p) => ({
-      ...p,
-      visibility: sourceVisibility.get(p.sourceId) ?? "public",
-    })),
-  );
+  const wrapped = buildWrappedPassages(input.sources, input.passages);
 
   const system = [
     "Bạn là biên kịch YouTube giáo dục tiếng Việt chuyên nghiệp (vai trò Writer).",

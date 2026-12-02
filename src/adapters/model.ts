@@ -144,9 +144,15 @@ export class MockModelAdapter implements ModelAdapter {
 
   private mockOutline(input: Record<string, unknown>): Outline {
     const brief = input.brief as CreatorBrief;
+    const sources = (input.sources as Source[]) ?? [];
     const passages = (input.passages as Passage[]) ?? [];
     const nextVersion = Number(input.nextVersion ?? 1);
     const revisionNote = input.revisionNote as string | undefined;
+
+    if (passages.some((p) => p.sourceId.startsWith("CLUB"))) {
+      return this.mockClubNewsOutline(brief, sources, passages, nextVersion, revisionNote);
+    }
+
     const p1 = passages[0]?.passageId ? [passages[0].passageId] : [];
     const p12 = passages.slice(0, 2).map((p) => p.passageId);
     const p4 = passages[3]?.passageId ? [passages[3].passageId] : p1;
@@ -208,9 +214,14 @@ export class MockModelAdapter implements ModelAdapter {
 
     const brief = input.brief as CreatorBrief;
     const outline = input.outline as Outline;
+    const sources = (input.sources as Source[]) ?? [];
     const passages = (input.passages as Passage[]) ?? [];
     const nextVersion = Number(input.nextVersion ?? 1);
     const revisionNote = (input.revisionNote as string | undefined) ?? "";
+
+    if (passages.some((p) => p.sourceId.startsWith("CLUB"))) {
+      return this.mockClubNewsWriter(brief, outline, sources, passages, nextVersion, revisionNote);
+    }
 
     const validP1 = passages[0]?.passageId;
     const validP2 = passages[1]?.passageId;
@@ -302,7 +313,13 @@ export class MockModelAdapter implements ModelAdapter {
   private mockVerifier(input: Record<string, unknown>): VerifierModelOutput {
     const brief = input.brief as CreatorBrief | undefined;
     const draft = input.draft as DraftBundle;
+    const sources = (input.sources as Source[]) ?? [];
     const passages = (input.passages as Passage[]) ?? [];
+
+    if (passages.some((p) => p.sourceId.startsWith("CLUB"))) {
+      return this.mockClubNewsVerifier(brief, draft, sources, passages);
+    }
+
     const claims: VerifierModelOutput["claims"] = [];
     const evidenceLinks: VerifierModelOutput["evidenceLinks"] = [];
 
@@ -428,6 +445,179 @@ export class MockModelAdapter implements ModelAdapter {
               passageId: p.passageId,
               verdict: "supports",
               rationale: "Đoạn nguồn xác nhận đường đi khí quyển dày hơn lúc hoàng hôn.",
+            });
+          }
+        }
+      }
+    }
+
+    return { claims, evidenceLinks };
+  }
+
+  private mockClubNewsOutline(
+    brief: CreatorBrief,
+    sources: Source[],
+    passages: Passage[],
+    nextVersion: number,
+    revisionNote?: string,
+  ): Outline {
+    const clubSources = sources.filter((s) => s.sourceId.startsWith("CLUB"));
+    const passagesBySource = new Map<string, Passage[]>();
+    for (const p of passages) {
+      const arr = passagesBySource.get(p.sourceId) ?? [];
+      arr.push(p);
+      passagesBySource.set(p.sourceId, arr);
+    }
+
+    const bodyGroups = clubSources.slice(0, 3);
+    const scenes: Outline["scenes"] = [
+      {
+        sceneId: "S01",
+        purpose: "Mở đầu bản tin tuần CLB và góc nhìn của người dẫn",
+        keyPoints: [
+          `Giới thiệu bản tin: ${brief.topic}`,
+          `Góc nhìn creator: ${brief.creatorAngle || "Tổng hợp nhanh, chính xác kèm link gốc"}`,
+        ],
+        seconds: 30,
+        passageIds: passages[0] ? [passages[0].passageId] : [],
+      },
+    ];
+
+    const bodySeconds = bodyGroups.length > 0 ? Math.round(120 / bodyGroups.length) : 120;
+    bodyGroups.forEach((src, idx) => {
+      const sPassages = passagesBySource.get(src.sourceId) ?? [];
+      scenes.push({
+        sceneId: `S0${idx + 2}`,
+        purpose: `Điểm tin: ${src.title} (${src.authorOrOrg ?? src.sourceId})`,
+        keyPoints: [
+          `Đơn vị tổ chức: ${src.authorOrOrg ?? src.title}`,
+          "Thời gian, hạn đăng ký và thông tin chính từ nguồn gốc",
+        ],
+        seconds: bodySeconds,
+        passageIds: sPassages.map((p) => p.passageId),
+      });
+    });
+
+    scenes.push({
+      sceneId: `S0${scenes.length + 1}`,
+      purpose: "Tổng kết tuần và nhắc khán giả xem link gốc ở phần mô tả",
+      keyPoints: [
+        "Nhắc kiểm tra hạn đăng ký trên kênh chính thức của CLB",
+        "Hẹn gặp lại trong bản tin tuần sau",
+      ],
+      seconds: 30,
+      passageIds: passages[0] ? [passages[0].passageId] : [],
+    });
+
+    return {
+      version: nextVersion,
+      estimatedMinutes: brief.targetMinutes || 3,
+      revisionNote,
+      scenes,
+    };
+  }
+
+  private mockClubNewsWriter(
+    brief: CreatorBrief,
+    outline: Outline,
+    sources: Source[],
+    passages: Passage[],
+    nextVersion: number,
+    revisionNote: string,
+  ): DraftBundle {
+    const sourceMap = new Map(sources.map((s) => [s.sourceId, s]));
+    const passageMap = new Map(passages.map((p) => [p.passageId, p]));
+
+    const scenes: DraftScene[] = outline.scenes.map((sc, idx) => {
+      if (idx === 0) {
+        return {
+          sceneId: sc.sceneId,
+          narration: `Chào các bạn, chào mừng đến với ${brief.topic}. ${brief.creatorAngle || "Hôm nay chúng ta cùng điểm qua các hoạt động nổi bật tuần này của CLB."} Tất cả thông tin đều có link gốc để các bạn tự đối chiếu.`,
+          visualCue: "Host campus desk intro with weekly club bulletin board overlay",
+          seconds: sc.seconds,
+          passageIds: sc.passageIds.slice(0, 1),
+        };
+      }
+      if (idx === outline.scenes.length - 1) {
+        return {
+          sceneId: sc.sceneId,
+          narration: "Đó là những tin tức đáng chú ý tuần này. Các bạn nhớ xem link bài viết gốc ở phần mô tả để không lỡ hạn đăng ký nhé!",
+          visualCue: "End-screen summary card pointing to description links",
+          seconds: sc.seconds,
+          passageIds: sc.passageIds.slice(0, 1),
+        };
+      }
+      const refPassages = sc.passageIds
+        .map((pid) => passageMap.get(pid))
+        .filter((p): p is Passage => Boolean(p));
+      const primary = refPassages[0] ?? passages[0];
+      const src = primary ? sourceMap.get(primary.sourceId) : undefined;
+      const org = src?.authorOrOrg ?? src?.title ?? "CLB";
+      const snippet = primary ? primary.text.slice(0, 220).trim() : sc.purpose;
+      return {
+        sceneId: sc.sceneId,
+        narration: `Tiếp theo là thông tin từ ${org} về ${src?.title ?? "hoạt động mới"}. Theo thông báo gốc: "${snippet}".`,
+        visualCue: `Clean campus news card highlighting ${src?.title ?? sc.sceneId} by ${org}`,
+        seconds: sc.seconds,
+        passageIds: refPassages.map((p) => p.passageId),
+      };
+    });
+
+    return {
+      version: nextVersion,
+      outlineVersion: outline.version,
+      title: `${brief.topic} | Điểm tin hoạt động CLB`,
+      description: `Tổng hợp hoạt động nổi bật tuần này từ ${sources
+        .filter((s) => s.visibility === "public")
+        .map((s) => s.authorOrOrg ?? s.title)
+        .slice(0, 3)
+        .join(", ")}.`,
+      scenes,
+      revisionNote: revisionNote || undefined,
+    };
+  }
+
+  private mockClubNewsVerifier(
+    brief: CreatorBrief | undefined,
+    draft: DraftBundle,
+    _sources: Source[],
+    passages: Passage[],
+  ): VerifierModelOutput {
+    const claims: VerifierModelOutput["claims"] = [];
+    const evidenceLinks: VerifierModelOutput["evidenceLinks"] = [];
+    const passageMap = new Map(passages.map((p) => [p.passageId, p]));
+    let claimIdx = 1;
+
+    for (const scene of draft.scenes) {
+      if (scene.sceneId === "S01" && brief?.creatorAngle?.trim() && scene.narration.includes(brief.creatorAngle.trim())) {
+        claims.push({
+          claimId: `C${String(claimIdx++).padStart(2, "0")}`,
+          location: `scenes.${scene.sceneId}.narration`,
+          text: brief.creatorAngle.trim(),
+          kind: "creator_view",
+          briefAttribution: "CreatorBrief.creatorAngle",
+        });
+        continue;
+      }
+
+      const quotedMatch = scene.narration.match(/Theo thông báo gốc:\s*"([^"]+)"/);
+      if (quotedMatch && quotedMatch[1]) {
+        const quoted = quotedMatch[1];
+        const cid = `C${String(claimIdx++).padStart(2, "0")}`;
+        claims.push({
+          claimId: cid,
+          location: `scenes.${scene.sceneId}.narration`,
+          text: quoted,
+          kind: "fact",
+        });
+        for (const pid of scene.passageIds) {
+          const p = passageMap.get(pid);
+          if (p && p.text.includes(quoted)) {
+            evidenceLinks.push({
+              claimId: cid,
+              passageId: p.passageId,
+              verdict: "supports",
+              rationale: "Trích nguyên văn từ thông báo gốc của CLB.",
             });
           }
         }

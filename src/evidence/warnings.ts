@@ -94,10 +94,10 @@ export function findUncoveredNumericWarnings(
     })),
   ];
 
-  // Match factual statistics, years, ratios, temperatures, and measurements
+  // Match factual statistics, years, Vietnamese dates/deadlines, ratios, temperatures, and measurements
   // (intentionally ignores casual "30 giây" recap phrasing).
   const numericRegex =
-    /(?:\bnăm\s+(?:1[0-9]{3}|20[0-9]{2})|\b\d+(?:[.,]\d+)*(?:\s*%|\s*°[CFK]|\s*(?:km\/s|m\/s|nm|mm|cm|km|mg|kg|lít|ml|độ|triệu|tỷ|tỉ|nghìn|ngàn|năm|lần|hz|khz|mhz|ghz|usd|vnd|đồng))|\b\d+\s*:\s*\d+)(?=\s|$|[.,!?;:)"'\u201d/–—-])/gi;
+    /(?:\bnăm\s+(?:1[0-9]{3}|20[0-9]{2})|\bngày\s+\d{1,2}(?:\s+tháng\s+\d{1,2}(?:\s+năm\s+\d{4})?)?|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\b\d+(?:[.,]\d+)*(?:\s*%|\s*°[CFK]|\s*(?:km\/s|m\/s|nm|mm|cm|km|mg|kg|lít|ml|độ|triệu|tỷ|tỉ|nghìn|ngàn|năm|lần|hz|khz|mhz|ghz|usd|vnd|đồng))|\b\d+\s*:\s*\d+)(?=\s|$|[.,!?;:)"'\u201d/–—-])/gi;
 
   for (const target of targets) {
     const sentences = target.text

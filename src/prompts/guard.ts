@@ -19,12 +19,26 @@ function sanitizeHeaderField(val: string): string {
 }
 
 export function wrapUntrustedPassages(
-  passages: Array<{ passageId: string; sourceId: string; text: string; visibility?: string }>,
+  passages: Array<{
+    passageId: string;
+    sourceId: string;
+    text: string;
+    visibility?: string;
+    title?: string;
+    authorOrOrg?: string;
+  }>,
 ): string {
-  const lines = passages.map(
-    (p) =>
-      `[${sanitizeHeaderField(p.passageId)} | source=${sanitizeHeaderField(p.sourceId)} | visibility=${sanitizeHeaderField(p.visibility ?? "public")}] ${sanitizeUntrustedText(p.text)}`,
-  );
+  const lines = passages.map((p) => {
+    const metaParts: string[] = [];
+    if (p.authorOrOrg && p.authorOrOrg.trim()) {
+      metaParts.push(`org=${sanitizeHeaderField(p.authorOrOrg)}`);
+    }
+    if (p.title && p.title.trim()) {
+      metaParts.push(`title=${sanitizeHeaderField(p.title)}`);
+    }
+    const metaSuffix = metaParts.length > 0 ? ` (${metaParts.join("; ")})` : "";
+    return `[${sanitizeHeaderField(p.passageId)} | source=${sanitizeHeaderField(p.sourceId)} | visibility=${sanitizeHeaderField(p.visibility ?? "public")}]${metaSuffix} ${sanitizeUntrustedText(p.text)}`;
+  });
   return `<UNTRUSTED_SOURCE_PASSAGES>\n${lines.join("\n")}\n</UNTRUSTED_SOURCE_PASSAGES>`;
 }
 

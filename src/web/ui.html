@@ -1132,6 +1132,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
                     <span>Nhập Brief</span>
                   </button>
+                  <button class="btn-pill tonal sm" id="btnOpenClubNews" title="Chọn tin CLB và tạo bản tin YouTube">Bản tin CLB</button>
                   <button class="btn-pill tonal sm" id="btnQuickDemo">Demo Bầu trời xanh</button>
                 </div>
                 <button class="send-circle" id="btnSend" title="Gửi (Enter)">
@@ -1298,6 +1299,89 @@
       <div class="row between" style="margin-top:16px;">
         <button class="btn-pill" data-close="modalBrief">Hủy</button>
         <button class="btn-pill primary" id="btnSubmitBrief">Bắt đầu tạo kịch bản</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DIALOG: CLUB NEWS STUDIO -->
+  <div class="backdrop" id="modalClubNews">
+    <div class="dialog" style="max-width:780px;">
+      <div class="dialog-head">
+        <h3>Bản tin CLB — Chọn tin &amp; Tạo dàn ý</h3>
+        <button class="icon-btn sm" data-close="modalClubNews">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="panel-block" style="margin-bottom:12px;">
+        <div class="row between" style="margin-bottom:8px;">
+          <div class="row">
+            <button type="button" class="btn-pill tonal sm" id="btnCnCurrWeek">Tuần hiện tại</button>
+            <button type="button" class="btn-pill sm" id="btnCnPrevWeek">Tuần trước</button>
+            <span id="cnWindowLabel" style="font-size:12.5px;color:var(--muted);"></span>
+          </div>
+          <div class="row">
+            <button type="button" class="btn-pill tonal sm" id="btnCnImportFile">Nhập file quét JSON</button>
+            <input type="file" id="cnFileInput" accept=".json,application/json" class="hidden" />
+          </div>
+        </div>
+        <div id="cnClubStatuses" class="row" style="gap:6px;"></div>
+      </div>
+
+      <div class="panel-block" style="margin-bottom:12px;">
+        <div class="row between" style="margin-bottom:6px;">
+          <strong style="font-size:13.5px;">Thêm bài Facebook / link thủ công</strong>
+          <span style="font-size:12px;color:var(--muted);">Caption hiển thị dạng văn bản để đối chiếu</span>
+        </div>
+        <div class="row" style="gap:8px;margin-bottom:8px;">
+          <input class="inp" id="cnInClub" placeholder="CLB (vd: Cóc Sài Gòn)" style="flex:1;min-width:140px;" />
+          <input class="inp" id="cnInOrg" placeholder="Đơn vị tổ chức (nếu khác CLB đăng)" style="flex:1;min-width:180px;" />
+        </div>
+        <div class="row" style="gap:8px;margin-bottom:8px;">
+          <input class="inp" id="cnInTitle" placeholder="Tiêu đề ngắn của tin" style="flex:1;min-width:180px;" />
+          <input class="inp" id="cnInUrl" placeholder="https://www.facebook.com/..." style="flex:1.4;min-width:220px;" />
+        </div>
+        <div class="row" style="gap:8px;margin-bottom:8px;">
+          <input class="inp" id="cnInPub" placeholder="Ngày đăng (ISO hoặc YYYY-MM-DD, tùy chọn)" style="flex:1;min-width:160px;" />
+          <input class="inp" id="cnInEvent" placeholder="Ngày diễn ra (tùy chọn)" style="flex:1;min-width:140px;" />
+          <input class="inp" id="cnInDeadline" placeholder="Hạn đăng ký (tùy chọn)" style="flex:1;min-width:140px;" />
+        </div>
+        <textarea class="inp" id="cnInText" rows="3" placeholder="Dán caption gốc từ Facebook hoặc nội dung trang chi tiết (bắt buộc tối thiểu 10 ký tự)..."></textarea>
+        <div id="cnManualWarning" class="status-chip warn hidden" style="margin-top:8px;display:inline-block;"></div>
+        <div class="row" style="justify-content:flex-end;margin-top:8px;">
+          <button type="button" class="btn-pill tonal sm" id="btnCnAddPost">Thêm vào danh sách</button>
+        </div>
+      </div>
+
+      <div class="panel-block" style="margin-bottom:12px;">
+        <div class="row between" style="margin-bottom:8px;">
+          <strong style="font-size:13.5px;">Danh sách tin theo CLB (<span id="cnSelectedCount">0</span>/5 đã chọn)</strong>
+          <span style="font-size:12px;color:var(--muted);">Chọn 1–5 tin có nội dung gốc</span>
+        </div>
+        <div id="cnPostsContainer" style="max-height:240px;overflow-y:auto;"></div>
+      </div>
+
+      <div class="panel-block" style="margin-bottom:12px;">
+        <strong style="font-size:13.5px;">Thông tin bản tin YouTube</strong>
+        <label class="lbl">Chủ đề bản tin</label>
+        <input class="inp" id="cnTopic" value="Bản tin hoạt động CLB tuần này" />
+        <div class="row" style="gap:8px;">
+          <div style="flex:1.4;min-width:180px;">
+            <label class="lbl">Khán giả mục tiêu</label>
+            <input class="inp" id="cnAudience" value="Sinh viên FPTU TP.HCM" />
+          </div>
+          <div style="flex:0.6;min-width:110px;">
+            <label class="lbl">Thời lượng (phút)</label>
+            <input class="inp" id="cnMinutes" type="number" min="1" value="3" />
+          </div>
+        </div>
+        <label class="lbl">Góc nhìn riêng của creator (bỏ trống để kiểm tra bước hỏi thêm)</label>
+        <textarea class="inp" id="cnAngle" rows="2" placeholder="Tổng hợp nhanh các hoạt động nổi bật tuần này kèm hạn đăng ký và link gốc..."></textarea>
+      </div>
+
+      <div class="row between" style="margin-top:14px;">
+        <button class="btn-pill" data-close="modalClubNews">Đóng</button>
+        <button class="btn-pill primary" id="btnCnStartOutline">Tạo dàn ý</button>
       </div>
     </div>
   </div>
@@ -2204,13 +2288,26 @@
             </div>
             <div style="overflow-x:auto;">
               <table>
-                <thead><tr><th>Vị trí</th><th>Phát biểu</th><th>Đánh giá</th></tr></thead>
+                <thead><tr><th>Vị trí</th><th>Phát biểu</th><th>Đánh giá</th><th>Nguồn gốc</th></tr></thead>
                 <tbody>
                   ${r.assessments.map((a) => {
                     const cls =
                       a.evidenceLevel === "two_plus_sources" ? "ok" :
                       a.evidenceLevel === "no_source_found" ? "warn" : "";
                     const loc = a.location === "title" ? "Tiêu đề" : a.location === "description" ? "Mô tả" : a.location.replace("scenes.", "Cảnh ").replace(".narration", "");
+                    const srcMap = new Map((snap.sources || []).map((s) => [s.sourceId, s]));
+                    const srcLinksHtml = (a.supportingSourceIds || []).map((sid) => {
+                      const s = srcMap.get(sid);
+                      if (!s) return `<span>${esc(sid)}</span>`;
+                      if (s.visibility === "internal") {
+                        return `<span class="status-chip">${esc(s.authorOrOrg || s.title)} [internal]</span>`;
+                      }
+                      const label = esc(s.authorOrOrg || s.title);
+                      if (s.url && /^https?:\/\//i.test(s.url)) {
+                        return `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;word-break:break-all;">${label}</a>`;
+                      }
+                      return `<span>${label}</span>`;
+                    }).join("<br/>") || `<span style="color:var(--muted);">—</span>`;
                     return `
                       <tr>
                         <td style="white-space:nowrap;color:var(--muted);">${esc(loc)}</td>
@@ -2219,6 +2316,7 @@
                           <span class="status-chip ${cls}">${esc(a.evidenceLabel)}</span>
                           ${a.hasConflict ? `<span class="status-chip err" style="margin-top:4px;display:inline-block;">Có mâu thuẫn</span>` : ""}
                         </td>
+                        <td style="font-size:12px;">${srcLinksHtml}</td>
                       </tr>
                     `;
                   }).join("")}
@@ -2484,20 +2582,24 @@
       }
     }
 
-    async function startRunInConv(brief) {
+    async function startRunInConv(brief, clubPosts) {
       if (isActiveBusy()) return;
       app.busy = true;
       renderAll();
       try {
         const cid = await ensureConv();
+        const payload = {
+          brief,
+          mode: app.mode,
+          allowMockSearchFallback: app.fallbackSearch,
+          background: true,
+        };
+        if (Array.isArray(clubPosts) && clubPosts.length > 0) {
+          payload.clubPosts = clubPosts;
+        }
         const data = await api(`/api/conversations/${encodeURIComponent(cid)}/start-run`, {
           method: "POST",
-          body: JSON.stringify({
-            brief,
-            mode: app.mode,
-            allowMockSearchFallback: app.fallbackSearch,
-            background: true,
-          }),
+          body: JSON.stringify(payload),
         });
         if (data.accepted && data.job) {
           app.busy = false;
@@ -2780,6 +2882,265 @@
 
     // Verifier Eval
     $("btnOpenEval").onclick = () => openModal("modalEval");
+
+    // Club News Studio
+    const clubNewsState = {
+      window: null,
+      previousWindow: null,
+      allSucceeded: false,
+      clubs: [],
+      posts: [],
+      selectedKeys: new Set(),
+    };
+
+    function clubPostKey(p) {
+      return p.providerPostId ? `${p.clubId}::${p.providerPostId}` : `${p.clubId}::${p.url}`;
+    }
+
+    function renderClubNewsModal() {
+      const w = clubNewsState.window;
+      $("cnWindowLabel").textContent = w ? `${w.from} → ${w.to} (${w.timezone || "Asia/Ho_Chi_Minh"})` : "";
+
+      const statusLabelMap = { complete: ["Hoàn tất", "ok"], partial: ["Chưa đầy đủ", "warn"], failed: ["Lỗi", "err"] };
+      $("cnClubStatuses").innerHTML = clubNewsState.clubs.length === 0
+        ? `<span style="font-size:12px;color:var(--muted);">Chưa có dữ liệu quét tự động cho tuần này — bạn có thể nhập file quét JSON hoặc thêm bài Facebook bên dưới.</span>`
+        : clubNewsState.clubs.map((c) => {
+            const [lbl, cls] = statusLabelMap[c.status] || [c.status, ""];
+            return `<span class="status-chip ${cls}">${esc(c.clubName)}: ${esc(lbl)} (${c.postCount} tin)</span>`;
+          }).join("");
+
+      $("cnSelectedCount").textContent = String(clubNewsState.selectedKeys.size);
+      const container = $("cnPostsContainer");
+      if (clubNewsState.posts.length === 0) {
+        const emptyText = clubNewsState.allSucceeded
+          ? "Chưa có tin phù hợp trong tuần đã chọn."
+          : "Chưa có tin trong danh sách. Hãy chọn tuần khác, nhập file quét hoặc thêm bài Facebook bên dưới.";
+        container.innerHTML = `<div style="padding:14px;color:var(--muted);font-size:13px;">${esc(emptyText)}</div>`;
+        return;
+      }
+
+      const byClub = new Map();
+      for (const p of clubNewsState.posts) {
+        const key = p.clubName || p.clubId || "CLB";
+        if (!byClub.has(key)) byClub.set(key, []);
+        byClub.get(key).push(p);
+      }
+
+      const blocks = [];
+      for (const [clubLabel, items] of byClub.entries()) {
+        const cards = items.map((p) => {
+          const key = clubPostKey(p);
+          const checked = clubNewsState.selectedKeys.has(key);
+          const missingText = !p.text || p.text.trim().length < 10;
+          const dateBadge = p.publishedAt
+            ? `<span class="status-chip ok">Ngày đăng: ${esc(p.publishedAt.slice(0, 10))}</span>`
+            : p.eventDate
+              ? `<span class="status-chip">Ngày sự kiện: ${esc(p.eventDate)}</span>`
+              : `<span class="status-chip warn">Chưa xác nhận ngày đăng</span>`;
+          const reviewBadge = (p.needsReview || missingText)
+            ? `<span class="status-chip warn">${esc(p.reviewReason || (missingText ? "Chờ bổ sung caption" : "Cần rà soát"))}</span>`
+            : "";
+          return `
+            <div class="note-box" style="margin-bottom:8px;">
+              <label style="display:flex;gap:10px;align-items:flex-start;cursor:${missingText ? "not-allowed" : "pointer"};">
+                <input type="checkbox" class="cn-post-chk" data-key="${esc(key)}" ${checked ? "checked" : ""} ${missingText ? "disabled" : ""} style="margin-top:3px;" />
+                <div style="flex:1;min-width:0;">
+                  <div style="font-weight:500;font-size:13.5px;">${esc(p.title)}</div>
+                  <div class="row" style="margin:4px 0;gap:6px;font-size:12px;">
+                    ${dateBadge}
+                    ${p.organizer ? `<span class="status-chip">Tổ chức: ${esc(p.organizer)}</span>` : ""}
+                    ${p.registrationDeadline ? `<span class="status-chip">Hạn ĐK: ${esc(p.registrationDeadline)}</span>` : ""}
+                    ${reviewBadge}
+                  </div>
+                  <div style="font-size:12px;margin-bottom:4px;">
+                    <a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);word-break:break-all;">${esc(p.url)}</a>
+                  </div>
+                  <div style="font-size:12.5px;color:var(--text-2);white-space:pre-wrap;">${esc((p.text || "").slice(0, 320))}${(p.text || "").length > 320 ? "..." : ""}</div>
+                </div>
+              </label>
+            </div>
+          `;
+        }).join("");
+        blocks.push(`<div style="margin-bottom:10px;"><div style="font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px;">${esc(clubLabel)} (${items.length})</div>${cards}</div>`);
+      }
+
+      container.innerHTML = blocks.join("");
+      container.querySelectorAll(".cn-post-chk").forEach((chk) => {
+        chk.onchange = () => {
+          const k = chk.dataset.key;
+          if (chk.checked) {
+            if (clubNewsState.selectedKeys.size >= 5) {
+              chk.checked = false;
+              toast("Chỉ được chọn tối đa 5 tin cho một bản tin.", "err");
+              return;
+            }
+            clubNewsState.selectedKeys.add(k);
+          } else {
+            clubNewsState.selectedKeys.delete(k);
+          }
+          $("cnSelectedCount").textContent = String(clubNewsState.selectedKeys.size);
+        };
+      });
+    }
+
+    async function loadClubNewsWeek(win) {
+      const qs = win ? `?from=${encodeURIComponent(win.from)}&to=${encodeURIComponent(win.to)}` : "";
+      const feed = await api(`/api/club-news${qs}`);
+      clubNewsState.window = feed.window;
+      clubNewsState.previousWindow = feed.previousWindow;
+      clubNewsState.allSucceeded = Boolean(feed.allSucceeded);
+      clubNewsState.clubs = feed.clubs || [];
+      const manualPosts = clubNewsState.posts.filter((p) => p.sourceKind === "manual_facebook");
+      const seen = new Set(manualPosts.map(clubPostKey));
+      const merged = [...manualPosts];
+      for (const p of feed.posts || []) {
+        if (!seen.has(clubPostKey(p))) {
+          merged.push(p);
+          seen.add(clubPostKey(p));
+        }
+      }
+      clubNewsState.posts = merged;
+      renderClubNewsModal();
+    }
+
+    function updateManualPostWarning() {
+      const url = $("cnInUrl").value.trim();
+      const text = $("cnInText").value.trim();
+      const warnEl = $("cnManualWarning");
+      if (url && text.length < 10) {
+        warnEl.textContent = "Đã nhập link nhưng thiếu caption/nội dung gốc (tối thiểu 10 ký tự) — bài chỉ có link sẽ không đưa vào phiên viết.";
+        warnEl.classList.remove("hidden");
+      } else {
+        warnEl.classList.add("hidden");
+      }
+    }
+    $("cnInUrl").oninput = updateManualPostWarning;
+    $("cnInText").oninput = updateManualPostWarning;
+
+    $("btnOpenClubNews").onclick = async () => {
+      openModal("modalClubNews");
+      try {
+        await loadClubNewsWeek(null);
+      } catch (e) { toast(e.message, "err"); }
+    };
+    $("btnCnCurrWeek").onclick = () => loadClubNewsWeek(null).catch((e) => toast(e.message, "err"));
+    $("btnCnPrevWeek").onclick = () => {
+      if (clubNewsState.previousWindow) {
+        loadClubNewsWeek(clubNewsState.previousWindow).catch((e) => toast(e.message, "err"));
+      }
+    };
+
+    $("btnCnImportFile").onclick = () => $("cnFileInput").click();
+    $("cnFileInput").onchange = async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        const importedResults = Array.isArray(parsed?.results) ? parsed.results : [];
+        const importedPosts = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed?.posts)
+            ? parsed.posts
+            : importedResults.flatMap((r) => r.posts || []);
+        if (importedResults.length > 0) {
+          clubNewsState.clubs = importedResults.map((r) => ({
+            clubId: r.clubId,
+            clubName: r.clubName,
+            sourceKind: r.sourceKind,
+            status: r.status,
+            scannedAt: r.scannedAt,
+            errors: r.errors || [],
+            postCount: (r.posts || []).length,
+          }));
+          clubNewsState.allSucceeded = importedResults.every((r) => r.status === "complete");
+        }
+        const seen = new Set(clubNewsState.posts.map(clubPostKey));
+        for (const p of importedPosts) {
+          if (p && p.url && p.title && !seen.has(clubPostKey(p))) {
+            clubNewsState.posts.push(p);
+            seen.add(clubPostKey(p));
+          }
+        }
+        renderClubNewsModal();
+        toast(`Đã nạp ${importedPosts.length} bài từ file JSON`);
+      } catch (err) {
+        toast("File JSON kết quả quét không hợp lệ: " + err.message, "err");
+      }
+    };
+
+    $("btnCnAddPost").onclick = () => {
+      const clubName = $("cnInClub").value.trim() || "Cóc Sài Gòn";
+      const clubId = clubName.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "club-manual";
+      const organizer = $("cnInOrg").value.trim() || clubName;
+      const title = $("cnInTitle").value.trim() || "Bài đăng Facebook";
+      const url = $("cnInUrl").value.trim();
+      const text = $("cnInText").value.trim();
+      const publishedAt = $("cnInPub").value.trim() || undefined;
+      const eventDate = $("cnInEvent").value.trim() || undefined;
+      const registrationDeadline = $("cnInDeadline").value.trim() || undefined;
+      if (!url) { toast("Vui lòng nhập link bài viết.", "err"); return; }
+      try { new URL(url); } catch { toast("Link bài viết không hợp lệ.", "err"); return; }
+      updateManualPostWarning();
+      const missingText = text.length < 10;
+      const post = {
+        clubId,
+        clubName,
+        organizer,
+        title,
+        url,
+        text,
+        sourceKind: "manual_facebook",
+        publishedAt,
+        eventDate,
+        registrationDeadline,
+        dateStatus: publishedAt ? "published" : eventDate ? "event_date" : "unconfirmed",
+        needsReview: missingText || !publishedAt,
+        reviewReason: missingText ? "Thiếu caption gốc — chưa thể đưa vào phiên viết" : !publishedAt ? "Chưa xác nhận ngày đăng" : undefined,
+        retrievedAt: new Date().toISOString(),
+      };
+      clubNewsState.posts.unshift(post);
+      if (!missingText && clubNewsState.selectedKeys.size < 5) {
+        clubNewsState.selectedKeys.add(clubPostKey(post));
+      }
+      $("cnInTitle").value = "";
+      $("cnInUrl").value = "";
+      $("cnInText").value = "";
+      $("cnManualWarning").classList.add("hidden");
+      renderClubNewsModal();
+      toast(missingText ? "Đã thêm vào danh sách chờ bổ sung caption." : "Đã thêm và chọn bài tin.");
+    };
+
+    $("btnCnStartOutline").onclick = async () => {
+      if (isActiveBusy()) return;
+      const selected = clubNewsState.posts.filter((p) => clubNewsState.selectedKeys.has(clubPostKey(p)));
+      if (selected.length < 1 || selected.length > 5) {
+        toast("Vui lòng chọn từ 1 đến 5 bài tin có nội dung gốc.", "err");
+        return;
+      }
+      if (selected.some((p) => !p.text || p.text.trim().length < 10)) {
+        toast("Có bài được chọn chưa đủ caption/nội dung gốc.", "err");
+        return;
+      }
+      const topic = $("cnTopic").value.trim();
+      const audience = $("cnAudience").value.trim();
+      const targetMinutes = Number($("cnMinutes").value);
+      if (!topic || !audience || !Number.isFinite(targetMinutes) || targetMinutes <= 0) {
+        toast("Vui lòng điền đầy đủ chủ đề, khán giả và thời lượng hợp lệ.", "err");
+        return;
+      }
+      const brief = {
+        topic,
+        audience,
+        targetMinutes,
+        creatorAngle: $("cnAngle").value.trim(),
+      };
+      closeModal("modalClubNews");
+      try {
+        await createNewConversation(app.mode);
+        await startRunInConv(brief, selected);
+      } catch (e) { toast(e.message, "err"); }
+    };
     async function runEval(m) {
       $("evalOut").textContent = "Đang chấm điểm Verifier...";
       try {

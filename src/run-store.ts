@@ -8,6 +8,7 @@ import {
   type RunSnapshot,
   type RunStatus,
 } from "./contracts.ts";
+import type { ClubPost } from "./club-news/contracts.ts";
 import { WORKFLOW_LIMITS } from "./constants.ts";
 import { ensureDir, readJsonFile, writeJsonAtomic } from "./utils/fs.ts";
 import { generateRunId } from "./utils/ids.ts";
@@ -49,6 +50,7 @@ export class RunStore {
     mode: RunMode;
     runId?: string;
     maxModelCalls?: number;
+    clubPosts?: ClubPost[];
   }): RunSnapshot {
     const now = new Date().toISOString();
     const runId = options.runId ? assertSafeRunId(options.runId) : generateRunId();
@@ -62,6 +64,9 @@ export class RunStore {
       createdAt: now,
       updatedAt: now,
       brief: options.brief,
+      ...(options.clubPosts && options.clubPosts.length > 0
+        ? { clubPosts: options.clubPosts }
+        : {}),
       sources: [],
       passages: [],
       searchStatus: "complete",

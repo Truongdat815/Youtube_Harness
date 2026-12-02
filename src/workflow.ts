@@ -14,6 +14,8 @@ import {
   validateBriefInputFiles,
   validateSourcesBundle,
 } from "./ingestion.ts";
+import { buildClubSourceBundle } from "./club-news/sources.ts";
+import type { ClubPost } from "./club-news/contracts.ts";
 import { exportApprovedRun, type ExportResult } from "./export.ts";
 import type { WorkflowDependencies } from "./workflow/types.ts";
 import {
@@ -39,15 +41,20 @@ export class ScriptHarnessWorkflow {
     brief: CreatorBrief;
     mode: RunMode;
     runId?: string;
+    clubPosts?: ClubPost[];
   }): Promise<RunSnapshot> {
     const validatedBrief = CreatorBriefSchema.parse(input.brief);
-    // Validate referenceFiles & previousScripts BEFORE creating any run snapshot (prevents orphan runs & VERIFYING deadlocks)
+    // Validate referenceFiles, previousScripts & optional clubPosts BEFORE creating any run snapshot
     validateBriefInputFiles(validatedBrief, this.deps.baseDir);
+    if (input.clubPosts !== undefined) {
+      buildClubSourceBundle(input.clubPosts);
+    }
     let snapshot = this.deps.store.createRun({
       brief: validatedBrief,
       mode: input.mode,
       runId: input.runId,
       maxModelCalls: this.deps.maxModelCallsPerCycle,
+      clubPosts: input.clubPosts,
     });
 
     snapshot = await runBriefCheckStep(this.deps, snapshot);

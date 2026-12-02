@@ -10,13 +10,18 @@ export function buildOutlinePrompt(input: {
   revisionNote?: string;
   previousErrors?: string[];
 }): { system: string; user: string; promptVersion: string } {
-  const sourceVisibility = new Map(input.sources.map((s) => [s.sourceId, s.visibility]));
+  const sourceMap = new Map(input.sources.map((s) => [s.sourceId, s]));
   const wrapped = wrapUntrustedPassages(
-    input.passages.slice(0, 10).map((p) => ({
-      ...p,
-      text: p.text.length > 360 ? `${p.text.slice(0, 360)}...` : p.text,
-      visibility: sourceVisibility.get(p.sourceId) ?? "public",
-    })),
+    input.passages.slice(0, 10).map((p) => {
+      const src = sourceMap.get(p.sourceId);
+      return {
+        ...p,
+        text: p.text.length > 360 ? `${p.text.slice(0, 360)}...` : p.text,
+        visibility: src?.visibility ?? "public",
+        title: src?.title,
+        authorOrOrg: src?.authorOrOrg,
+      };
+    }),
   );
 
   const system = [

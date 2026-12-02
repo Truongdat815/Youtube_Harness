@@ -331,3 +331,38 @@ npm test
 npm --prefix dsh-plugin test
 npm run doctor
 ```
+
+---
+
+## 10. Bản tin CLB (Cóc Sài Gòn & nguồn Facebook/Website)
+
+### A. Chạy trên Web Studio
+1. Mở Web Studio (`npm run web`) và bấm nút **Bản tin CLB** ở thanh nhập liệu.
+2. Chọn **Tuần hiện tại** hoặc **Tuần trước** để tải tin đã quét từ `runs/_club-news/`, nhập file JSON quét thủ công, hoặc dán **link bài Facebook + caption gốc** vào form.
+3. Đánh dấu từ **1 đến 5 tin** (bài thiếu caption hoặc chỉ có link sẽ bị gắn nhãn chờ bổ sung và không đưa vào phiên viết), điền chủ đề/góc nhìn rồi bấm **Tạo dàn ý**.
+4. Quy trình 2 cổng duyệt và xuất 4 file (`script.md`, `evidence.md`, `youtube-metadata.md`, `run-report.json`) giữ nguyên như luồng chuẩn; link gốc hiển thị ngay trong tab **Bằng chứng** và trong `evidence.md`.
+
+### B. Chạy qua CLI
+```bash
+# Quét tin tuần hiện tại (thứ Hai–Chủ nhật theo Asia/Ho_Chi_Minh) vào runs/_club-news/<YYYY-Www>/
+npm run cli -- scan-clubs --week current --out-dir runs/_club-news
+
+# Hoặc quét khoảng ngày cụ thể ra một file JSON
+npm run cli -- scan-clubs --from 2026-11-30 --to 2026-12-06 --out output/club-scan.json
+
+# Khởi tạo phiên bản tin CLB từ danh sách bài đã chọn (không cần SEARCH_API_KEY)
+npm run cli -- start --brief fixtures/brief.json --club-news fixtures/club-news/selected-posts.json --mode mock
+```
+
+### C. Hẹn lịch quét hằng ngày trên Windows (Task Scheduler)
+Để tự động cập nhật danh sách tin mỗi ngày (tự tính tuần hiện tại theo `Asia/Ho_Chi_Minh` và bỏ qua lượt chạy chồng):
+
+```powershell
+$action = New-ScheduledTaskAction -Execute "node.exe" `
+  -Argument "src/cli.ts scan-clubs --week current --out-dir runs/_club-news" `
+  -WorkingDirectory "C:\path\to\Youtube_Harness"
+$trigger = New-ScheduledTaskTrigger -Daily -At 07:30AM
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName "YouTubeHarness-ClubNewsScan" `
+  -Action $action -Trigger $trigger -Settings $settings -Description "Quet tin CLB hang ngay"
+```

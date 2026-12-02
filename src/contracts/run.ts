@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ClubPostSchema } from "../club-news/contracts.ts";
 import { RunModeSchema, RunStatusSchema, SearchStatusSchema } from "./common.ts";
 import { BriefCheckResultSchema, CreatorBriefSchema } from "./brief.ts";
 import { PassageSchema, SearchQueryLogSchema, SourceSchema } from "./source.ts";
@@ -58,6 +59,7 @@ export const RunSnapshotSchema = z.object({
   updatedAt: z.string().min(1),
   brief: CreatorBriefSchema,
   briefCheck: BriefCheckResultSchema.optional(),
+  clubPosts: z.array(ClubPostSchema).optional(),
   sources: z.array(SourceSchema),
   passages: z.array(PassageSchema),
   searchStatus: SearchStatusSchema,
