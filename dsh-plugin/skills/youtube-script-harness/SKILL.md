@@ -23,7 +23,7 @@ keywords: [youtube, script, harness, fact-check, evidence, storyboard]
 2. Nếu trạng thái là `AWAITING_BRIEF_ANGLE`, hỏi creator góc nhìn riêng rồi gọi `ysh_answer`.
 3. Khi đạt `AWAITING_OUTLINE_APPROVAL`, trình bày `runId` và dàn ý, chờ creator xác nhận trước khi gọi `ysh_approve_outline` (hoặc `ysh_revise` với `target: "outline"`).
 4. Khi đạt `AWAITING_FINAL_APPROVAL`, trình bày bảng bằng chứng (`2+ nguồn`, `1 nguồn`, `chưa tìm thấy nguồn`), link gốc đối chiếu, cờ mâu thuẫn (`conflicts`) và trùng lặp kịch bản cũ. Hỏi creator sửa (`ysh_revise` target `draft`), đổi nguồn (`ysh_recheck`), hoặc duyệt cuối kèm quyết định có lý do cho từng cảnh báo (`ysh_approve_final`).
-5. Sau khi `FINAL_APPROVED`, gọi `ysh_export` để xuất đủ 4 file: `script.md`, `evidence.md` (có link gốc), `youtube-metadata.md` (chỉ nguồn công khai) và `run-report.json`, rồi trả đường dẫn đầy đủ.
+5. Sau khi `FINAL_APPROVED`, gọi `ysh_export` để xuất đủ 4 file: `script.md`, `evidence.md` (có link gốc), `youtube-metadata.md` (chỉ nguồn công khai) và `run-report.json`, rồi trả đường dẫn đầy đủ. Nếu người dùng muốn dựng video MP4 từ kịch bản đã duyệt cuối, gọi `ysh_render_video` (dùng 9Router ảnh/TTS và FFmpeg cục bộ) rồi trả đường dẫn `video.mp4`, `subtitles.srt` và `video-manifest.json`.
 
 ## Quy tắc không thể thương lượng
 - Không bao giờ sửa tay `runs/*.json` hay `runs/_club-news/**`.

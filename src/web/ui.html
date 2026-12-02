@@ -1205,13 +1205,33 @@
 
       <div class="panel-block">
         <div class="row between">
-          <h3 style="margin:0;">Google Gemini (Tạo ảnh 16:9 theo cảnh)</h3>
+          <h3 style="margin:0;">Nhà cung cấp ảnh &amp; Google Gemini</h3>
           <span class="status-chip" id="stGemini">...</span>
         </div>
-        <label class="lbl">Image Model</label>
+        <label class="lbl">Nhà cung cấp ảnh (IMAGE_PROVIDER)</label>
+        <select class="inp" id="setImageProvider">
+          <option value="gemini">Google Gemini (trực tiếp)</option>
+          <option value="9router">9Router Media Proxy</option>
+        </select>
+        <label class="lbl">Gemini Image Model</label>
         <input class="inp" id="setGeminiModel" placeholder="gemini-2.5-flash-image" />
         <label class="lbl">Gemini API Key (AI Studio)</label>
         <input class="inp" id="setGeminiKey" type="password" placeholder="AIza..." />
+      </div>
+
+      <div class="panel-block">
+        <div class="row between">
+          <h3 style="margin:0;">9Router (Ảnh Storyboard &amp; Giọng đọc Tiếng Việt)</h3>
+          <span class="status-chip" id="stNineRouter">...</span>
+        </div>
+        <label class="lbl">9Router URL</label>
+        <input class="inp" id="setNineRouterUrl" placeholder="http://127.0.0.1:20128" />
+        <label class="lbl">9Router API Key (để trống nếu giữ nguyên)</label>
+        <input class="inp" id="setNineRouterKey" type="password" placeholder="sk-..." />
+        <label class="lbl">Image Model ID</label>
+        <input class="inp" id="setNineRouterImgModel" placeholder="gemini-3.1-flash-image" />
+        <label class="lbl">TTS Model / Voice ID</label>
+        <input class="inp" id="setNineRouterTtsModel" placeholder="edge-tts/vi-VN-HoaiMyNeural" />
       </div>
 
       <div class="panel-block">
@@ -1502,6 +1522,7 @@
       snapshot: null,
       historyText: "",
       exportedFiles: null,
+      videoManifest: null,
       checkpoint: null,
       canvasOpen: false,
       canvasTab: "outline",
@@ -1853,6 +1874,7 @@
               app.snapshot = null;
               app.historyText = "";
               app.exportedFiles = null;
+              app.videoManifest = null;
               setCanvasOpen(false);
             }
             await loadConversations();
@@ -1890,6 +1912,7 @@
       app.snapshot = data.snapshot || null;
       app.historyText = data.historyText || "";
       app.exportedFiles = data.exportedFiles || null;
+      app.videoManifest = data.videoManifest || null;
       app.checkpoint = data.checkpoint || null;
       if (data.conversation?.mode) {
         applyMode(data.conversation.mode);
@@ -2408,15 +2431,17 @@
 
       if (app.canvasTab === "export") {
         const files = app.exportedFiles;
+        const vm = app.videoManifest;
         const canExport = snap.status === "FINAL_APPROVED" || snap.status === "EXPORTED";
         out.push(`
           <div class="panel-block">
             <div class="row between" style="margin-bottom:12px;">
-              <h3 style="margin:0;">Bộ 4 tài liệu bàn giao</h3>
+              <h3 style="margin:0;">Bộ 4 tài liệu bàn giao &amp; Dựng video</h3>
               <div class="row">
                 <label class="row" style="font-size:12.5px;color:var(--text-2);cursor:pointer;">
                   <input type="checkbox" id="cWithImg" ${app.exportWithImages ? "checked" : ""} style="width:auto;" /> Kèm ảnh
                 </label>
+                <button class="btn-pill tonal sm" id="cBtnRenderVideo" ${!canExport || canvasBusy ? "disabled" : ""}>Dựng video</button>
                 <button class="btn-pill primary sm" id="cBtnExport" ${!canExport || canvasBusy ? "disabled" : ""}>Xuất tài liệu</button>
               </div>
             </div>
@@ -2428,8 +2453,31 @@
                 <button class="btn-pill sm" id="cBtnCopy" style="margin-left:auto;">Sao chép</button>
               </div>
               <pre class="doc">${esc(files[app.exportFile] || "")}</pre>
-            ` : `<div style="color:var(--muted);font-size:13px;">Hãy duyệt cuối ở tab <strong>Bằng chứng</strong> rồi bấm <strong>Xuất tài liệu</strong>.</div>`}
+            ` : `<div style="color:var(--muted);font-size:13px;">Hãy duyệt cuối ở tab <strong>Bằng chứng</strong> rồi bấm <strong>Xuất tài liệu</strong> hoặc <strong>Dựng video</strong>.</div>`}
           </div>
+          ${vm ? `
+            <div class="panel-block">
+              <div class="row between" style="margin-bottom:10px;">
+                <h3 style="margin:0;">Video MP4 &amp; Phụ đề đã dựng</h3>
+                <span class="status-chip ok">${esc(vm.resolution)} · ${vm.fps} fps · ${vm.totalActualDurationSec}s (dự kiến ${vm.totalPlannedSeconds}s)</span>
+              </div>
+              <div style="font-size:12.5px;color:var(--text-2);line-height:1.6;">
+                <div><strong>Phiên bản duyệt:</strong> draft v${vm.draftVersion} / report v${vm.reportVersion}</div>
+                <div><strong>Ảnh:</strong> <code>${esc(vm.imageProvider)}/${esc(vm.imageModel)}</code> · <strong>Giọng đọc:</strong> <code>${esc(vm.ttsModel)}</code></div>
+                <div><strong>MP4:</strong> <code>${esc(vm.files?.video || "")}</code></div>
+                <div><strong>SRT:</strong> <code>${esc(vm.files?.subtitles || "")}</code></div>
+                <div><strong>Manifest:</strong> <code>${esc(vm.files?.manifest || "")}</code></div>
+              </div>
+              <div style="margin-top:10px;">
+                ${(vm.scenes || []).map((sc) => `
+                  <div class="row between" style="font-size:12px;padding:4px 0;border-top:1px solid var(--border);">
+                    <span><strong>${esc(sc.sceneId)}</strong> (${sc.startSec}s → ${sc.endSec}s)</span>
+                    <span style="color:var(--muted);">Thực tế ${sc.actualDurationSec}s (lệch ${sc.durationDeltaSec >= 0 ? "+" : ""}${sc.durationDeltaSec}s)</span>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          ` : ""}
         `);
       }
 
@@ -2517,6 +2565,24 @@
           const visuals = res.visuals || [];
           const okCount = visuals.filter((v) => !v.error && v.filePath).length;
           toast(`Đã tạo xong ${okCount}/${visuals.length} ảnh minh họa`);
+        } catch (e) {
+          toast(e.message, "err");
+        }
+      });
+      on("cBtnRenderVideo", async () => {
+        if (isActiveBusy()) return;
+        try {
+          const res = await api(`/api/runs/${encodeURIComponent(snap.runId)}/render-video`, {
+            method: "POST",
+            body: JSON.stringify({ mode: snap.mode, background: true }),
+          });
+          if (res.accepted && res.job) {
+            registerAcceptedJob(res.job);
+            toast("Đang dựng video MP4 và phụ đề ở chế độ chạy ngầm...");
+            return;
+          }
+          await reloadActive();
+          toast("Đã dựng xong video MP4 và phụ đề SRT");
         } catch (e) {
           toast(e.message, "err");
         }
@@ -2683,11 +2749,17 @@
       const s = await api("/api/settings");
       $("setModelBaseUrl").value = s.modelBaseUrl || "";
       $("setModelName").value = s.modelName || "";
+      $("setImageProvider").value = s.imageProvider || "gemini";
       $("setGeminiModel").value = s.geminiImageModel || "";
+      $("setNineRouterUrl").value = s.nineRouterUrl || "";
+      $("setNineRouterImgModel").value = s.nineRouterImageModel || "";
+      $("setNineRouterTtsModel").value = s.nineRouterTtsModel || "";
       $("stDeepSeek").textContent = s.hasModelKey ? "Đã cấu hình" : "Chưa có key";
       $("stDeepSeek").className = "status-chip " + (s.hasModelKey ? "ok" : "warn");
       $("stGemini").textContent = s.hasGeminiKey ? "Đã cấu hình" : "Chưa có key";
       $("stGemini").className = "status-chip " + (s.hasGeminiKey ? "ok" : "warn");
+      $("stNineRouter").textContent = s.hasNineRouterKey ? "Đã cấu hình" : "Chưa có key";
+      $("stNineRouter").className = "status-chip " + (s.hasNineRouterKey ? "ok" : "warn");
       $("stTavily").textContent = s.hasSearchKey ? "Đã cấu hình" : "Chưa có key";
       $("stTavily").className = "status-chip " + (s.hasSearchKey ? "ok" : "warn");
       $("keyStatusDot").className = "dot " + (s.hasModelKey ? "ok" : "warn");
@@ -2712,13 +2784,19 @@
             MODEL_BASE_URL: $("setModelBaseUrl").value.trim(),
             MODEL_NAME: $("setModelName").value.trim(),
             MODEL_API_KEY: $("setModelKey").value.trim(),
+            IMAGE_PROVIDER: $("setImageProvider").value,
             GEMINI_IMAGE_MODEL: $("setGeminiModel").value.trim(),
             GEMINI_API_KEY: $("setGeminiKey").value.trim(),
+            NINEROUTER_URL: $("setNineRouterUrl").value.trim(),
+            NINEROUTER_API_KEY: $("setNineRouterKey").value.trim(),
+            NINEROUTER_IMAGE_MODEL: $("setNineRouterImgModel").value.trim(),
+            NINEROUTER_TTS_MODEL: $("setNineRouterTtsModel").value.trim(),
             SEARCH_API_KEY: $("setSearchKey").value.trim(),
           }),
         });
         $("setModelKey").value = "";
         $("setGeminiKey").value = "";
+        $("setNineRouterKey").value = "";
         $("setSearchKey").value = "";
         await loadSettings();
         toast("Đã lưu cài đặt vào file .env cục bộ");

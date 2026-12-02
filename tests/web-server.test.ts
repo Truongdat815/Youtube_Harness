@@ -747,3 +747,152 @@ test("Local Web Studio manages multi-source registry (/api/news-sources & /api/c
     server.close();
   }
 });
+
+test("Local Web Studio saves masked 9Router settings and renders video for approved run", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-9r-runs-"));
+  const outputBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-9r-out-"));
+  const tempEnvPath = path.join(runsDir, ".env.web9r");
+  fs.writeFileSync(tempEnvPath, "MODEL_API_KEY=dummy-model\n", "utf8");
+
+  const fakeExecRunner = async (command: string, args: string[]) => {
+    const bin = path.basename(command).toLowerCase();
+    if (bin.includes("ffprobe")) {
+      const target = args[args.length - 1];
+      if (target.endsWith(".mp4")) {
+        return {
+          stdout: JSON.stringify({
+            streams: [
+              { codec_type: "video", codec_name: "h264", width: 1920, height: 1080 },
+              { codec_type: "audio", codec_name: "aac" },
+            ],
+            format: { duration: "20.000" },
+          }),
+          stderr: "",
+        };
+      }
+      return {
+        stdout: JSON.stringify({
+          streams: [{ codec_type: "audio", codec_name: "pcm_s16le" }],
+          format: { duration: "5.000" },
+        }),
+        stderr: "",
+      };
+    }
+    const outPath = args[args.length - 1];
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, "FAKE_WEB_VIDEO");
+    return { stdout: "", stderr: "" };
+  };
+
+  const { server, url } = await startHarnessWebServer({
+    port: 0,
+    runsDir,
+    outputBaseDir,
+    envFilePath: tempEnvPath,
+    baseDir: process.cwd(),
+    videoRenderOverrides: { execRunner: fakeExecRunner },
+  });
+
+  try {
+    const html = await (await fetch(`${url}/`)).text();
+    assert.ok(html.includes("Dựng video"));
+    assert.ok(html.includes("NINEROUTER") || html.includes("9Router"));
+
+    const saveRes = await fetch(`${url}/api/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        IMAGE_PROVIDER: "9router",
+        NINEROUTER_URL: "http://127.0.0.1:20128",
+        NINEROUTER_API_KEY: "9r-secret-web-token",
+        NINEROUTER_IMAGE_MODEL: "gemini-3.1-flash-image",
+        NINEROUTER_TTS_MODEL: "edge-tts/vi-VN-HoaiMyNeural",
+      }),
+    });
+    assert.equal(saveRes.status, 200);
+
+    const getSettingsRes = await fetch(`${url}/api/settings`);
+    assert.equal(getSettingsRes.status, 200);
+    const settingsText = await getSettingsRes.text();
+    assert.equal(settingsText.includes("9r-secret-web-token"), false);
+    const settingsJson = JSON.parse(settingsText) as {
+      imageProvider: string;
+      nineRouterUrl: string;
+      hasNineRouterKey: boolean;
+      nineRouterTtsModel: string;
+    };
+    assert.equal(settingsJson.imageProvider, "9router");
+    assert.equal(settingsJson.nineRouterUrl, "http://127.0.0.1:20128");
+    assert.equal(settingsJson.hasNineRouterKey, true);
+    assert.equal(settingsJson.nineRouterTtsModel, "edge-tts/vi-VN-HoaiMyNeural");
+
+    const createRunRes = await fetch(`${url}/api/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "mock",
+        brief: {
+          topic: "Kiểm thử Web Studio Dựng Video",
+          audience: "Dev Việt Nam",
+          targetMinutes: 2,
+          creatorAngle: "Trực quan từng cảnh 16:9",
+          previousScripts: [],
+        },
+      }),
+    });
+    assert.equal(createRunRes.status, 201);
+    const { snapshot: s1 } = (await createRunRes.json()) as { snapshot: { runId: string } };
+
+    const outRes = await fetch(`${url}/api/runs/${s1.runId}/approve-outline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version: 1 }),
+    });
+    const outBody = (await outRes.json()) as {
+      snapshot: { report?: { warnings?: Array<{ warningId: string; requiresDecision: boolean }> } };
+    };
+
+    // Unapproved run is blocked
+    const blockedRender = await fetch(`${url}/api/runs/${s1.runId}/render-video`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "mock" }),
+    });
+    assert.equal(blockedRender.status, 400);
+
+    const decisions = (outBody.snapshot.report?.warnings ?? [])
+      .filter((w) => w.requiresDecision)
+      .map((w) => ({
+        warningId: w.warningId,
+        action: "acknowledge",
+        reason: "Xác nhận kiểm thử Web Studio render video",
+      }));
+
+    const appRes = await fetch(`${url}/api/runs/${s1.runId}/approve-final`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ draftVersion: 1, reportVersion: 1, decisions }),
+    });
+    assert.equal(appRes.status, 200);
+
+    const okRender = await fetch(`${url}/api/runs/${s1.runId}/render-video`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "mock" }),
+    });
+    assert.equal(okRender.status, 200);
+    const renderBody = (await okRender.json()) as {
+      manifest: { resolution: string; files: { video: string; subtitles: string } };
+    };
+    assert.equal(renderBody.manifest.resolution, "1920x1080");
+    assert.ok(fs.existsSync(renderBody.manifest.files.video));
+    assert.ok(fs.existsSync(renderBody.manifest.files.subtitles));
+
+    const getRun = (await (await fetch(`${url}/api/runs/${s1.runId}`)).json()) as {
+      videoManifest: { resolution: string } | null;
+    };
+    assert.equal(getRun.videoManifest?.resolution, "1920x1080");
+  } finally {
+    server.close();
+  }
+});

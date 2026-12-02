@@ -23,9 +23,10 @@ Khi người dùng yêu cầu tạo hoặc chỉnh sửa kịch bản YouTube tr
 3. **Kiểm chứng & Cổng duyệt 2 (`AWAITING_FINAL_APPROVAL`):**
    - Hiển thị bảng bằng chứng (`2+ nguồn`, `1 nguồn`, `chưa tìm thấy nguồn`), link gốc đối chiếu, cờ mâu thuẫn (`conflicts`), và cảnh báo trùng lặp kịch bản cũ.
    - Không tự bịa quyết định thay creator. Với mọi cảnh báo còn mở, hỏi creator muốn **sửa kịch bản** (`ysh_revise` với `target: "draft"`), **nạp nguồn mới** (`ysh_recheck`), hay **giữ kèm lý do cụ thể** để truyền vào `ysh_approve_final`.
-4. **Xuất bộ 4 tài liệu bàn giao (`ysh_export`):**
+4. **Xuất bộ 4 tài liệu bàn giao (`ysh_export`) & Dựng video (`ysh_render_video`):**
    - Chỉ gọi sau khi đã ở `FINAL_APPROVED` (hoặc `EXPORTED`).
    - Xuất đủ `script.md`, `evidence.md` (kèm link gốc), `youtube-metadata.md` (TUYỆT ĐỐI không chứa nguồn `internal`) và `run-report.json`.
+   - Khi người dùng yêu cầu dựng video từ kịch bản đã duyệt, gọi `ysh_render_video` để sinh ảnh/giọng đọc tiếng Việt (9Router) và dựng MP4 + `subtitles.srt` + `video-manifest.json`.
 
 ## Bất biến không được vi phạm
 - Không tự sửa tay `runs/*.json` hay `runs/_club-news/**`.

@@ -44,7 +44,7 @@ function createMockContext({ approvalPolicy = 'never', llmStreamImpl = null } = 
   return { ctx, skills, tools, contexts, handlers, effects }
 }
 
-test('DSH plugin registers skill, 15 ysh_* tools, agent context, and enforces guardrails & approval gates', async () => {
+test('DSH plugin registers skill, 16 ysh_* tools, agent context, and enforces guardrails & approval gates', async () => {
   const { ctx, skills, tools, contexts, handlers, effects } = createMockContext({
     approvalPolicy: 'never',
   })
@@ -56,7 +56,7 @@ test('DSH plugin registers skill, 15 ysh_* tools, agent context, and enforces gu
 
   assert.equal(skills.length, 1)
   assert.equal(skills[0].name, 'youtube-script-harness')
-  assert.equal(tools.length, 15)
+  assert.equal(tools.length, 16)
   assert.deepEqual(
     tools.map((t) => t.name),
     [
@@ -73,6 +73,7 @@ test('DSH plugin registers skill, 15 ysh_* tools, agent context, and enforces gu
       'ysh_recheck',
       'ysh_approve_final',
       'ysh_export',
+      'ysh_render_video',
       'ysh_show',
       'ysh_list',
     ],
@@ -843,5 +844,119 @@ test('DSH ysh_news_sources / ysh_scan_news / ysh_news share handlers with aliase
   } finally {
     if (prevModelKey === undefined) delete process.env.MODEL_API_KEY
     else process.env.MODEL_API_KEY = prevModelKey
+  }
+})
+
+test('DSH ysh_export checks active IMAGE_PROVIDER and ysh_render_video renders approved run with guard check', async () => {
+  const prevImageProvider = process.env.IMAGE_PROVIDER
+  const prevNrKey = process.env.NINEROUTER_API_KEY
+  const prevNrUrl = process.env.NINEROUTER_URL
+  const prevNrImg = process.env.NINEROUTER_IMAGE_MODEL
+  try {
+    process.env.IMAGE_PROVIDER = '9router'
+    process.env.NINEROUTER_URL = 'http://127.0.0.1:20128'
+    process.env.NINEROUTER_IMAGE_MODEL = 'gemini-3.1-flash-image'
+    delete process.env.NINEROUTER_API_KEY
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-video-proj-'))
+    const runsDir = path.join(tmpDir, 'runs')
+    const outDir = path.join(tmpDir, 'output')
+    fs.mkdirSync(runsDir, { recursive: true })
+
+    const fakeExecRunner = async (command, args) => {
+      const bin = path.basename(command).toLowerCase()
+      if (bin.includes('ffprobe')) {
+        const target = args[args.length - 1]
+        if (target.endsWith('.mp4')) {
+          return {
+            stdout: JSON.stringify({
+              streams: [
+                { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080 },
+                { codec_type: 'audio', codec_name: 'aac' },
+              ],
+              format: { duration: '24.000' },
+            }),
+            stderr: '',
+          }
+        }
+        return {
+          stdout: JSON.stringify({
+            streams: [{ codec_type: 'audio', codec_name: 'pcm_s16le' }],
+            format: { duration: '6.000' },
+          }),
+          stderr: '',
+        }
+      }
+      const outPath = args[args.length - 1]
+      fs.mkdirSync(path.dirname(outPath), { recursive: true })
+      fs.writeFileSync(outPath, 'FAKE_MEDIA')
+      return { stdout: '', stderr: '' }
+    }
+
+    const { ctx, tools, effects } = createMockContext({ approvalPolicy: 'always' })
+    plugin.apply(ctx, {
+      defaultMode: 'mock',
+      retryBaseDelayMs: 0,
+      videoRenderOverrides: { execRunner: fakeExecRunner },
+    })
+    const toolByName = new Map(tools.map((t) => [t.name, t]))
+    const execCtx = { agent: { id: 'a-vid', session: { id: 's-vid' } } }
+
+    const brief = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'fixtures/brief-no-history.json'), 'utf8'))
+    const s1 = await toolByName.get('ysh_start').execute({ brief, mode: 'mock', runsDir }, execCtx)
+    assert.equal(s1.ok, true, s1.error)
+    const runId = s1.data.runId
+
+    const s2 = await toolByName.get('ysh_approve_outline').execute({ runId, version: 1, runsDir }, execCtx)
+    assert.equal(s2.ok, true, s2.error)
+
+    // Unapproved run is blocked by ysh_render_video
+    const blocked = await toolByName.get('ysh_render_video').execute({ runId, outDir, runsDir }, execCtx)
+    assert.equal(blocked.ok, false)
+    assert.match(blocked.error, /chưa có lần duyệt cuối/)
+
+    const decisions = (s2.data.report?.warnings ?? [])
+      .filter((w) => w.requiresDecision)
+      .map((w) => ({
+        warningId: w.warningId,
+        action: 'acknowledge',
+        reason: 'Xác nhận cho kiểm thử DSH render video',
+      }))
+    const s3 = await toolByName.get('ysh_approve_final').execute(
+      { runId, draftVersion: 1, reportVersion: 1, decisions, runsDir },
+      execCtx,
+    )
+    assert.equal(s3.ok, true, s3.error)
+
+    // ysh_export in live mode with withImages=true checks NINEROUTER_API_KEY (not GEMINI_API_KEY)
+    const liveExportMissing = await toolByName.get('ysh_export').execute(
+      { runId, outDir: path.join(outDir, runId), withImages: true, mode: 'live', runsDir },
+      execCtx,
+    )
+    assert.equal(liveExportMissing.ok, false)
+    assert.match(liveExportMissing.error, /NINEROUTER_API_KEY/)
+    assert.equal(liveExportMissing.error.includes('GEMINI_API_KEY'), false)
+
+    // ysh_render_video renders MP4 + SRT + manifest via shared orchestrator
+    const rendered = await toolByName.get('ysh_render_video').execute(
+      { runId, outDir, mode: 'mock', runsDir },
+      execCtx,
+    )
+    assert.equal(rendered.ok, true, rendered.error)
+    assert.equal(rendered.data.runId, runId)
+    assert.ok(fs.existsSync(rendered.data.files.video))
+    assert.ok(fs.existsSync(rendered.data.files.subtitles))
+    assert.ok(fs.existsSync(rendered.data.files.manifest))
+
+    effects[0].cleanup()
+  } finally {
+    if (prevImageProvider === undefined) delete process.env.IMAGE_PROVIDER
+    else process.env.IMAGE_PROVIDER = prevImageProvider
+    if (prevNrKey === undefined) delete process.env.NINEROUTER_API_KEY
+    else process.env.NINEROUTER_API_KEY = prevNrKey
+    if (prevNrUrl === undefined) delete process.env.NINEROUTER_URL
+    else process.env.NINEROUTER_URL = prevNrUrl
+    if (prevNrImg === undefined) delete process.env.NINEROUTER_IMAGE_MODEL
+    else process.env.NINEROUTER_IMAGE_MODEL = prevNrImg
   }
 })

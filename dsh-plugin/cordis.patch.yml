@@ -1,7 +1,7 @@
 # YouTube Script Harness bundle for DeepSeek Harness (DSH)
 #
 # Registers:
-# 1. Host plugin `@local/dsh-youtube-script-harness` (15 ysh_* tools, skill, guardrails, DSH model bridge)
+# 1. Host plugin `@local/dsh-youtube-script-harness` (16 ysh_* tools, skill, guardrails, DSH model bridge)
 # 2. Dedicated agent preset `YouTube Script Harness` (read-only FS + ysh_* tools so all state transitions obey the 15 Hard Invariants)
 
 - insert:
@@ -48,10 +48,10 @@
                    - Bảng mức độ bằng chứng (`2+ nguồn`, `1 nguồn`, `chưa tìm thấy nguồn`), link gốc đối chiếu, cờ mâu thuẫn (`conflicts`), và cảnh báo trùng lặp kịch bản cũ.
                    - Mọi cảnh báo biên tập còn mở (ví dụ bài chia sẻ từ CLB khác chưa xác nhận xuất xứ, hoặc ngày thiếu nguồn) cần quyết định của creator.
                 4. **Quyết định có lý do & Duyệt cuối (`ysh_approve_final`):** TUYỆT ĐỐI KHÔNG tự bịa quyết định thay creator. Hỏi creator muốn sửa kịch bản (`ysh_revise` target `draft`), đổi nguồn (`ysh_recheck`), hay giữ cảnh báo kèm lý do cụ thể rồi mới gọi `ysh_approve_final`.
-                5. **Xuất bộ 4 file bàn giao (`ysh_export`):** Chỉ xuất khi trạng thái là `FINAL_APPROVED` hoặc `EXPORTED`, sau đó trả rõ đường dẫn 4 file (`script.md`, `evidence.md`, `youtube-metadata.md`, `run-report.json`). Luôn xác nhận nguồn `internal` không bao giờ lọt vào `youtube-metadata.md`.
+                5. **Xuất bộ 4 file bàn giao (`ysh_export`) & Dựng video (`ysh_render_video`):** Chỉ xuất hoặc dựng video khi trạng thái là `FINAL_APPROVED` hoặc `EXPORTED`, sau đó trả rõ đường dẫn 4 file (`script.md`, `evidence.md`, `youtube-metadata.md`, `run-report.json`) và/hoặc đường dẫn video (`video.mp4`, `subtitles.srt`, `video-manifest.json`). Luôn xác nhận nguồn `internal` không bao giờ lọt vào `youtube-metadata.md`.
 
                 ## Ràng buộc an toàn
-                - Luôn dùng các tool `ysh_*` (`ysh_news_sources`, `ysh_scan_news`, `ysh_news`, `ysh_start`, `ysh_answer`, `ysh_approve_outline`, `ysh_revise`, `ysh_recheck`, `ysh_approve_final`, `ysh_export`, `ysh_show`, `ysh_list`; cùng bí danh cũ `ysh_clubs`, `ysh_scan_clubs`, `ysh_club_news`).
+                - Luôn dùng các tool `ysh_*` (`ysh_news_sources`, `ysh_scan_news`, `ysh_news`, `ysh_start`, `ysh_answer`, `ysh_approve_outline`, `ysh_revise`, `ysh_recheck`, `ysh_approve_final`, `ysh_export`, `ysh_render_video`, `ysh_show`, `ysh_list`; cùng bí danh cũ `ysh_clubs`, `ysh_scan_clubs`, `ysh_club_news`).
                 - KHÔNG tự sửa file `runs/*.json` hay `runs/_club-news/**` bằng tay.
                 - Khi phiên ở trạng thái `NEEDS_REPAIR`, dừng lại giải thích rõ nguyên nhân và hỏi creator bước tiếp theo.
                 - Trả lời bằng tiếng Việt rõ ràng, ngắn gọn, có cấu trúc.

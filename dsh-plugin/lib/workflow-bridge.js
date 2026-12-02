@@ -40,6 +40,7 @@ async function loadHarnessModules(projectRoot) {
     load('src/club-news/scan.ts'),
     load('src/utils/fs.ts'),
     load('src/history.ts'),
+    load('src/video/render-video.ts'),
   ]).then(
     ([
       configMod,
@@ -54,6 +55,7 @@ async function loadHarnessModules(projectRoot) {
       clubScanMod,
       fsMod,
       historyMod,
+      videoRenderMod,
     ]) => ({
       configMod,
       contractsMod,
@@ -67,6 +69,7 @@ async function loadHarnessModules(projectRoot) {
       clubScanMod,
       fsMod,
       historyMod,
+      videoRenderMod,
     }),
   )
 
@@ -108,6 +111,7 @@ async function createInProcessWorkflow({
   requireModel,
   requireSearch,
   requireGemini,
+  requireImage,
   ctx,
   agent,
   signal,
@@ -121,12 +125,12 @@ async function createInProcessWorkflow({
   })
 
   // DSH owns model configuration and credentials for Live mode (`MODEL_API_KEY` may be empty!).
-  // Only check SEARCH_API_KEY or GEMINI_API_KEY when the step actually calls Tavily or Gemini Image.
+  // Only check SEARCH_API_KEY or selected image provider key when the step actually calls them.
   if (mode === 'live') {
     mods.configMod.assertLiveEnvReady(cfg, {
       requireModel: false,
       requireSearch: Boolean(requireSearch),
-      requireGemini: Boolean(requireGemini),
+      requireImage: Boolean(requireImage || requireGemini),
     })
   }
 
@@ -668,7 +672,7 @@ export async function runDshExport({ projectRoot, args }) {
       runsDirArg: args?.runsDir,
       requireModel: false,
       requireSearch: false,
-      requireGemini: withImages && imgMode === 'live',
+      requireImage: withImages && imgMode === 'live',
     })
 
     const outDir = resolveFromProject(projectRoot, args?.outDir || `output/${args.runId}`)
@@ -676,5 +680,33 @@ export async function runDshExport({ projectRoot, args }) {
     return { ok: true, exitCode: 0, data: { snapshot, exported: result } }
   } catch (err) {
     return formatErrorResponse(err)
+  }
+}
+
+export async function runDshRenderVideo({ projectRoot, args, pluginConfig }) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
+    const outBaseDir = resolveFromProject(projectRoot, args?.outDir || 'output')
+    const mode = args?.mode === 'live' ? 'live' : args?.mode === 'mock' ? 'mock' : undefined
+    const manifest = await mods.videoRenderMod.renderApprovedVideo(args.runId, {
+      runsDir,
+      outputBaseDir: outBaseDir,
+      mode,
+      envFilePath: path.join(projectRoot, '.env'),
+      forceRegenerateMedia: Boolean(args?.forceRegenerate),
+      imageAdapter: pluginConfig?.videoRenderOverrides?.imageAdapter,
+      speechAdapter: pluginConfig?.videoRenderOverrides?.speechAdapter,
+      execRunner: pluginConfig?.videoRenderOverrides?.execRunner,
+      ffmpegBin: pluginConfig?.videoRenderOverrides?.ffmpegBin,
+      ffprobeBin: pluginConfig?.videoRenderOverrides?.ffprobeBin,
+    })
+    return { ok: true, exitCode: 0, data: manifest }
+  } catch (err) {
+    const formatted = formatErrorResponse(err)
+    if (err && typeof err === 'object' && Array.isArray(err.sceneErrors) && err.sceneErrors.length > 0) {
+      return { ...formatted, sceneErrors: err.sceneErrors }
+    }
+    return formatted
   }
 }

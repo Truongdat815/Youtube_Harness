@@ -2,10 +2,10 @@
  * YouTube Script Harness — DSH-native Cordis Host Plugin (`@local/dsh-youtube-script-harness`).
  *
  * Exposes the full YouTube Script Harness workflow inside DeepSeek Harness Desktop (`dsh`):
- * - 15 native tools (`ysh_news_sources`, `ysh_scan_news`, `ysh_news` + legacy aliases
+ * - 16 native tools (`ysh_news_sources`, `ysh_scan_news`, `ysh_news` + legacy aliases
  *   `ysh_clubs`, `ysh_scan_clubs`, `ysh_club_news`, plus `ysh_start`, `ysh_answer`,
  *   `ysh_approve_outline`, `ysh_revise`, `ysh_recheck`, `ysh_approve_final`,
- *   `ysh_export`, `ysh_show`, `ysh_list`)
+ *   `ysh_export`, `ysh_render_video`, `ysh_show`, `ysh_list`)
  * - Bundled `youtube-script-harness` skill registered on `ctx.skills`
  * - Per-agent prompt context on `agent/created` (survives `/compact`)
  * - Pre-execute guardrails on `tools/pre-execute` protecting `.env`, `runs/*.json`, and `runs/_club-news/**`
@@ -24,6 +24,7 @@ import {
   runDshNewsList,
   runDshNewsSources,
   runDshRecheck,
+  runDshRenderVideo,
   runDshRevise,
   runDshScanNews,
   runDshStart,
@@ -501,6 +502,31 @@ function createTools(ctx, pluginConfig) {
       },
     },
     {
+      name: 'ysh_render_video',
+      description:
+        'Dựng video MP4 1920x1080 30fps kèm giọng đọc tiếng Việt và subtitles.srt cho phiên đã FINAL_APPROVED hoặc EXPORTED. Lưu tại output/<runId>/video/draft-<d>-report-<r>/.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          runId: { type: 'string', description: 'Mã phiên runId đã duyệt cuối.' },
+          outDir: { type: 'string', description: 'Thư mục gốc đầu ra (mặc định: output).' },
+          mode: { type: 'string', enum: ['mock', 'live'] },
+          forceRegenerate: {
+            type: 'boolean',
+            description: 'Bỏ qua cache ảnh/audio để tạo lại toàn bộ media.',
+          },
+          runsDir: { type: 'string' },
+        },
+        required: ['runId'],
+      },
+      output: STANDARD_OUTPUT,
+      isConcurrencySafe: () => false,
+      async execute(args, exec) {
+        return runDshRenderVideo({ projectRoot: rootFor(exec), args, pluginConfig })
+      },
+    },
+    {
       name: 'ysh_show',
       description: 'Xem toàn bộ trạng thái, dàn ý, bản nháp, bảng bằng chứng và cảnh báo mở của một phiên runId (chỉ đọc).',
       parameters: {
@@ -613,7 +639,7 @@ export function apply(ctx, config = {}) {
     const text = [
       'YouTube Script Harness (DSH Bundle active):',
       `- Project root: ${projectRoot}`,
-      '- Available tools: ysh_news_sources, ysh_scan_news, ysh_news (legacy aliases: ysh_clubs, ysh_scan_clubs, ysh_club_news), ysh_start, ysh_answer, ysh_approve_outline, ysh_revise, ysh_recheck, ysh_approve_final, ysh_export, ysh_show, ysh_list.',
+      '- Available tools: ysh_news_sources, ysh_scan_news, ysh_news (legacy aliases: ysh_clubs, ysh_scan_clubs, ysh_club_news), ysh_start, ysh_answer, ysh_approve_outline, ysh_revise, ysh_recheck, ysh_approve_final, ysh_export, ysh_render_video, ysh_show, ysh_list.',
       '- Multi-source Tech News: manage sources in news-sources.json (or legacy clubs.json) via ysh_news_sources; scan GitHub Releases, GitHub Trending + README, and Tavily Search+Extract websites via ysh_scan_news.',
       '- Weekly scanning keeps exact date window bounds (Asia/Ho_Chi_Minh); only pass latest when the user confirms switching away from a weekly view. Only selectable items (contentStatus="article_text") may be passed to ysh_start.',
       '- Live mode in DSH uses the active session model via ctx.llm (MODEL_API_KEY in .env is not required inside DSH).',

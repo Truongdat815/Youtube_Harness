@@ -63,6 +63,13 @@ import {
   renderVerifierEvalMarkdown,
   runVerifierBenchmark,
 } from "../verifier-eval.ts";
+import { VideoRenderError } from "../video/contracts.ts";
+import {
+  readPublishedVideoManifest,
+  renderApprovedVideo,
+  type RenderVideoOptions,
+} from "../video/render-video.ts";
+import { assertExportEligible } from "../workflow/guards.ts";
 import { ScriptHarnessWorkflow } from "../workflow.ts";
 import { WebConversationStore, type WebConversation } from "./conversation-store.ts";
 
@@ -78,6 +85,9 @@ export interface WebServerOptions {
   envFilePath?: string;
   clubsFilePath?: string;
   clubScanFetchImpl?: typeof fetch;
+  videoRenderOverrides?: Partial<
+    Pick<RenderVideoOptions, "imageAdapter" | "speechAdapter" | "execRunner" | "ffmpegBin" | "ffprobeBin">
+  >;
 }
 
 const MAX_JSON_BODY_BYTES = 1 * 1024 * 1024; // 1 MB
@@ -295,6 +305,30 @@ function assertSafeApiBaseUrl(rawUrl: string, fieldName: string): string {
   return trimmed.replace(/\/+$/, "");
 }
 
+function assertSafeNineRouterUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (/[\r\n\0]/.test(trimmed)) {
+    throw new HttpError(400, "NINEROUTER_URL chứa ký tự không hợp lệ.");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new HttpError(400, "NINEROUTER_URL không phải là URL hợp lệ.");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol === "http:" && LOCAL_HOSTNAMES.has(host)) {
+    return trimmed.replace(/\/+$/, "");
+  }
+  if (parsed.protocol === "https:" && !isPrivateOrLocalHostname(host)) {
+    return trimmed.replace(/\/+$/, "");
+  }
+  throw new HttpError(
+    400,
+    "NINEROUTER_URL chỉ cho phép http://localhost (hoặc 127.0.0.1 / [::1]) hoặc https:// công khai.",
+  );
+}
+
 function serializeEnvValue(val: string): string {
   if (/[\s#"']/.test(val)) {
     return `"${val.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
@@ -328,10 +362,18 @@ function writeLocalDotEnv(
     "SEARCH_API_KEY",
     "SEARCH_BASE_URL",
     "SEARCH_TIMEOUT_MS",
+    "IMAGE_PROVIDER",
     "GEMINI_API_KEY",
     "GEMINI_IMAGE_MODEL",
     "GEMINI_BASE_URL",
     "GEMINI_TIMEOUT_MS",
+    "NINEROUTER_URL",
+    "NINEROUTER_API_KEY",
+    "NINEROUTER_IMAGE_MODEL",
+    "NINEROUTER_TTS_MODEL",
+    "NINEROUTER_TIMEOUT_MS",
+    "FFMPEG_BIN",
+    "FFPROBE_BIN",
     "RUNS_DIR",
   ];
   const lines: string[] = [];
@@ -529,6 +571,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       requireModel?: boolean;
       requireSearch?: boolean;
       requireGemini?: boolean;
+      requireImage?: boolean;
       allowMockSearchFallback?: boolean;
     } = {},
   ) => {
@@ -541,7 +584,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     assertLiveEnvReady(config, {
       requireModel: reqs.requireModel,
       requireSearch: fallbackSearch ? false : reqs.requireSearch,
-      requireGemini: reqs.requireGemini,
+      requireImage: reqs.requireImage ?? reqs.requireGemini,
     });
     const model = createModelAdapter(config);
     const search = fallbackSearch ? new MockSearchAdapter() : createSearchAdapter(config);
@@ -564,6 +607,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     let snapshot: RunSnapshot | null = null;
     let historyText = "";
     let exportedFiles: Record<string, string> | null = null;
+    let videoManifest = null;
     let checkpoint = null;
     if (conv.runId) {
       try {
@@ -571,6 +615,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           snapshot = store.load(conv.runId);
           historyText = formatRunVersionHistory(snapshot);
           exportedFiles = readExportedFilesIfPresent(getRunOutputDir(outputBaseDir, conv.runId));
+          videoManifest = readPublishedVideoManifest(outputBaseDir, snapshot);
           checkpoint = checkpointStore.load(conv.runId);
         }
       } catch {
@@ -578,7 +623,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         snapshot = null;
       }
     }
-    return { conversation: conv, snapshot, historyText, exportedFiles, checkpoint };
+    return { conversation: conv, snapshot, historyText, exportedFiles, videoManifest, checkpoint };
   };
 
   const syncConversationForRun = async (runId: string, snapshot: RunSnapshot) => {
@@ -692,10 +737,16 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           searchBaseUrl: cfg.searchBaseUrl,
           searchKeyStatus: maskSecretStatus(cfg.searchApiKey),
           hasSearchKey: isConfiguredSecret(cfg.searchApiKey),
+          imageProvider: cfg.imageProvider,
           geminiImageModel: cfg.geminiImageModel,
           geminiBaseUrl: cfg.geminiBaseUrl,
           geminiKeyStatus: maskSecretStatus(cfg.geminiApiKey),
           hasGeminiKey: isConfiguredSecret(cfg.geminiApiKey),
+          nineRouterUrl: cfg.nineRouterUrl,
+          nineRouterImageModel: cfg.nineRouterImageModel,
+          nineRouterTtsModel: cfg.nineRouterTtsModel,
+          nineRouterKeyStatus: maskSecretStatus(cfg.nineRouterApiKey),
+          hasNineRouterKey: isConfiguredSecret(cfg.nineRouterApiKey),
           doctor: { ...doctor, formatted: formatDoctorReport(doctor) },
         });
         return;
@@ -711,12 +762,22 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           "MODEL_BASE_URL",
           "SEARCH_API_KEY",
           "SEARCH_BASE_URL",
+          "IMAGE_PROVIDER",
           "GEMINI_API_KEY",
           "GEMINI_IMAGE_MODEL",
           "GEMINI_BASE_URL",
+          "NINEROUTER_URL",
+          "NINEROUTER_API_KEY",
+          "NINEROUTER_IMAGE_MODEL",
+          "NINEROUTER_TTS_MODEL",
         ];
         const urlFields = new Set(["MODEL_BASE_URL", "SEARCH_BASE_URL", "GEMINI_BASE_URL"]);
-        const modelNameFields = new Set(["MODEL_NAME", "GEMINI_IMAGE_MODEL"]);
+        const modelNameFields = new Set([
+          "MODEL_NAME",
+          "GEMINI_IMAGE_MODEL",
+          "NINEROUTER_IMAGE_MODEL",
+          "NINEROUTER_TTS_MODEL",
+        ]);
 
         for (const key of allowList) {
           const val = body[key];
@@ -726,7 +787,15 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           if (/[\r\n\0]/.test(val)) {
             throw new HttpError(400, `Trường ${key} không được chứa ký tự xuống dòng hoặc null.`);
           }
-          if (urlFields.has(key)) {
+          if (key === "IMAGE_PROVIDER") {
+            const norm = trimmed.toLowerCase();
+            if (norm !== "gemini" && norm !== "9router") {
+              throw new HttpError(400, 'IMAGE_PROVIDER chỉ chấp nhận "gemini" hoặc "9router".');
+            }
+            updates[key] = norm;
+          } else if (key === "NINEROUTER_URL") {
+            updates[key] = assertSafeNineRouterUrl(trimmed);
+          } else if (urlFields.has(key)) {
             updates[key] = assertSafeApiBaseUrl(trimmed, key);
           } else if (modelNameFields.has(key)) {
             if (!/^[a-zA-Z0-9._:/-]{1,120}$/.test(trimmed)) {
@@ -756,6 +825,26 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             throw new HttpError(
               400,
               "Khi đổi MODEL_BASE_URL sang máy chủ khác, vui lòng nhập lại MODEL_API_KEY để bảo vệ khóa API cũ.",
+            );
+          }
+        }
+        if (
+          updates.NINEROUTER_URL &&
+          !updates.NINEROUTER_API_KEY &&
+          isConfiguredSecret(currentCfg.nineRouterApiKey)
+        ) {
+          let oldHost = "";
+          let newHost = "";
+          try {
+            oldHost = new URL(currentCfg.nineRouterUrl).host.toLowerCase();
+            newHost = new URL(updates.NINEROUTER_URL).host.toLowerCase();
+          } catch {
+            // ignore
+          }
+          if (oldHost && newHost && oldHost !== newHost) {
+            throw new HttpError(
+              400,
+              "Khi đổi NINEROUTER_URL sang máy chủ khác, vui lòng nhập lại NINEROUTER_API_KEY.",
             );
           }
         }
@@ -1566,6 +1655,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             snapshot,
             historyText: formatRunVersionHistory(snapshot),
             exportedFiles: readExportedFilesIfPresent(outDir),
+            videoManifest: readPublishedVideoManifest(outputBaseDir, snapshot),
           });
           return;
         }
@@ -1769,7 +1859,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const { workflow } = buildWorkflow(mode, {
             requireModel: false,
             requireSearch: false,
-            requireGemini: mode === "live",
+            requireImage: mode === "live",
           });
           const outDir = getRunOutputDir(outputBaseDir, runId);
           if (body.background === true) {
@@ -1804,7 +1894,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const { workflow } = buildWorkflow(mode, {
             requireModel: false,
             requireSearch: false,
-            requireGemini: withImages && mode === "live",
+            requireImage: withImages && mode === "live",
           });
           const outDir = getRunOutputDir(outputBaseDir, runId);
           if (body.background === true) {
@@ -1831,6 +1921,62 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             snapshot,
             outDir: result.outDir,
             exportedFiles: readExportedFilesIfPresent(outDir),
+          });
+          return;
+        }
+
+        if (method === "POST" && action === "render-video") {
+          const body = await readJsonBody(req);
+          const existing = store.load(runId);
+          assertExportEligible(existing);
+          const mode = body.mode ? parseMode(body.mode) : existing.mode;
+          if (mode === "live") {
+            const cfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
+            assertLiveEnvReady(cfg, {
+              requireModel: false,
+              requireSearch: false,
+              requireImage: !options.videoRenderOverrides?.imageAdapter,
+              requireTts: !options.videoRenderOverrides?.speechAdapter,
+            });
+          }
+          const forceRegenerateMedia = Boolean(body.forceRegenerate);
+          const renderOpts: RenderVideoOptions = {
+            runsDir,
+            outputBaseDir,
+            mode,
+            envFilePath,
+            forceRegenerateMedia,
+            ...options.videoRenderOverrides,
+          };
+          if (body.background === true) {
+            const job = enqueueBackgroundJob({
+              convId: findConvIdForRun(runId),
+              runId,
+              kind: "render_video",
+              title: existing.brief.topic.slice(0, 80),
+              stage: "Đang chuẩn bị ảnh storyboard & lời đọc tiếng Việt...",
+              work: async ({ setStage }) => {
+                const manifest = await renderApprovedVideo(runId, {
+                  ...renderOpts,
+                  onProgress: (ev) => {
+                    setStage(ev.stage);
+                  },
+                });
+                const updatedSnapshot = store.load(runId);
+                await syncConversationForRun(runId, updatedSnapshot);
+                return `Đã dựng xong video (${manifest.resolution}, ${manifest.totalActualDurationSec}s): ${manifest.files.video}`;
+              },
+            });
+            sendJson(res, 202, { accepted: true, job });
+            return;
+          }
+          const manifest = await renderApprovedVideo(runId, renderOpts);
+          const snapshot = store.load(runId);
+          await syncConversationForRun(runId, snapshot);
+          sendJson(res, 200, {
+            snapshot,
+            historyText: formatRunVersionHistory(snapshot),
+            manifest,
           });
           return;
         }
@@ -1897,6 +2043,13 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           .map((i) => `${i.path.join(".") || "Dữ liệu"}: ${i.message}`)
           .join("; ");
         sendJson(res, 400, { error: `Dữ liệu chưa hợp lệ — ${formatted}` });
+        return;
+      }
+      if (err instanceof VideoRenderError) {
+        sendJson(res, 400, {
+          error: humanizeError(err.message),
+          sceneErrors: err.sceneErrors,
+        });
         return;
       }
       const rawMessage = err instanceof Error ? err.message : String(err);
