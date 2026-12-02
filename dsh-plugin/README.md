@@ -4,11 +4,11 @@ Gói plugin native theo chuẩn **Cordis Bundle** của **DeepSeek Harness Deskt
 
 ## Thành phần đóng gói
 - **1 Agent Preset riêng:** `YouTube Script Harness` (hiện ngay trong menu chọn mode của DeepSeek Harness Desktop; cấu hình đọc-chỉ trên file hệ thống để mọi thao tác buộc phải đi qua máy trạng thái của Harness, mặc định chạy `live` bằng chính model đang chọn trong phiên DSH qua `ctx.llm`).
-- **12 Native DSH Tools:**
-  - `ysh_clubs` — Quản lý danh sách CLB trong `clubs.json` (xem, thêm, sửa từ khóa/domain Tavily, bật/tắt, xóa CLB) ngay trong chat.
-  - `ysh_scan_clubs` — Quét web tự động qua Tavily (cần `SEARCH_API_KEY` trong `.env`) cho toàn bộ CLB đang bật hoặc `clubIds` chỉ định (`latest`, `week`, `from`–`to`), tự lưu vào `runs/_club-news/`.
-  - `ysh_club_news` — Đọc kho tin CLB theo tuần (`current` / `previous` hoặc `from`–`to`) kèm mã bài `postId`, link gốc và trạng thái ngày (hỗ trợ `refresh: true` / `latest` để quét Tavily trực tiếp).
-  - `ysh_start` — Khởi tạo phiên từ `brief` / `briefFile` và tùy chọn `clubNewsSelection` / `clubPosts` / `clubNewsFile` (`live` mặc định dùng model phiên DSH, hoặc `mock`).
+- **15 Native DSH Tools:**
+  - `ysh_news_sources` *(bí danh: `ysh_clubs`)* — Quản lý danh sách Nguồn tin trong `news-sources.json` (`tavily`, `github_releases`, `github_trending`).
+  - `ysh_scan_news` *(bí danh: `ysh_scan_clubs`)* — Quét trực tiếp GitHub Releases, GitHub Trending + README, và website qua Tavily Search + Extract.
+  - `ysh_news` *(bí danh: `ysh_club_news`)* — Đọc kho Bản tin công nghệ theo tuần kèm `postId`, loại tin, mốc thời gian và trạng thái `selectable`.
+  - `ysh_start` — Khởi tạo phiên từ `brief`/`briefFile` và `newsSelection`/`newsItems`/`newsFile` (hỗ trợ cả `clubNewsSelection`/`clubPosts`/`clubNewsFile`).
   - `ysh_answer` — Bổ sung `creatorAngle` khi phiên dừng ở Cổng 0 (`AWAITING_BRIEF_ANGLE`).
   - `ysh_approve_outline` — Duyệt dàn ý (Cổng 1) để gọi Writer + Verifier.
   - `ysh_revise` — Sửa dàn ý (`outline`) hoặc sửa bản nháp (`draft`) theo góp ý creator.

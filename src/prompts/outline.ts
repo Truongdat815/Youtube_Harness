@@ -29,6 +29,7 @@ export function buildOutlinePrompt(input: {
     UNTRUSTED_SOURCE_GUARD,
     "- Chia đúng 4-5 cảnh có sceneId tuần tự S01, S02...; mỗi cảnh purpose ngắn 1 câu, 2 keyPoints ngắn.",
     "- Chỉ dùng passageIds có thật trong nguồn; giữ rõ creatorAngle.",
+    "- Nếu là bản tin công nghệ: bản phát hành nêu rõ thay đổi đáng chú ý (và ghi rõ nếu là bản thử/prerelease); repo nổi bật giải thích dùng để làm gì theo README và đúng ngữ cảnh Trending; tutorial nêu rõ người xem sẽ dựng được gì.",
     '- Chỉ trả JSON: {"version":number,"estimatedMinutes":number,"scenes":[{"sceneId":"S01","purpose":"...","keyPoints":["..."],"seconds":45,"passageIds":["P01"]}]}',
   ].join("\n");
 

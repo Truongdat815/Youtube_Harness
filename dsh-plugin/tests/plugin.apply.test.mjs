@@ -2,12 +2,12 @@
  * Apply-time, Guardrail, & E2E tests for `@local/dsh-youtube-script-harness`.
  *
  * Covers:
- * - Cordis registration (12 tools including `ysh_clubs`, `ysh_scan_clubs`, `ysh_club_news`, `inject` with `llm`, skill, agent context)
+ * - Cordis registration (15 tools: `ysh_news_sources`, `ysh_scan_news`, `ysh_news`, legacy aliases `ysh_clubs`/`ysh_scan_clubs`/`ysh_club_news`, `inject` with `llm`, skill, agent context)
  * - `tools/pre-execute` guardrails (`.env`, `runs/*.json`, `runs/_club-news/**`, plus Gate 1 & Gate 2 approvals)
  * - Mock mode execution (`ysh_start` -> `ysh_approve_outline` -> `ysh_show` -> `ysh_list`)
- * - DSH chat club management & live Tavily scan (`ysh_clubs` + `ysh_scan_clubs` + `ysh_club_news({ refresh: true, latest })`) feeding `ysh_start`
+ * - DSH chat multi-source registry & scan (`ysh_news_sources`/`ysh_clubs`, GitHub Releases + Trending + Tavily Search/Extract, strict weekly vs latest, `snippet_only` rejection) feeding `ysh_start`
  * - DSH Live mode (`MODEL_API_KEY=""`, simulated `ctx.llm.stream` + `agent.model.current()`)
- *   running the full Cóc Sài Gòn Club News workflow (`ysh_club_news` -> `ysh_start` ->
+ *   running the full Club/Tech News workflow (`ysh_news` -> `ysh_start` ->
  *   `ysh_approve_outline` -> `ysh_approve_final` -> `ysh_export` with original URL in `evidence.md`)
  * - Error handling (missing model selection, aborted signal, invalid JSON -> `NEEDS_REPAIR`)
  */
@@ -44,7 +44,7 @@ function createMockContext({ approvalPolicy = 'never', llmStreamImpl = null } = 
   return { ctx, skills, tools, contexts, handlers, effects }
 }
 
-test('DSH plugin registers skill, 12 ysh_* tools, agent context, and enforces guardrails & approval gates', async () => {
+test('DSH plugin registers skill, 15 ysh_* tools, agent context, and enforces guardrails & approval gates', async () => {
   const { ctx, skills, tools, contexts, handlers, effects } = createMockContext({
     approvalPolicy: 'never',
   })
@@ -56,10 +56,13 @@ test('DSH plugin registers skill, 12 ysh_* tools, agent context, and enforces gu
 
   assert.equal(skills.length, 1)
   assert.equal(skills[0].name, 'youtube-script-harness')
-  assert.equal(tools.length, 12)
+  assert.equal(tools.length, 15)
   assert.deepEqual(
     tools.map((t) => t.name),
     [
+      'ysh_news_sources',
+      'ysh_scan_news',
+      'ysh_news',
       'ysh_clubs',
       'ysh_scan_clubs',
       'ysh_club_news',
@@ -83,9 +86,9 @@ test('DSH plugin registers skill, 12 ysh_* tools, agent context, and enforces gu
   }
   for (const h of handlers.get('agent/created')) h({ agent })
   assert.equal(contexts.length, 1)
-  assert.match(contexts[0].text, /ysh_clubs/)
-  assert.match(contexts[0].text, /ysh_scan_clubs/)
-  assert.match(contexts[0].text, /ysh_club_news/)
+  assert.match(contexts[0].text, /ysh_news_sources/)
+  assert.match(contexts[0].text, /ysh_scan_news/)
+  assert.match(contexts[0].text, /ysh_news/)
   assert.match(contexts[0].text, /ysh_start/)
 
   // Guardrails under 'never' policy: .env, runs/*.json, runs/_club-news, and approval gates deny
@@ -565,50 +568,71 @@ test('DSH Live surfaces missing model, aborted signal, and invalid JSON -> NEEDS
   setupBadJson.effects[0].cleanup()
 })
 
-test('DSH ysh_clubs and ysh_scan_clubs manage multiple clubs via Tavily, auto-fall back to latest, and feed ysh_start Live mode', async () => {
+test('DSH ysh_news_sources / ysh_scan_news / ysh_news share handlers with aliases, respect weekly window, reject snippet_only, and feed ysh_start Live mode', async () => {
   const prevModelKey = process.env.MODEL_API_KEY
   process.env.MODEL_API_KEY = ''
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-live-scan-'))
   const runsDir = path.join(tmpDir, 'runs')
-  const clubsFile = path.join(tmpDir, 'clubs.json')
+  const sourcesFile = path.join(tmpDir, 'news-sources.json')
 
   try {
-    let fetchCount = 0
-    const mockTavilyFetch = async (_url, init) => {
-      fetchCount += 1
-      const reqBody = JSON.parse(String(init?.body ?? '{}'))
-      if (String(reqBody.query).includes('F-Code')) {
+    const mockFetch = async (url, init) => {
+      const target = String(url)
+      if (target.includes('/releases')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 201,
+              tag_name: 'v0.2.2',
+              name: 'DSH v0.2.2',
+              html_url: 'https://github.com/deepseek-ai/deepseek-harness/releases/tag/v0.2.2',
+              body: 'Thay đổi đáng chú ý: bổ sung agent sandbox và hỗ trợ plugin bản tin công nghệ.',
+              draft: false,
+              prerelease: false,
+              published_at: '2026-10-08T10:00:00Z',
+              author: { login: 'dsh-team' },
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (target.endsWith('/extract')) {
         return new Response(
           JSON.stringify({
             results: [
               {
-                title: 'F-Code Hackathon 2026',
-                url: 'https://facebook.com/fcodefpt/posts/hack-2026',
-                content: 'CLB Lập trình F-Code tổ chức cuộc thi lập trình Hackathon ngày 20/11/2026.',
-                published_date: '2026-11-18',
+                url: 'https://aws.amazon.com/blogs/devops/aws-cdk-guide',
+                raw_content:
+                  'Hướng dẫn đầy đủ giúp người xem tự dựng pipeline CI/CD bằng AWS CDK và CodePipeline với bước kiểm chứng tự động.',
+              },
+            ],
+            failed_results: [
+              {
+                url: 'https://aws.amazon.com/blogs/devops/unavailable-post',
+                error: 'HTTP 403 blocked',
               },
             ],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         )
       }
+      const reqBody = JSON.parse(String(init?.body ?? '{}'))
       return new Response(
         JSON.stringify({
           results: [
             {
-              title: 'CON ĐƯỜNG KHÁT VỌNG 2026',
-              url: 'https://cocsaigon.club/project/con_duong_khat_vong_2026',
-              content:
-                'CLB Truyền thông Cóc Sài Gòn tổ chức Con Đường Khát Vọng 2026 vào ngày 08/10/2026 tại FPTU HCM.',
+              title: 'Dựng CI/CD bằng AWS CDK',
+              url: 'https://aws.amazon.com/blogs/devops/aws-cdk-guide',
+              content: `Snippet cho ${reqBody.query}`,
+              author: 'AWS DevOps Team',
               published_date: '2026-10-08',
             },
             {
-              title: 'TUYỂN CTV CÓC SÀI GÒN 2026',
-              url: 'https://cocsaigon.club/project/tuyen-ctv-2026',
-              content:
-                'CLB Truyền thông Cóc Sài Gòn mở đơn tuyển cộng tác viên từ 17/09/2026 đến 24/09/2026.',
-              published_date: '2026-09-17',
+              title: 'Bài lỗi trích xuất',
+              url: 'https://aws.amazon.com/blogs/devops/unavailable-post',
+              content: 'Snippet nhưng extract bị lỗi.',
+              published_date: '2026-10-07',
             },
           ],
         }),
@@ -623,22 +647,22 @@ test('DSH ysh_clubs and ysh_scan_clubs manage multiple clubs via Tavily, auto-fa
         scenes: [
           {
             sceneId: 'S01',
-            purpose: 'Giới thiệu sự kiện Con Đường Khát Vọng 2026',
-            keyPoints: ['CLB Truyền thông Cóc Sài Gòn ngày 08/10/2026'],
+            purpose: 'Giới thiệu điểm tin AWS DevOps & DSH',
+            keyPoints: ['Tóm tắt điểm nổi bật'],
             seconds: 60,
             passageIds: ['CP01'],
           },
           {
             sceneId: 'S02',
-            purpose: 'Chi tiết chuẩn bị và góc nhìn hậu trường',
-            keyPoints: ['Kế hoạch truyền thông sự kiện'],
+            purpose: 'Chi tiết hướng dẫn dựng CI/CD bằng AWS CDK',
+            keyPoints: ['Dựng được pipeline CodePipeline'],
             seconds: 60,
             passageIds: ['CP01'],
           },
           {
             sceneId: 'S03',
-            purpose: 'Tổng kết và dẫn link gốc',
-            keyPoints: ['Xem chi tiết tại cocsaigon.club'],
+            purpose: 'Tổng kết và link tài liệu gốc',
+            keyPoints: ['Xem AWS DevOps Blog'],
             seconds: 60,
             passageIds: ['CP01'],
           },
@@ -656,7 +680,7 @@ test('DSH ysh_clubs and ysh_scan_clubs manage multiple clubs via Tavily, auto-fa
     })
     plugin.apply(ctx, {
       retryBaseDelayMs: 0,
-      fetchImpl: mockTavilyFetch,
+      fetchImpl: mockFetch,
       searchConfig: { searchApiKey: 'tvly-test-key' },
     })
 
@@ -674,95 +698,138 @@ test('DSH ysh_clubs and ysh_scan_clubs manage multiple clubs via Tavily, auto-fa
     }
     const execCtx = { agent, signal: new AbortController().signal }
 
-    // 1. Manage club registry via ysh_clubs (list, upsert F-Code, toggle, remove temp club)
-    const listedDefault = await toolByName.get('ysh_clubs').execute(
-      { action: 'list', clubsFile },
-      execCtx,
-    )
-    assert.equal(listedDefault.ok, true, listedDefault.error)
-    assert.equal(listedDefault.data.clubs[0].clubId, 'coc-sai-gon')
-
-    const addedFcode = await toolByName.get('ysh_clubs').execute(
+    // 1. Canonical ysh_news_sources & alias ysh_clubs share same config
+    const upsertGh = await toolByName.get('ysh_news_sources').execute(
       {
         action: 'upsert',
-        clubId: 'f-code',
-        clubName: 'F-Code',
-        queries: ['F-Code sự kiện 2026'],
-        includeDomains: ['facebook.com'],
-        clubsFile,
+        id: 'deepseek-harness-releases',
+        name: 'DeepSeek Harness Releases',
+        provider: 'github_releases',
+        repository: 'deepseek-ai/deepseek-harness',
+        sourcesFile: sourcesFile,
       },
       execCtx,
     )
-    assert.equal(addedFcode.ok, true, addedFcode.error)
-    assert.equal(addedFcode.data.created, true)
-    assert.equal(addedFcode.data.clubs.length, 2)
-
-    const addedTemp = await toolByName.get('ysh_clubs').execute(
+    assert.equal(upsertGh.ok, true, upsertGh.error)
+    const upsertAws = await toolByName.get('ysh_clubs').execute(
       {
         action: 'upsert',
-        clubId: 'temp-club',
-        clubName: 'Temp Club',
-        clubsFile,
+        clubId: 'aws-devops-blog',
+        clubName: 'AWS DevOps Blog',
+        provider: 'tavily',
+        queries: ['AWS CDK tutorial'],
+        includeDomains: ['aws.amazon.com'],
+        includePathPrefixes: ['/blogs/devops'],
+        clubsFile: sourcesFile,
       },
       execCtx,
     )
-    assert.equal(addedTemp.ok, true)
-    const toggledTemp = await toolByName.get('ysh_clubs').execute(
-      { action: 'toggle', clubId: 'temp-club', enabled: false, clubsFile },
-      execCtx,
-    )
-    assert.equal(toggledTemp.data.club.enabled, false)
-    const removedTemp = await toolByName.get('ysh_clubs').execute(
-      { action: 'remove', clubId: 'temp-club', clubsFile },
-      execCtx,
-    )
-    assert.equal(removedTemp.ok, true)
-    assert.equal(removedTemp.data.clubs.length, 2)
+    assert.equal(upsertAws.ok, true, upsertAws.error)
 
-    // 2. Default ysh_scan_clubs checks current week (0 posts in current week) -> auto-falls back to latest across both clubs
-    const autoScan = await toolByName.get('ysh_scan_clubs').execute(
-      { runsDir, clubsFile },
+    const listViaNew = await toolByName.get('ysh_news_sources').execute(
+      { action: 'list', sourcesFile },
       execCtx,
     )
-    assert.equal(autoScan.ok, true, autoScan.error)
-    assert.equal(autoScan.data.refreshed, true)
-    assert.equal(autoScan.data.fallbackUsed, 'latest')
-    assert.equal(autoScan.data.archiveStatus, 'ready')
-    assert.equal(autoScan.data.clubs.length, 2)
-    assert.equal(autoScan.data.posts.length, 3)
-    assert.equal(autoScan.data.posts[0].clubId, 'f-code')
-    assert.equal(autoScan.data.posts[0].sourceKind, 'tavily_discovery')
-    assert.ok(fetchCount >= 2)
-
-    // 3. ysh_club_news({ refresh: true, latest: 2, clubIds: ['coc-sai-gon'] }) focuses on Cóc Sài Gòn
-    const refreshedCsg = await toolByName.get('ysh_club_news').execute(
-      { refresh: true, latest: 2, clubIds: ['coc-sai-gon'], runsDir, clubsFile },
+    const listViaAlias = await toolByName.get('ysh_clubs').execute(
+      { action: 'list', clubsFile: sourcesFile },
       execCtx,
     )
-    assert.equal(refreshedCsg.ok, true, refreshedCsg.error)
-    assert.equal(refreshedCsg.data.refreshed, true)
-    assert.equal(refreshedCsg.data.clubs.length, 1)
-    assert.equal(refreshedCsg.data.posts.length, 2)
-    assert.equal(refreshedCsg.data.posts[0].title, 'CON ĐƯỜNG KHÁT VỌNG 2026')
-    assert.equal(refreshedCsg.data.posts[1].title, 'TUYỂN CTV CÓC SÀI GÒN 2026')
-    assert.deepEqual(refreshedCsg.data.window, {
-      from: '2026-09-17',
-      to: '2026-10-08',
-      timezone: 'Asia/Ho_Chi_Minh',
-    })
+    assert.equal(listViaNew.data.sources.length, listViaAlias.data.clubs.length)
 
-    // 4. Feed refreshed postId straight into ysh_start (Live mode via DSH ctx.llm)
+    // 2. Strict weekly scan keeps exact date window without falling back to latest
+    const strictEmptyWeek = await toolByName.get('ysh_scan_news').execute(
+      { from: '2026-11-30', to: '2026-12-06', sourceIds: ['deepseek-harness-releases'], runsDir, sourcesFile },
+      execCtx,
+    )
+    assert.equal(strictEmptyWeek.ok, true, strictEmptyWeek.error)
+    assert.equal(strictEmptyWeek.data.archiveStatus, 'empty')
+    assert.equal(strictEmptyWeek.data.fallbackUsed, undefined)
+    assert.equal(strictEmptyWeek.data.posts.length, 0)
+
+    // 3. Explicit latest scan via ysh_scan_news + alias ysh_scan_clubs yield same selectable postIds
+    const latestScan = await toolByName.get('ysh_scan_news').execute(
+      { latest: 3, runsDir, sourcesFile },
+      execCtx,
+    )
+    assert.equal(latestScan.ok, true, latestScan.error)
+    assert.equal(latestScan.data.archiveStatus, 'partial_or_failed') // unavailable post kept!
+    const selectablePost = latestScan.data.posts.find((p) => p.selectable)
+    const unavailablePost = latestScan.data.posts.find((p) => !p.selectable)
+    assert.ok(selectablePost)
+    assert.ok(unavailablePost)
+    assert.equal(unavailablePost.contentStatus, 'unavailable')
+
+    const readAlias = await toolByName.get('ysh_club_news').execute(
+      { from: latestScan.data.window.from, to: latestScan.data.window.to, runsDir },
+      execCtx,
+    )
+    const readNew = await toolByName.get('ysh_news').execute(
+      { from: latestScan.data.window.from, to: latestScan.data.window.to, runsDir },
+      execCtx,
+    )
+    assert.deepEqual(
+      readAlias.data.posts.map((p) => p.postId),
+      readNew.data.posts.map((p) => p.postId),
+    )
+
+    // 4. Reject snippet_only both via newsSelection AND direct newsItems
+    const badStartSelection = await toolByName.get('ysh_start').execute(
+      {
+        brief: {
+          topic: 'Test snippet blocked',
+          audience: 'Devs',
+          targetMinutes: 3,
+          creatorAngle: 'Góc nhìn kỹ thuật rõ ràng',
+        },
+        newsSelection: {
+          window: latestScan.data.window,
+          postIds: [unavailablePost.postId],
+        },
+        runsDir,
+      },
+      execCtx,
+    )
+    assert.equal(badStartSelection.ok, false)
+    assert.match(badStartSelection.error, /chưa đủ điều kiện|Chờ bổ sung nội dung/)
+
+    const badDirect = await toolByName.get('ysh_start').execute(
+      {
+        brief: {
+          topic: 'Test direct snippet blocked',
+          audience: 'Devs',
+          targetMinutes: 3,
+          creatorAngle: 'Góc nhìn kỹ thuật rõ ràng',
+        },
+        newsItems: [
+          {
+            clubId: 'aws-devops-blog',
+            url: 'https://aws.amazon.com/blogs/devops/snip',
+            title: 'Only Snippet',
+            text: 'Snippet dài hơn 10 ký tự nhưng vẫn phải bị từ chối.',
+            sourceKind: 'tavily_discovery',
+            contentStatus: 'snippet_only',
+            retrievedAt: '2026-12-02T03:00:00Z',
+          },
+        ],
+        runsDir,
+      },
+      execCtx,
+    )
+    assert.equal(badDirect.ok, false)
+    assert.match(badDirect.error, /snippet_only/)
+
+    // 5. article_text item opens Live run via ysh_start({ newsSelection })
     const started = await toolByName.get('ysh_start').execute(
       {
         brief: {
-          topic: 'Điểm tin Con Đường Khát Vọng 2026',
-          audience: 'Sinh viên FPTU',
+          topic: 'Dựng CI/CD với AWS CDK',
+          audience: 'Lập trình viên DevOps',
           targetMinutes: 3,
-          creatorAngle: 'Tóm tắt nhanh thông tin sự kiện kèm link gốc cocsaigon.club',
+          creatorAngle: 'Tập trung những gì dựng được từ bài tutorial AWS CDK',
         },
-        clubNewsSelection: {
-          window: refreshedCsg.data.window,
-          postIds: [refreshedCsg.data.posts[0].postId],
+        newsSelection: {
+          window: latestScan.data.window,
+          postIds: [selectablePost.postId],
         },
         runsDir,
       },
@@ -771,10 +838,6 @@ test('DSH ysh_clubs and ysh_scan_clubs manage multiple clubs via Tavily, auto-fa
     assert.equal(started.ok, true, started.error)
     assert.equal(started.data.mode, 'live')
     assert.equal(started.data.status, 'AWAITING_OUTLINE_APPROVAL')
-    assert.equal(
-      started.data.clubPosts[0].url,
-      'https://cocsaigon.club/project/con_duong_khat_vong_2026',
-    )
 
     effects[0].cleanup()
   } finally {

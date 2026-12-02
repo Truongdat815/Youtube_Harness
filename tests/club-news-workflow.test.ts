@@ -377,3 +377,74 @@ test("Club-news live start/answer/resume do NOT require SEARCH_API_KEY and norma
     retrievedAt: "2026-12-02T00:00:00Z",
   })[0], "Đoạn ngắn nguyên văn.");
 });
+
+test("Tech news workflow blocks snippet_only/legacy Tavily posts at bundle and start(), maps author and GitHub origins", async () => {
+  const longSnippetPost: ClubPost = {
+    clubId: "aws-devops-blog",
+    clubName: "AWS DevOps Blog",
+    url: "https://aws.amazon.com/blogs/devops/snippet-demo",
+    title: "Snippet Only Article",
+    text: "Đoạn snippet này dài hơn 10 ký tự nhưng chưa có toàn văn bài gốc.",
+    sourceKind: "tavily_discovery",
+    contentStatus: "snippet_only",
+    publishedAt: "2026-12-01",
+    retrievedAt: "2026-12-02T03:00:00Z",
+  };
+  assert.throws(() => buildClubSourceBundle([longSnippetPost]), /snippet_only/);
+
+  const tmpDir = makeTempDir("tech-wf-start-");
+  const wf = new ScriptHarnessWorkflow({
+    store: new RunStore(path.join(tmpDir, "runs")),
+    model: new MockModelAdapter(),
+    search: new MockSearchAdapter(),
+  });
+  await assert.rejects(
+    () => wf.start({ brief: CLUB_BRIEF, mode: "mock", clubPosts: [longSnippetPost] }),
+    /snippet_only/,
+  );
+
+  const validArticle: ClubPost = {
+    clubId: "aws-devops-blog",
+    clubName: "AWS DevOps Blog",
+    url: "https://aws.amazon.com/blogs/devops/cdk-guide",
+    title: "Dựng CI/CD bằng AWS CDK",
+    text: "Người xem sẽ dựng được pipeline CI/CD đầy đủ với AWS CDK, CodeBuild và kiểm thử tự động trong 20 phút.",
+    sourceKind: "tavily_discovery",
+    contentStatus: "article_text",
+    itemType: "article",
+    author: "Jane Architect",
+    publishedAt: "2026-12-01",
+    retrievedAt: "2026-12-02T03:00:00Z",
+  };
+  const ghRelease: ClubPost = {
+    clubId: "deepseek-harness-releases",
+    clubName: "DeepSeek Harness Releases",
+    providerPostId: "999",
+    url: "https://github.com/deepseek-ai/deepseek-harness/releases/tag/v0.2.2",
+    title: "DeepSeek Harness v0.2.2",
+    text: "Thay đổi đáng chú ý: bổ sung tool sandbox và cải thiện plugin DSH.",
+    sourceKind: "github_releases",
+    contentStatus: "article_text",
+    itemType: "release",
+    releaseTag: "v0.2.2",
+    prerelease: false,
+    author: "dsh-maintainer",
+    publishedAt: "2026-12-01T10:00:00Z",
+    retrievedAt: "2026-12-02T03:00:00Z",
+  };
+
+  const bundle = buildClubSourceBundle([validArticle, ghRelease]);
+  assert.equal(bundle.sources[0].authorOrOrg, "Jane Architect");
+  assert.equal(bundle.sources[0].originConfirmed, false);
+  assert.equal(bundle.sources[1].authorOrOrg, "dsh-maintainer");
+  assert.equal(bundle.sources[1].originConfirmed, true);
+
+  const snap = await wf.start({
+    brief: { ...CLUB_BRIEF, topic: "Bản tin công nghệ tuần này" },
+    mode: "mock",
+    clubPosts: [validArticle, ghRelease],
+  });
+  assert.equal(snap.status, "AWAITING_OUTLINE_APPROVAL");
+  assert.ok(snap.sources.some((s) => s.authorOrOrg === "Jane Architect"));
+  assert.ok(snap.passages.some((p) => p.text.includes("pipeline CI/CD")));
+});

@@ -573,7 +573,7 @@ test("Local Web Studio supports club-news selection via /api/runs, /api/conversa
   }
 });
 
-test("Local Web Studio manages club registry (/api/clubs) and scans via Tavily (/api/club-news/scan)", async () => {
+test("Local Web Studio manages multi-source registry (/api/news-sources & /api/clubs), scans via /api/news/scan, and matches backend selectable rules", async () => {
   const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-clubs-reg-runs-"));
   const outputBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-clubs-reg-out-"));
   const tempEnvPath = path.join(runsDir, ".env.tavily");
@@ -587,20 +587,54 @@ test("Local Web Studio manages club registry (/api/clubs) and scans via Tavily (
     envFilePath: tempEnvPath,
     clubsFilePath,
     baseDir: process.cwd(),
-    clubScanFetchImpl: (async (_u: string | URL | Request, init?: RequestInit) => {
+    clubScanFetchImpl: (async (u: string | URL | Request, init?: RequestInit) => {
+      const target = String(u);
+      if (target.endsWith("/extract")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                url: "https://facebook.com/fcodefpt/posts/ai-2026",
+                raw_content:
+                  "CLB Lập trình F-Code tổ chức AI Workshop 2026 với đầy đủ thông tin thời gian, địa điểm và nội dung thực hành.",
+              },
+            ],
+            failed_results: [
+              {
+                url: "https://facebook.com/fcodefpt/posts/failed-2026",
+                error: "Timeout extracting page",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       const reqBody = JSON.parse(String(init?.body ?? "{}")) as { query?: string };
       return new Response(
         JSON.stringify({
-          results: [
-            {
-              title: reqBody.query?.includes("F-Code") ? "F-Code AI Workshop 2026" : "Cóc Sài Gòn Event 2026",
-              url: reqBody.query?.includes("F-Code")
-                ? "https://facebook.com/fcodefpt/posts/ai-2026"
-                : "https://cocsaigon.club/project/demo-2026",
-              content: "Thông báo sự kiện CLB năm 2026 với thông tin thời gian và link đăng ký đầy đủ.",
-              published_date: "2026-12-01",
-            },
-          ],
+          results: reqBody.query?.includes("F-Code")
+            ? [
+                {
+                  title: "F-Code AI Workshop 2026",
+                  url: "https://facebook.com/fcodefpt/posts/ai-2026",
+                  content: "Snippet AI Workshop 2026.",
+                  published_date: "2026-12-01",
+                },
+                {
+                  title: "F-Code Failed Extract",
+                  url: "https://facebook.com/fcodefpt/posts/failed-2026",
+                  content: "Snippet bài bị lỗi extract.",
+                  published_date: "2026-12-01",
+                },
+              ]
+            : [
+                {
+                  title: "Cóc Sài Gòn Event 2026",
+                  url: "https://cocsaigon.club/project/demo-2026",
+                  content: "Snippet Cóc Sài Gòn.",
+                  published_date: "2026-12-01",
+                },
+              ],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -609,28 +643,31 @@ test("Local Web Studio manages club registry (/api/clubs) and scans via Tavily (
 
   try {
     const html = await (await fetch(`${url}/`)).text();
-    assert.ok(html.includes("Quản lý CLB"));
-    assert.ok(html.includes("Quét ngay bằng Tavily"));
+    assert.ok(html.includes("Bản tin công nghệ"));
+    assert.ok(html.includes("Quản lý Nguồn tin"));
+    assert.ok(html.includes("Quét tin"));
 
-    const getRes = await fetch(`${url}/api/clubs`);
+    const getRes = await fetch(`${url}/api/news-sources`);
     assert.equal(getRes.status, 200);
-    const getBody = (await getRes.json()) as { clubs: Array<{ clubId: string }> };
+    const getBody = (await getRes.json()) as { sources: Array<{ id: string }>; clubs: Array<{ clubId: string }> };
     assert.equal(getBody.clubs.length, 1);
+    assert.equal(getBody.sources.length, 1);
 
-    const postRes = await fetch(`${url}/api/clubs`, {
+    const postRes = await fetch(`${url}/api/news-sources`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        clubId: "f-code",
-        clubName: "F-Code",
+        id: "f-code",
+        name: "F-Code",
+        provider: "tavily",
         queries: ["F-Code AI Workshop 2026"],
         includeDomains: ["facebook.com"],
       }),
     });
     assert.equal(postRes.status, 200);
-    const postBody = (await postRes.json()) as { created: boolean; clubs: Array<{ clubId: string }> };
+    const postBody = (await postRes.json()) as { created: boolean; clubs: Array<{ clubId: string }>; sources: Array<{ id: string }> };
     assert.equal(postBody.created, true);
-    assert.equal(postBody.clubs.length, 2);
+    assert.equal(postBody.sources.length, 2);
 
     const patchRes = await fetch(`${url}/api/clubs/coc-sai-gon`, {
       method: "PATCH",
@@ -641,8 +678,8 @@ test("Local Web Studio manages club registry (/api/clubs) and scans via Tavily (
     const patchBody = (await patchRes.json()) as { club: { enabled: boolean } };
     assert.equal(patchBody.club.enabled, false);
 
-    // Only F-Code is enabled -> scan hits F-Code only
-    const scanRes = await fetch(`${url}/api/club-news/scan`, {
+    // Only F-Code is enabled -> scan hits F-Code only (partial because 1 extract failed, 1 article succeeded)
+    const scanRes = await fetch(`${url}/api/news/scan`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ latest: 3 }),
@@ -650,19 +687,62 @@ test("Local Web Studio manages club registry (/api/clubs) and scans via Tavily (
     assert.equal(scanRes.status, 200);
     const scanBody = (await scanRes.json()) as {
       refreshed: boolean;
+      archiveStatus: string;
       clubs: Array<{ clubId: string }>;
-      posts: Array<{ clubId: string; title: string }>;
+      posts: Array<{ clubId: string; title: string; selectable: boolean; contentStatus: string }>;
     };
     assert.equal(scanBody.refreshed, true);
+    assert.equal(scanBody.archiveStatus, "partial_or_failed");
     assert.equal(scanBody.clubs.length, 1);
     assert.equal(scanBody.clubs[0].clubId, "f-code");
-    assert.equal(scanBody.posts[0].title, "F-Code AI Workshop 2026");
+    const goodScanPost = scanBody.posts.find((p) => p.title === "F-Code AI Workshop 2026");
+    const badScanPost = scanBody.posts.find((p) => p.title === "F-Code Failed Extract");
+    assert.equal(goodScanPost?.selectable, true);
+    assert.equal(goodScanPost?.contentStatus, "article_text");
+    assert.equal(badScanPost?.selectable, false);
+    assert.equal(badScanPost?.contentStatus, "unavailable");
 
-    const delRes = await fetch(`${url}/api/clubs/f-code`, { method: "DELETE" });
+    // GET /api/news returns enriched selectable flag matching backend rules
+    const listRes = await fetch(`${url}/api/news?from=2026-11-30&to=2026-12-06`);
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as {
+      posts: Array<{ title: string; selectable: boolean; effectiveContentStatus: string }>;
+    };
+    assert.equal(listBody.posts.find((p) => p.title === "F-Code AI Workshop 2026")?.selectable, true);
+    assert.equal(listBody.posts.find((p) => p.title === "F-Code Failed Extract")?.selectable, false);
+
+    // POST /api/runs rejects snippet_only items directly
+    const badRunRes = await fetch(`${url}/api/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "mock",
+        brief: {
+          topic: "Test Web Snippet Block",
+          audience: "Dev",
+          targetMinutes: 3,
+          creatorAngle: "Góc nhìn kiểm chứng web",
+        },
+        newsItems: [
+          {
+            clubId: "f-code",
+            url: "https://facebook.com/fcodefpt/posts/snip",
+            title: "Snippet Only",
+            text: "Snippet đủ dài 10 ký tự nhưng chưa trích xuất bài gốc.",
+            sourceKind: "tavily_discovery",
+            contentStatus: "snippet_only",
+            retrievedAt: "2026-12-02T03:00:00Z",
+          },
+        ],
+      }),
+    });
+    assert.equal(badRunRes.status, 400);
+
+    const delRes = await fetch(`${url}/api/news-sources/f-code`, { method: "DELETE" });
     assert.equal(delRes.status, 200);
-    const delBody = (await delRes.json()) as { deleted: boolean; clubs: Array<{ clubId: string }> };
+    const delBody = (await delRes.json()) as { deleted: boolean; sources: Array<{ id: string }> };
     assert.equal(delBody.deleted, true);
-    assert.equal(delBody.clubs.length, 1);
+    assert.equal(delBody.sources.length, 1);
   } finally {
     server.close();
   }

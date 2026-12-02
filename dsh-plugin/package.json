@@ -2,7 +2,7 @@
   "name": "@local/dsh-youtube-script-harness",
   "version": "1.0.0",
   "private": true,
-  "description": "DSH-native plugin bundle for YouTube Script Harness: Vietnamese fact-checked YouTube script workflow with 12 tools (including multi-club Tavily discovery & registry), 2 mandatory human gates, guardrails, and dedicated YouTube Script Harness mode.",
+  "description": "DSH-native plugin bundle for YouTube Script Harness: Vietnamese fact-checked YouTube script workflow with 15 tools (multi-source tech news via GitHub Releases, GitHub Trending & Tavily Search+Extract), 2 mandatory human gates, guardrails, and dedicated YouTube Script Harness mode.",
   "type": "module",
   "scripts": {
     "test": "node --test tests/plugin.apply.test.mjs"

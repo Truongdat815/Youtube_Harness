@@ -15,14 +15,16 @@ import { DeepSeekBriefChatSession } from "../chat-brief.ts";
 import {
   ClubNewsSelectionInputSchema,
   ClubPostsSelectionArraySchema,
+  GitHubTrendingPeriodSchema,
+  NewsSourceProviderSchema,
   type ClubPost,
 } from "../club-news/contracts.ts";
 import {
-  loadClubRegistry,
-  removeClubConfig,
-  resolveClubsFilePath,
-  toggleClubConfig,
-  upsertClubConfig,
+  loadNewsSourcesRegistry,
+  newsSourceToClubConfig,
+  removeNewsSource,
+  toggleNewsSource,
+  upsertNewsSource,
 } from "../club-news/registry.ts";
 import {
   getPreviousWeekWindow,
@@ -109,10 +111,10 @@ export function getHelpText(): string {
     "YouTube Script Harness CLI (DeepSeek Harness + Tavily Search + Gemini Image)",
     "",
     "Các lệnh hỗ trợ:",
-    "  start --brief <file.json> [--club-news <selected-posts.json> | --club-news-selection <selection.json>] [--mode mock|live] [--runs-dir runs]",
-    "  club-news [--week current|previous | --from YYYY-MM-DD --to YYYY-MM-DD] [--runs-dir runs] [--json]",
-    "  clubs list | add --name <ten> [--id <id>] [--query <q1,q2>] [--domains <d1,d2>] [--url <url>] | enable|disable|remove <clubId> [--clubs-file clubs.json] [--json]",
-    "  scan-clubs [--latest <1-20> | --from YYYY-MM-DD --to YYYY-MM-DD | --week current|previous] [--clubs <id1,id2>] [--clubs-file clubs.json] [--out <file> | --out-dir <dir>]",
+    "  start --brief <file.json> [--news-items <items.json> | --news-selection <selection.json>] [--mode mock|live] [--runs-dir runs]",
+    "  news-list [--week current|previous | --from YYYY-MM-DD --to YYYY-MM-DD] [--runs-dir runs] [--json]  (bí danh cũ: club-news)",
+    "  news-sources list | add --name <ten> [--id <id>] [--provider tavily|github_releases|github_trending] [--repo owner/repo] [--queries q1,q2] [--domains d1,d2] [--path-prefixes /p1,/p2] [--period weekly] | enable|disable|remove <id> [--sources-file news-sources.json] [--json]  (bí danh cũ: clubs)",
+    "  scan-news [--latest <1-20> | --from YYYY-MM-DD --to YYYY-MM-DD | --week current|previous] [--sources <id1,id2>] [--sources-file news-sources.json] [--out <file> | --out-dir <dir>]  (bí danh cũ: scan-clubs)",
     "  show <run-id> [--runs-dir runs]",
     '  answer <run-id> --angle "<góc nhìn creator>" [--runs-dir runs]',
     "  approve <run-id> outline --version <n> [--by creator]",
@@ -162,10 +164,15 @@ export async function executeCli(
       case "start": {
         const briefPath = getStringFlag(parsed.flags, "brief");
         if (!briefPath) throw new Error("Thiếu tham số --brief <path-to-brief.json>");
-        const clubNewsPath = getStringFlag(parsed.flags, "club-news");
-        const clubSelectionPath = getStringFlag(parsed.flags, "club-news-selection");
+        const clubNewsPath =
+          getStringFlag(parsed.flags, "news-items") ?? getStringFlag(parsed.flags, "club-news");
+        const clubSelectionPath =
+          getStringFlag(parsed.flags, "news-selection") ??
+          getStringFlag(parsed.flags, "club-news-selection");
         if (clubNewsPath && clubSelectionPath) {
-          throw new Error("Chỉ được truyền một trong hai tham số --club-news hoặc --club-news-selection.");
+          throw new Error(
+            "Chỉ được truyền một nguồn tin: --news-items/--club-news hoặc --news-selection/--club-news-selection.",
+          );
         }
         const mode = resolveMode(getStringFlag(parsed.flags, "mode"));
         const rawBrief = readJsonFile(path.resolve(briefPath));
@@ -193,6 +200,7 @@ export async function executeCli(
         return 0;
       }
 
+      case "news-list":
       case "club-news": {
         const fromFlag = getStringFlag(parsed.flags, "from");
         const toFlag = getStringFlag(parsed.flags, "to");
@@ -222,31 +230,42 @@ export async function executeCli(
           io.stdout(JSON.stringify(listing, null, 2));
         } else {
           io.stdout(
-            `Kho tin CLB tuần ${listing.window.from} .. ${listing.window.to} (${listing.window.timezone}) | trạng thái=${listing.archiveStatus}`,
+            `Kho tin tuần ${listing.window.from} .. ${listing.window.to} (${listing.window.timezone}) | trạng thái=${listing.archiveStatus}`,
           );
           if (listing.clubs.length === 0) {
-            io.stdout("  Chưa có lượt quét hợp lệ nào cho tuần này. Hãy chạy scan-clubs trước.");
+            io.stdout("  Chưa có lượt quét hợp lệ nào cho tuần này. Hãy chạy scan-news trước.");
           } else {
             for (const c of listing.clubs) {
-              io.stdout(`  - ${c.clubName} (${c.clubId}): ${c.status} (${c.postCount} tin)`);
+              io.stdout(`  - ${c.clubName} (${c.clubId}): ${c.status} (${c.postCount} mục)`);
             }
           }
           for (const p of listing.posts) {
-            const dateLabel = p.publishedAt
-              ? `ngày đăng ${p.publishedAt.slice(0, 10)}`
-              : p.eventDate
-                ? `ngày sự kiện ${p.eventDate}`
-                : "chưa xác nhận ngày";
-            io.stdout(`  [${p.postId}] ${p.clubName} | ${p.title} | ${dateLabel} | ${p.url}`);
+            const dateLabel =
+              p.dateStatus === "observed" && p.observedAt
+                ? `Nổi bật trong kỳ (${p.trendingPeriod ?? "weekly"}, quan sát ${p.observedAt.slice(0, 10)})`
+                : p.publishedAt
+                  ? `ngày đăng ${p.publishedAt.slice(0, 10)}`
+                  : p.eventDate
+                    ? `ngày sự kiện ${p.eventDate}`
+                    : "Chưa xác nhận ngày đăng";
+            const statusLabel = p.selectable
+              ? "sẵn sàng"
+              : `Chờ bổ sung nội dung (${p.contentStatus})`;
+            const typeLabel = p.itemType ?? "article";
+            io.stdout(
+              `  [${p.postId}] (${typeLabel}) ${p.clubName} | ${p.title} | ${dateLabel} | ${statusLabel} | ${p.url}`,
+            );
           }
         }
         return 0;
       }
 
+      case "news-sources":
       case "clubs": {
         const sub = (parsed.positionals[0] ?? "list").toLowerCase();
-        const clubsFileFlag = getStringFlag(parsed.flags, "clubs-file");
-        const clubsFilePath = resolveClubsFilePath(process.cwd(), clubsFileFlag);
+        const customFileFlag =
+          getStringFlag(parsed.flags, "sources-file") ??
+          getStringFlag(parsed.flags, "clubs-file");
         const splitList = (raw?: string): string[] | undefined =>
           raw !== undefined
             ? raw
@@ -256,48 +275,102 @@ export async function executeCli(
             : undefined;
 
         if (sub === "list") {
-          const registry = loadClubRegistry(clubsFilePath);
+          const { registry, paths } = loadNewsSourcesRegistry(process.cwd(), {
+            customPath: customFileFlag,
+          });
           if (jsonOutput) {
-            io.stdout(JSON.stringify({ clubsFile: clubsFilePath, ...registry }, null, 2));
+            io.stdout(
+              JSON.stringify(
+                {
+                  sourcesFile: paths.readPath,
+                  clubsFile: paths.readPath,
+                  version: registry.version,
+                  sources: registry.sources,
+                  clubs: registry.sources.map(newsSourceToClubConfig),
+                },
+                null,
+                2,
+              ),
+            );
           } else {
-            io.stdout(`Danh sách CLB (${clubsFilePath}):`);
-            for (const c of registry.clubs) {
-              const state = c.enabled ? "ON " : "OFF";
-              const doms = c.includeDomains.length > 0 ? c.includeDomains.join(", ") : "toàn web";
-              io.stdout(`  [${state}] ${c.clubId} | ${c.clubName} | domains=${doms} | queries=${c.queries.join(" ; ")}`);
+            io.stdout(`Danh sách Nguồn tin (${paths.readPath}):`);
+            for (const s of registry.sources) {
+              const state = s.enabled ? "ON " : "OFF";
+              const detail =
+                s.provider === "github_releases"
+                  ? `repo=${s.repository}`
+                  : s.provider === "github_trending"
+                    ? `period=${s.trendingPeriod ?? "weekly"}`
+                    : `domains=${s.includeDomains.length > 0 ? s.includeDomains.join(", ") : "toàn web"}${s.includePathPrefixes.length > 0 ? ` | paths=${s.includePathPrefixes.join(", ")}` : ""} | queries=${s.queries.join(" ; ")}`;
+              io.stdout(`  [${state}] ${s.id} | ${s.name} | provider=${s.provider} | ${detail}`);
             }
           }
           return 0;
         }
 
         if (sub === "add" || sub === "upsert") {
-          const clubName = getStringFlag(parsed.flags, "name");
-          const clubId = getStringFlag(parsed.flags, "id") ?? parsed.positionals[1];
+          const name = getStringFlag(parsed.flags, "name");
+          const id = getStringFlag(parsed.flags, "id") ?? parsed.positionals[1];
+          const providerRaw = getStringFlag(parsed.flags, "provider");
+          const provider = providerRaw
+            ? NewsSourceProviderSchema.parse(providerRaw.trim().toLowerCase())
+            : undefined;
           const queryRaw =
             getStringFlag(parsed.flags, "queries") ?? getStringFlag(parsed.flags, "query");
           const domainsRaw = getStringFlag(parsed.flags, "domains");
           const excludeRaw = getStringFlag(parsed.flags, "exclude-domains");
+          const pathPrefixesRaw = getStringFlag(parsed.flags, "path-prefixes");
+          const repository = getStringFlag(parsed.flags, "repo");
+          const periodRaw = getStringFlag(parsed.flags, "period");
+          const trendingPeriod = periodRaw
+            ? GitHubTrendingPeriodSchema.parse(periodRaw.trim().toLowerCase())
+            : undefined;
+          const trendingLanguage = getStringFlag(parsed.flags, "language");
           const homepageUrl = getStringFlag(parsed.flags, "url");
           const notes = getStringFlag(parsed.flags, "notes");
           const maxResults = getPositiveIntFlag(parsed.flags, "max-results");
           const disabled = getBooleanFlag(parsed.flags, "disabled");
 
-          const result = upsertClubConfig(clubsFilePath, {
-            clubId,
-            clubName,
-            queries: splitList(queryRaw),
-            includeDomains: domainsRaw !== undefined ? splitList(domainsRaw) ?? [] : undefined,
-            excludeDomains: excludeRaw !== undefined ? splitList(excludeRaw) ?? [] : undefined,
-            homepageUrl,
-            maxResults,
-            enabled: parsed.flags.disabled !== undefined ? !disabled : undefined,
-            notes,
-          });
+          const result = upsertNewsSource(
+            process.cwd(),
+            {
+              id,
+              name,
+              provider,
+              queries: splitList(queryRaw),
+              includeDomains: domainsRaw !== undefined ? splitList(domainsRaw) ?? [] : undefined,
+              excludeDomains: excludeRaw !== undefined ? splitList(excludeRaw) ?? [] : undefined,
+              includePathPrefixes:
+                pathPrefixesRaw !== undefined ? splitList(pathPrefixesRaw) ?? [] : undefined,
+              repository,
+              trendingPeriod,
+              trendingLanguage,
+              homepageUrl,
+              maxResults,
+              enabled: parsed.flags.disabled !== undefined ? !disabled : undefined,
+              notes,
+            },
+            { customPath: customFileFlag },
+          );
           if (jsonOutput) {
-            io.stdout(JSON.stringify({ clubsFile: clubsFilePath, ...result }, null, 2));
+            io.stdout(
+              JSON.stringify(
+                {
+                  sourcesFile: result.writtenPath,
+                  clubsFile: result.writtenPath,
+                  created: result.created,
+                  source: result.source,
+                  club: newsSourceToClubConfig(result.source),
+                  sources: result.registry.sources,
+                  clubs: result.registry.sources.map(newsSourceToClubConfig),
+                },
+                null,
+                2,
+              ),
+            );
           } else {
             io.stdout(
-              `${result.created ? "Đã thêm" : "Đã cập nhật"} CLB "${result.club.clubName}" (id=${result.club.clubId}) tại ${clubsFilePath}`,
+              `${result.created ? "Đã thêm" : "Đã cập nhật"} nguồn "${result.source.name}" (id=${result.source.id}, provider=${result.source.provider}) tại ${result.writtenPath}`,
             );
           }
           return 0;
@@ -305,43 +378,78 @@ export async function executeCli(
 
         if (sub === "remove" || sub === "delete") {
           const targetId = parsed.positionals[1] ?? getStringFlag(parsed.flags, "id");
-          if (!targetId) throw new Error("Cần truyền <clubId> để xóa CLB.");
-          const result = removeClubConfig(clubsFilePath, targetId);
+          if (!targetId) throw new Error("Cần truyền <id> để xóa nguồn tin.");
+          const result = removeNewsSource(process.cwd(), targetId, {
+            customPath: customFileFlag,
+          });
           if (jsonOutput) {
-            io.stdout(JSON.stringify({ clubsFile: clubsFilePath, ...result }, null, 2));
+            io.stdout(
+              JSON.stringify(
+                {
+                  sourcesFile: result.writtenPath,
+                  clubsFile: result.writtenPath,
+                  removed: result.removed,
+                  sources: result.registry.sources,
+                  clubs: result.registry.sources.map(newsSourceToClubConfig),
+                },
+                null,
+                2,
+              ),
+            );
           } else {
-            io.stdout(`Đã xóa CLB "${result.removed.clubName}" (id=${result.removed.clubId}).`);
+            io.stdout(`Đã xóa nguồn "${result.removed.name}" (id=${result.removed.id}).`);
           }
           return 0;
         }
 
         if (sub === "enable" || sub === "disable") {
           const targetId = parsed.positionals[1] ?? getStringFlag(parsed.flags, "id");
-          if (!targetId) throw new Error(`Cần truyền <clubId> để ${sub} CLB.`);
-          const result = toggleClubConfig(clubsFilePath, targetId, sub === "enable");
+          if (!targetId) throw new Error(`Cần truyền <id> để ${sub} nguồn tin.`);
+          const result = toggleNewsSource(process.cwd(), targetId, sub === "enable", {
+            customPath: customFileFlag,
+          });
           if (jsonOutput) {
-            io.stdout(JSON.stringify({ clubsFile: clubsFilePath, ...result }, null, 2));
+            io.stdout(
+              JSON.stringify(
+                {
+                  sourcesFile: result.writtenPath,
+                  clubsFile: result.writtenPath,
+                  source: result.source,
+                  club: newsSourceToClubConfig(result.source),
+                  sources: result.registry.sources,
+                  clubs: result.registry.sources.map(newsSourceToClubConfig),
+                },
+                null,
+                2,
+              ),
+            );
           } else {
             io.stdout(
-              `Đã ${result.club.enabled ? "bật" : "tắt"} CLB "${result.club.clubName}" (id=${result.club.clubId}).`,
+              `Đã ${result.source.enabled ? "bật" : "tắt"} nguồn "${result.source.name}" (id=${result.source.id}).`,
             );
           }
           return 0;
         }
 
         throw new Error(
-          `Lệnh con clubs không hợp lệ: "${sub}". Chỉ hỗ trợ list, add, enable, disable, remove.`,
+          `Lệnh con news-sources/clubs không hợp lệ: "${sub}". Chỉ hỗ trợ list, add, enable, disable, remove.`,
         );
       }
 
+      case "scan-news":
       case "scan-clubs": {
         const fromFlag = getStringFlag(parsed.flags, "from");
         const toFlag = getStringFlag(parsed.flags, "to");
         const weekFlag = getStringFlag(parsed.flags, "week");
         const latestRaw = parsed.flags.latest;
         const clubsRaw =
-          getStringFlag(parsed.flags, "clubs") ?? getStringFlag(parsed.flags, "club");
-        const clubsFileFlag = getStringFlag(parsed.flags, "clubs-file");
+          getStringFlag(parsed.flags, "sources") ??
+          getStringFlag(parsed.flags, "source") ??
+          getStringFlag(parsed.flags, "clubs") ??
+          getStringFlag(parsed.flags, "club");
+        const clubsFileFlag =
+          getStringFlag(parsed.flags, "sources-file") ??
+          getStringFlag(parsed.flags, "clubs-file");
         const outFile = getStringFlag(parsed.flags, "out");
         const outDirFlag = getStringFlag(parsed.flags, "out-dir");
 

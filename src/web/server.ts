@@ -13,19 +13,29 @@ import {
 import { TaskCheckpointStore } from "../adapters/task-checkpoint.ts";
 import { MockSearchAdapter, createSearchAdapter } from "../adapters/search.ts";
 import { DeepSeekBriefChatSession, sanitizeChatBriefPatch } from "../chat-brief.ts";
-import { ClubPostsSelectionArraySchema, type ClubPost } from "../club-news/contracts.ts";
 import {
-  loadClubRegistry,
-  removeClubConfig,
+  ClubNewsSelectionInputSchema,
+  ClubPostsSelectionArraySchema,
+  evaluateClubPostSelectable,
+  GitHubTrendingPeriodSchema,
+  NewsSourceProviderSchema,
+  type ClubPost,
+} from "../club-news/contracts.ts";
+import {
+  loadNewsSourcesRegistry,
+  newsSourceToClubConfig,
+  removeNewsSource,
   resolveClubsFilePath,
-  toggleClubConfig,
-  upsertClubConfig,
+  toggleNewsSource,
+  upsertNewsSource,
 } from "../club-news/registry.ts";
 import {
+  computeClubPostSelectionId,
   getPreviousWeekWindow,
   getVietnamWeekWindow,
   loadWeeklyClubNews,
   refreshAndListClubNews,
+  resolveClubNewsSelection,
   validateScanWindow,
 } from "../club-news/scan.ts";
 import { assertLiveEnvReady, loadConfig, loadDotEnvFile } from "../config.ts";
@@ -383,6 +393,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
   );
   const envFilePath = options.envFilePath ?? path.resolve(baseDir, ".env");
   const clubsFilePath = resolveClubsFilePath(baseDir, options.clubsFilePath);
+  const customSourcesPath = options.clubsFilePath;
   const store = new RunStore(runsDir);
   const convStore = new WebConversationStore(runsDir);
   const checkpointStore = new TaskCheckpointStore(runsDir);
@@ -1085,9 +1096,18 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const mode = parseMode(body.mode ?? initialConv.mode);
           const allowMockSearchFallback = Boolean(body.allowMockSearchFallback);
           const runInBackground = body.background === true;
-          const clubPosts: ClubPost[] | undefined =
-            body.clubPosts !== undefined
-              ? ClubPostsSelectionArraySchema.parse(body.clubPosts)
+          const rawSelection = body.newsSelection ?? body.clubNewsSelection;
+          const rawItems = body.newsItems ?? body.clubPosts;
+          if (rawSelection !== undefined && rawItems !== undefined) {
+            throw new HttpError(400, "Chỉ được truyền một nguồn tin: newsSelection hoặc newsItems.");
+          }
+          const clubPosts: ClubPost[] | undefined = rawSelection
+            ? resolveClubNewsSelection(
+                path.join(runsDir, "_club-news"),
+                ClubNewsSelectionInputSchema.parse(rawSelection),
+              )
+            : rawItems !== undefined
+              ? ClubPostsSelectionArraySchema.parse(rawItems)
               : undefined;
           const brief = CreatorBriefSchema.parse(
             body.brief ?? initialConv.finalBrief ?? initialConv.draftBrief,
@@ -1162,105 +1182,195 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       }
 
       // =================================================================
-      // Club Registry & Club News Tavily Scan API
+      // News Sources Registry & Multi-Source Scan API (with legacy /api/clubs aliases)
       // =================================================================
-      if (method === "GET" && pathname === "/api/clubs") {
-        const registry = loadClubRegistry(clubsFilePath);
-        sendJson(res, 200, { clubsFile: clubsFilePath, ...registry });
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/clubs") {
-        const body = await readJsonBody(req);
-        const result = await convStore.withLock(() =>
-          upsertClubConfig(clubsFilePath, {
-            clubId: typeof body.clubId === "string" ? body.clubId : undefined,
-            clubName: typeof body.clubName === "string" ? body.clubName : undefined,
-            queries: Array.isArray(body.queries) ? body.queries.map(String) : undefined,
-            includeDomains: Array.isArray(body.includeDomains)
-              ? body.includeDomains.map(String)
-              : undefined,
-            excludeDomains: Array.isArray(body.excludeDomains)
-              ? body.excludeDomains.map(String)
-              : undefined,
-            homepageUrl: typeof body.homepageUrl === "string" ? body.homepageUrl : undefined,
-            enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
-            maxResults:
-              typeof body.maxResults === "number" ? body.maxResults : undefined,
-            notes: typeof body.notes === "string" ? body.notes : undefined,
-          }),
-        );
+      if (method === "GET" && (pathname === "/api/news-sources" || pathname === "/api/clubs")) {
+        const { registry, paths } = loadNewsSourcesRegistry(baseDir, {
+          customPath: customSourcesPath,
+        });
         sendJson(res, 200, {
-          saved: true,
-          created: result.created,
-          club: result.club,
-          clubs: result.registry.clubs,
+          sourcesFile: paths.readPath,
+          clubsFile: paths.readPath,
+          version: registry.version,
+          sources: registry.sources,
+          clubs: registry.sources.map(newsSourceToClubConfig),
         });
         return;
       }
 
-      const clubItemMatch = pathname.match(/^\/api\/clubs\/([^/]+)$/);
-      if (clubItemMatch) {
-        const targetClubId = decodeURIComponent(clubItemMatch[1]);
+      if (method === "POST" && (pathname === "/api/news-sources" || pathname === "/api/clubs")) {
+        const body = await readJsonBody(req);
+        const providerRaw = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : undefined;
+        const provider = providerRaw ? NewsSourceProviderSchema.parse(providerRaw) : undefined;
+        const periodRaw =
+          typeof body.trendingPeriod === "string"
+            ? body.trendingPeriod.trim().toLowerCase()
+            : undefined;
+        const trendingPeriod = periodRaw ? GitHubTrendingPeriodSchema.parse(periodRaw) : undefined;
+
+        const result = await convStore.withLock(() =>
+          upsertNewsSource(
+            baseDir,
+            {
+              id:
+                typeof body.id === "string"
+                  ? body.id
+                  : typeof body.clubId === "string"
+                    ? body.clubId
+                    : undefined,
+              name:
+                typeof body.name === "string"
+                  ? body.name
+                  : typeof body.clubName === "string"
+                    ? body.clubName
+                    : undefined,
+              provider,
+              queries: Array.isArray(body.queries) ? body.queries.map(String) : undefined,
+              includeDomains: Array.isArray(body.includeDomains)
+                ? body.includeDomains.map(String)
+                : undefined,
+              excludeDomains: Array.isArray(body.excludeDomains)
+                ? body.excludeDomains.map(String)
+                : undefined,
+              includePathPrefixes: Array.isArray(body.includePathPrefixes)
+                ? body.includePathPrefixes.map(String)
+                : undefined,
+              repository: typeof body.repository === "string" ? body.repository : undefined,
+              trendingPeriod,
+              trendingLanguage:
+                typeof body.trendingLanguage === "string" ? body.trendingLanguage : undefined,
+              homepageUrl: typeof body.homepageUrl === "string" ? body.homepageUrl : undefined,
+              enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+              maxResults:
+                typeof body.maxResults === "number" ? body.maxResults : undefined,
+              notes: typeof body.notes === "string" ? body.notes : undefined,
+            },
+            { customPath: customSourcesPath },
+          ),
+        );
+        sendJson(res, 200, {
+          saved: true,
+          sourcesFile: result.writtenPath,
+          clubsFile: result.writtenPath,
+          created: result.created,
+          source: result.source,
+          club: newsSourceToClubConfig(result.source),
+          sources: result.registry.sources,
+          clubs: result.registry.sources.map(newsSourceToClubConfig),
+        });
+        return;
+      }
+
+      const sourceItemMatch = pathname.match(/^\/api\/(?:news-sources|clubs)\/([^/]+)$/);
+      if (sourceItemMatch) {
+        const targetId = decodeURIComponent(sourceItemMatch[1]);
         if (method === "PATCH") {
           const body = await readJsonBody(req);
           const isToggleOnly =
             typeof body.enabled === "boolean" &&
+            body.name === undefined &&
             body.clubName === undefined &&
+            body.provider === undefined &&
             body.queries === undefined &&
             body.includeDomains === undefined &&
             body.excludeDomains === undefined &&
+            body.includePathPrefixes === undefined &&
+            body.repository === undefined &&
+            body.trendingPeriod === undefined &&
+            body.trendingLanguage === undefined &&
             body.homepageUrl === undefined &&
             body.maxResults === undefined &&
             body.notes === undefined;
 
+          const providerRaw =
+            typeof body.provider === "string" ? body.provider.trim().toLowerCase() : undefined;
+          const provider = providerRaw ? NewsSourceProviderSchema.parse(providerRaw) : undefined;
+          const periodRaw =
+            typeof body.trendingPeriod === "string"
+              ? body.trendingPeriod.trim().toLowerCase()
+              : undefined;
+          const trendingPeriod = periodRaw
+            ? GitHubTrendingPeriodSchema.parse(periodRaw)
+            : undefined;
+
           const result = await convStore.withLock(() =>
             isToggleOnly
-              ? toggleClubConfig(clubsFilePath, targetClubId, Boolean(body.enabled))
-              : upsertClubConfig(clubsFilePath, {
-                  clubId: targetClubId,
-                  clubName: typeof body.clubName === "string" ? body.clubName : undefined,
-                  queries: Array.isArray(body.queries) ? body.queries.map(String) : undefined,
-                  includeDomains: Array.isArray(body.includeDomains)
-                    ? body.includeDomains.map(String)
-                    : undefined,
-                  excludeDomains: Array.isArray(body.excludeDomains)
-                    ? body.excludeDomains.map(String)
-                    : undefined,
-                  homepageUrl:
-                    typeof body.homepageUrl === "string" ? body.homepageUrl : undefined,
-                  enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
-                  maxResults:
-                    typeof body.maxResults === "number" ? body.maxResults : undefined,
-                  notes: typeof body.notes === "string" ? body.notes : undefined,
-                }),
+              ? toggleNewsSource(baseDir, targetId, Boolean(body.enabled), {
+                  customPath: customSourcesPath,
+                })
+              : upsertNewsSource(
+                  baseDir,
+                  {
+                    id: targetId,
+                    name:
+                      typeof body.name === "string"
+                        ? body.name
+                        : typeof body.clubName === "string"
+                          ? body.clubName
+                          : undefined,
+                    provider,
+                    queries: Array.isArray(body.queries) ? body.queries.map(String) : undefined,
+                    includeDomains: Array.isArray(body.includeDomains)
+                      ? body.includeDomains.map(String)
+                      : undefined,
+                    excludeDomains: Array.isArray(body.excludeDomains)
+                      ? body.excludeDomains.map(String)
+                      : undefined,
+                    includePathPrefixes: Array.isArray(body.includePathPrefixes)
+                      ? body.includePathPrefixes.map(String)
+                      : undefined,
+                    repository: typeof body.repository === "string" ? body.repository : undefined,
+                    trendingPeriod,
+                    trendingLanguage:
+                      typeof body.trendingLanguage === "string"
+                        ? body.trendingLanguage
+                        : undefined,
+                    homepageUrl:
+                      typeof body.homepageUrl === "string" ? body.homepageUrl : undefined,
+                    enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+                    maxResults:
+                      typeof body.maxResults === "number" ? body.maxResults : undefined,
+                    notes: typeof body.notes === "string" ? body.notes : undefined,
+                  },
+                  { customPath: customSourcesPath },
+                ),
           );
           sendJson(res, 200, {
             saved: true,
-            club: result.club,
-            clubs: result.registry.clubs,
+            sourcesFile: result.writtenPath,
+            clubsFile: result.writtenPath,
+            source: result.source,
+            club: newsSourceToClubConfig(result.source),
+            sources: result.registry.sources,
+            clubs: result.registry.sources.map(newsSourceToClubConfig),
           });
           return;
         }
         if (method === "DELETE") {
           const result = await convStore.withLock(() =>
-            removeClubConfig(clubsFilePath, targetClubId),
+            removeNewsSource(baseDir, targetId, { customPath: customSourcesPath }),
           );
           sendJson(res, 200, {
             deleted: true,
+            sourcesFile: result.writtenPath,
+            clubsFile: result.writtenPath,
             removed: result.removed,
-            clubs: result.registry.clubs,
+            sources: result.registry.sources,
+            clubs: result.registry.sources.map(newsSourceToClubConfig),
           });
           return;
         }
       }
 
-      if (method === "POST" && pathname === "/api/club-news/scan") {
+      if (method === "POST" && (pathname === "/api/news/scan" || pathname === "/api/club-news/scan")) {
         const body = await readJsonBody(req);
         const cfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
-        const clubIds = Array.isArray(body.clubIds)
-          ? body.clubIds.map((x) => String(x).trim()).filter(Boolean)
-          : undefined;
+        const rawIds = Array.isArray(body.sourceIds)
+          ? body.sourceIds
+          : Array.isArray(body.clubIds)
+            ? body.clubIds
+            : undefined;
+        const clubIds = rawIds ? rawIds.map((x) => String(x).trim()).filter(Boolean) : undefined;
         const fromFlag = typeof body.from === "string" && body.from.trim() ? body.from.trim() : undefined;
         const toFlag = typeof body.to === "string" && body.to.trim() ? body.to.trim() : undefined;
         const weekFlag = typeof body.week === "string" && body.week.trim() ? body.week.trim() : undefined;
@@ -1289,7 +1399,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         const result = await refreshAndListClubNews(clubNewsDir, {
           window,
           latest: latestNum,
-          clubsFilePath,
+          clubsFilePath: customSourcesPath ?? clubsFilePath,
           clubIds: clubIds && clubIds.length > 0 ? clubIds : undefined,
           projectRoot: baseDir,
           envFilePath,
@@ -1304,7 +1414,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         return;
       }
 
-      if (method === "GET" && pathname === "/api/club-news") {
+      if (method === "GET" && (pathname === "/api/news" || pathname === "/api/club-news")) {
         const fromParam = parsedUrl.searchParams.get("from");
         const toParam = parsedUrl.searchParams.get("to");
         const window =
@@ -1318,7 +1428,20 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             : getVietnamWeekWindow();
         const clubNewsDir = path.join(runsDir, "_club-news");
         const feed = loadWeeklyClubNews(clubNewsDir, window);
-        sendJson(res, 200, feed);
+        const enrichedPosts = feed.posts.map((post) => {
+          const eligibility = evaluateClubPostSelectable(post);
+          return {
+            ...post,
+            postId: computeClubPostSelectionId(post),
+            selectable: eligibility.selectable,
+            effectiveContentStatus: eligibility.effectiveContentStatus,
+            unselectableReason: eligibility.selectable ? undefined : eligibility.reason,
+          };
+        });
+        sendJson(res, 200, {
+          ...feed,
+          posts: enrichedPosts,
+        });
         return;
       }
 
@@ -1333,9 +1456,18 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       if (method === "POST" && pathname === "/api/runs") {
         const body = await readJsonBody(req);
         const mode = parseMode(body.mode);
-        const clubPosts: ClubPost[] | undefined =
-          body.clubPosts !== undefined
-            ? ClubPostsSelectionArraySchema.parse(body.clubPosts)
+        const rawSelection = body.newsSelection ?? body.clubNewsSelection;
+        const rawItems = body.newsItems ?? body.clubPosts;
+        if (rawSelection !== undefined && rawItems !== undefined) {
+          throw new HttpError(400, "Chỉ được truyền một nguồn tin: newsSelection hoặc newsItems.");
+        }
+        const clubPosts: ClubPost[] | undefined = rawSelection
+          ? resolveClubNewsSelection(
+              path.join(runsDir, "_club-news"),
+              ClubNewsSelectionInputSchema.parse(rawSelection),
+            )
+          : rawItems !== undefined
+            ? ClubPostsSelectionArraySchema.parse(rawItems)
             : undefined;
         const brief = CreatorBriefSchema.parse(body.brief);
         const { workflow } = buildWorkflow(mode, {

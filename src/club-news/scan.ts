@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { isConfiguredSecret, loadConfig } from "../config.ts";
+import { loadConfig } from "../config.ts";
 import { readJsonFile, writeJsonAtomic } from "../utils/fs.ts";
 import { sha256Short } from "../utils/text.ts";
 import {
@@ -9,17 +9,25 @@ import {
   ClubPostsSelectionArraySchema,
   ClubScanBundleSchema,
   ScanWindowSchema,
+  evaluateClubPostSelectable,
   type ClubNewsArchiveStatus,
   type ClubNewsSelectionInput,
   type ClubPost,
+  type ClubPostDateStatus,
   type ClubScanBundle,
   type ClubScanItemError,
   type ClubScanResult,
   type ClubScanStatus,
   type ClubSourceKind,
+  type GitHubTrendingPeriod,
+  type NewsContentStatus,
+  type NewsItemType,
+  type NewsSourceConfig,
   type ScanWindow,
 } from "./contracts.ts";
-import { loadClubRegistry, resolveClubsFilePath, selectClubsForScan } from "./registry.ts";
+import { collectGitHubReleases } from "./github-releases.ts";
+import { collectGitHubTrending } from "./github-trending.ts";
+import { loadNewsSourcesRegistry, selectNewsSourcesForScan } from "./registry.ts";
 import { deduplicateClubPosts, getClubPostDedupKey } from "./sources.ts";
 import { collectClubNewsViaTavily, type TavilyClubSearchConfig } from "./tavily-club.ts";
 
@@ -142,38 +150,75 @@ export interface ClubScanExecutionOptions {
   projectRoot?: string;
   envFilePath?: string;
   searchConfig?: TavilyClubSearchConfig;
+  githubApiBaseUrl?: string;
+  githubTrendingBaseUrl?: string;
+  githubToken?: string;
   fetchImpl?: typeof fetch;
   now?: Date;
 }
 
-function resolveTavilySearchConfig(options: ClubScanExecutionOptions): TavilyClubSearchConfig {
-  const cfg = options.searchConfig
-    ? {
-        searchApiKey: options.searchConfig.searchApiKey,
-        searchBaseUrl: options.searchConfig.searchBaseUrl,
-        searchTimeoutMs: options.searchConfig.searchTimeoutMs,
-      }
-    : (() => {
-        const loaded = loadConfig({
-          mode: "live",
-          envFilePath:
-            options.envFilePath ??
-            (options.projectRoot ? path.join(options.projectRoot, ".env") : undefined),
-          preferFileEnv: true,
-        });
-        return {
-          searchApiKey: loaded.searchApiKey,
-          searchBaseUrl: loaded.searchBaseUrl,
-          searchTimeoutMs: loaded.searchTimeoutMs,
-        };
-      })();
-
-  if (!isConfiguredSecret(cfg.searchApiKey)) {
-    throw new Error(
-      "Thiếu SEARCH_API_KEY (Tavily API key) trong file .env để quét web các CLB. Hãy khai báo SEARCH_API_KEY trong file .env (hoặc mở Cài đặt trên Web Studio) rồi thử lại.",
-    );
+function readOptionalTavilySearchConfig(options: ClubScanExecutionOptions): TavilyClubSearchConfig {
+  if (options.searchConfig) {
+    return {
+      searchApiKey: options.searchConfig.searchApiKey,
+      searchBaseUrl: options.searchConfig.searchBaseUrl,
+      extractBaseUrl: options.searchConfig.extractBaseUrl,
+      searchTimeoutMs: options.searchConfig.searchTimeoutMs,
+    };
   }
-  return cfg;
+  const loaded = loadConfig({
+    mode: "live",
+    envFilePath:
+      options.envFilePath ??
+      (options.projectRoot ? path.join(options.projectRoot, ".env") : undefined),
+    preferFileEnv: true,
+  });
+  return {
+    searchApiKey: loaded.searchApiKey,
+    searchBaseUrl: loaded.searchBaseUrl,
+    searchTimeoutMs: loaded.searchTimeoutMs,
+  };
+}
+
+function sourceKindForProvider(provider: NewsSourceConfig["provider"]): ClubSourceKind {
+  if (provider === "github_releases") return "github_releases";
+  if (provider === "github_trending") return "github_trending";
+  return "tavily_discovery";
+}
+
+function runSourceScan(
+  source: NewsSourceConfig,
+  window: ScanWindow,
+  options: ClubScanExecutionOptions,
+  now: Date,
+  latest?: number,
+): Promise<ClubScanResult> {
+  if (source.provider === "github_releases") {
+    return collectGitHubReleases(source, window, {
+      fetchImpl: options.fetchImpl,
+      apiBaseUrl: options.githubApiBaseUrl,
+      githubToken: options.githubToken,
+      now,
+      latest,
+    });
+  }
+  if (source.provider === "github_trending") {
+    return collectGitHubTrending(source, window, {
+      fetchImpl: options.fetchImpl,
+      trendingBaseUrl: options.githubTrendingBaseUrl,
+      apiBaseUrl: options.githubApiBaseUrl,
+      githubToken: options.githubToken,
+      now,
+      latest,
+    });
+  }
+  const searchConfig = readOptionalTavilySearchConfig(options);
+  return collectClubNewsViaTavily(source, window, {
+    ...searchConfig,
+    fetchImpl: options.fetchImpl,
+    now,
+    latest,
+  });
 }
 
 export async function scanClubs(
@@ -193,23 +238,15 @@ export async function scanClubs(
   const adapters =
     options.adapters ??
     (() => {
-      const searchConfig = resolveTavilySearchConfig(options);
-      const clubsPath = resolveClubsFilePath(
-        options.projectRoot ?? process.cwd(),
-        options.clubsFilePath,
-      );
-      const registry = loadClubRegistry(clubsPath);
-      const selectedClubs = selectClubsForScan(registry, options.clubIds);
-      return selectedClubs.map((club) => ({
-        clubId: club.clubId,
-        clubName: club.clubName,
-        sourceKind: "tavily_discovery" as const,
-        run: (w: ScanWindow) =>
-          collectClubNewsViaTavily(club, w, {
-            ...searchConfig,
-            fetchImpl: options.fetchImpl,
-            now,
-          }),
+      const { registry } = loadNewsSourcesRegistry(options.projectRoot ?? process.cwd(), {
+        customPath: options.clubsFilePath,
+      });
+      const selectedSources = selectNewsSourcesForScan(registry, options.clubIds);
+      return selectedSources.map((source) => ({
+        clubId: source.id,
+        clubName: source.name,
+        sourceKind: sourceKindForProvider(source.provider),
+        run: (w: ScanWindow) => runSourceScan(source, w, options, now),
       }));
     })();
 
@@ -249,29 +286,21 @@ export async function scanLatestClubs(
   const now = options.now ?? new Date();
   const scannedAt = now.toISOString();
   const fallbackWindow = getVietnamWeekWindow(now);
-  const searchConfig = resolveTavilySearchConfig(options);
-  const clubsPath = resolveClubsFilePath(
-    options.projectRoot ?? process.cwd(),
-    options.clubsFilePath,
-  );
-  const registry = loadClubRegistry(clubsPath);
-  const selectedClubs = selectClubsForScan(registry, options.clubIds);
+  const { registry } = loadNewsSourcesRegistry(options.projectRoot ?? process.cwd(), {
+    customPath: options.clubsFilePath,
+  });
+  const selectedSources = selectNewsSourcesForScan(registry, options.clubIds);
 
   const results: ClubScanResult[] = [];
-  for (const club of selectedClubs) {
+  for (const source of selectedSources) {
     try {
-      const res = await collectClubNewsViaTavily(club, fallbackWindow, {
-        ...searchConfig,
-        fetchImpl: options.fetchImpl,
-        now,
-        latest: limit,
-      });
+      const res = await runSourceScan(source, fallbackWindow, options, now, limit);
       results.push(res);
     } catch (err) {
       results.push({
-        clubId: club.clubId,
-        clubName: club.clubName,
-        sourceKind: "tavily_discovery",
+        clubId: source.id,
+        clubName: source.name,
+        sourceKind: sourceKindForProvider(source.provider),
         window: fallbackWindow,
         scannedAt,
         status: "failed",
@@ -334,6 +363,10 @@ export interface WeeklyClubNewsFeed {
 }
 
 function getPostFilterDate(post: ClubPost): string | undefined {
+  if (post.dateStatus === "observed" && post.observedAt) {
+    const vnDate = formatVietnamDate(new Date(post.observedAt));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(vnDate)) return vnDate;
+  }
   if (post.publishedAt) {
     const vnDate = formatVietnamDate(new Date(post.publishedAt));
     if (/^\d{4}-\d{2}-\d{2}$/.test(vnDate)) return vnDate;
@@ -442,13 +475,23 @@ export interface ClubNewsSelectionPreview {
   sourceKind: ClubSourceKind;
   publishedAt?: string;
   eventDate?: string;
+  observedAt?: string;
   registrationDeadline?: string;
   organizer?: string;
-  dateStatus: "published" | "event_date" | "unconfirmed";
+  author?: string;
+  dateStatus: ClubPostDateStatus;
   listingStatus?: string;
+  contentStatus: NewsContentStatus;
+  itemType?: NewsItemType;
+  trendingPeriod?: GitHubTrendingPeriod;
+  trendingListUrl?: string;
+  trendingStats?: string;
+  releaseTag?: string;
+  prerelease?: boolean;
   needsReview: boolean;
   reviewReason?: string;
   selectable: boolean;
+  unselectableReason?: string;
   textPreview: string;
 }
 
@@ -481,13 +524,15 @@ export function computeClubPostSelectionId(post: ClubPost): string {
     organizer: post.organizer ?? "",
     publishedAt: post.publishedAt ?? "",
     eventDate: post.eventDate ?? "",
+    observedAt: post.observedAt ?? "",
+    contentStatus: post.contentStatus ?? "",
     registrationDeadline: post.registrationDeadline ?? "",
   };
   return `CN-${sha256Short(JSON.stringify(canonical), 12)}`;
 }
 
 /**
- * Lists weekly club news with deterministic postIds and archive status for chat/CLI selection.
+ * Lists weekly club/tech news with deterministic postIds, contentStatus eligibility, and archive status.
  */
 export function listClubNewsForSelection(
   clubNewsDir: string,
@@ -507,11 +552,9 @@ export function listClubNewsForSelection(
 
   const posts: ClubNewsSelectionPreview[] = feed.posts.map((post) => {
     const trimmedText = post.text.trim();
-    const selectable = trimmedText.length >= 10;
-    const needsReview = Boolean(post.needsReview || !selectable);
-    const reviewReason =
-      post.reviewReason ??
-      (!selectable ? "Thiếu nội dung gốc để đưa vào phiên viết" : undefined);
+    const eligibility = evaluateClubPostSelectable(post);
+    const needsReview = Boolean(post.needsReview || !eligibility.selectable);
+    const reviewReason = post.reviewReason ?? eligibility.reason;
 
     return {
       postId: computeClubPostSelectionId(post),
@@ -522,16 +565,32 @@ export function listClubNewsForSelection(
       sourceKind: post.sourceKind,
       publishedAt: post.publishedAt,
       eventDate: post.eventDate,
+      observedAt: post.observedAt,
       registrationDeadline: post.registrationDeadline,
       organizer: post.organizer,
+      author: post.author,
       dateStatus:
         post.dateStatus ??
-        (post.publishedAt ? "published" : post.eventDate ? "event_date" : "unconfirmed"),
+        (post.observedAt
+          ? "observed"
+          : post.publishedAt
+            ? "published"
+            : post.eventDate
+              ? "event_date"
+              : "unconfirmed"),
       listingStatus: post.listingStatus,
+      contentStatus: eligibility.effectiveContentStatus,
+      itemType: post.itemType,
+      trendingPeriod: post.trendingPeriod,
+      trendingListUrl: post.trendingListUrl,
+      trendingStats: post.trendingStats,
+      releaseTag: post.releaseTag,
+      prerelease: post.prerelease,
       needsReview,
       reviewReason,
-      selectable,
-      textPreview: trimmedText.slice(0, 220),
+      selectable: eligibility.selectable,
+      unselectableReason: eligibility.selectable ? undefined : eligibility.reason,
+      textPreview: (post.previewSnippet || trimmedText).slice(0, 220),
     };
   });
 
@@ -546,7 +605,7 @@ export function listClubNewsForSelection(
 }
 
 /**
- * Resolves 1..5 postIds against the weekly archive, verifying each ID exists, is unchanged, and has content.
+ * Resolves 1..5 postIds against the weekly archive, verifying each ID exists, is unchanged, and has eligible content.
  */
 export function resolveClubNewsSelection(
   clubNewsDir: string,
@@ -558,7 +617,7 @@ export function resolveClubNewsSelection(
 
   if (feed.clubs.length === 0) {
     throw new Error(
-      `Kho tin CLB tuần ${validWindow.from}..${validWindow.to} chưa có lượt quét hợp lệ. Hãy chạy scan-clubs trước.`,
+      `Kho tin tuần ${validWindow.from}..${validWindow.to} chưa có lượt quét hợp lệ. Hãy chạy scan-news trước.`,
     );
   }
 
@@ -572,12 +631,13 @@ export function resolveClubNewsSelection(
     const found = byPostId.get(postId);
     if (!found) {
       throw new Error(
-        `Không tìm thấy mã bài "${postId}" trong kho tuần ${validWindow.from}..${validWindow.to} (mã sai hoặc nội dung bài đã thay đổi kể từ lúc xem — hãy gọi lại club-news để chọn lại).`,
+        `Không tìm thấy mã bài "${postId}" trong kho tuần ${validWindow.from}..${validWindow.to} (mã sai hoặc nội dung bài đã thay đổi kể từ lúc xem — hãy gọi lại news-list để chọn lại).`,
       );
     }
-    if (found.text.trim().length < 10) {
+    const eligibility = evaluateClubPostSelectable(found);
+    if (!eligibility.selectable) {
       throw new Error(
-        `Bài "${postId}" (${found.title}) chưa đủ nội dung gốc/caption để đưa vào phiên viết.`,
+        `Mục "${postId}" (${found.title}) chưa đủ nội dung hoặc chưa đủ điều kiện đưa vào phiên viết: ${eligibility.reason ?? "Chờ bổ sung nội dung"}.`,
       );
     }
     selected.push(found);

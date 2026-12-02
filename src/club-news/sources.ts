@@ -240,7 +240,11 @@ export function buildClubSourceBundle(posts: ClubPost[]): SourcesInputFile {
     const sourceId = formatSourceId(i + 1, "CLUB");
     const normUrl = normalizeHttpUrl(post.url) ?? post.url;
     const thirdParty = isThirdPartyClubRepost(post);
-    const authorOrOrg = post.organizer?.trim() || post.clubName?.trim() || post.clubId;
+    const authorOrOrg =
+      post.author?.trim() ||
+      post.organizer?.trim() ||
+      post.clubName?.trim() ||
+      post.clubId;
 
     const resolvedOriginId =
       post.originId !== undefined
@@ -252,9 +256,11 @@ export function buildClubSourceBundle(posts: ClubPost[]): SourcesInputFile {
     const originConfirmed =
       post.originConfirmed !== undefined
         ? post.originConfirmed
-        : post.sourceKind === "tavily_discovery" || thirdParty
-          ? false
-          : resolvedOriginId !== null;
+        : post.sourceKind === "github_releases" || post.sourceKind === "github_trending"
+          ? true
+          : post.sourceKind === "tavily_discovery" || thirdParty
+            ? false
+            : resolvedOriginId !== null;
 
     sources.push({
       sourceId,

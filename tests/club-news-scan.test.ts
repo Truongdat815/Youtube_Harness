@@ -5,16 +5,25 @@ import os from "node:os";
 import path from "node:path";
 import { executeCli } from "../src/cli/commands.ts";
 import { collectCocSaiGonProjects } from "../src/club-news/coc-sai-gon.ts";
-import type { ClubConfig, ClubPost } from "../src/club-news/contracts.ts";
+import type { ClubConfig, ClubPost, NewsSourceConfig } from "../src/club-news/contracts.ts";
+import { collectGitHubReleases } from "../src/club-news/github-releases.ts";
+import {
+  collectGitHubTrending,
+  parseGitHubTrendingHtml,
+} from "../src/club-news/github-trending.ts";
 import {
   getDefaultClubRegistry,
   loadClubRegistry,
+  loadNewsSourcesRegistry,
+  matchesSourceUrlScope,
   normalizeDomainEntry,
+  normalizePathPrefixEntry,
   removeClubConfig,
   selectClubsForScan,
   slugifyClubId,
   toggleClubConfig,
   upsertClubConfig,
+  upsertNewsSource,
 } from "../src/club-news/registry.ts";
 import {
   computeClubPostSelectionId,
@@ -29,6 +38,10 @@ import {
   validateScanWindow,
 } from "../src/club-news/scan.ts";
 import { collectClubNewsViaTavily } from "../src/club-news/tavily-club.ts";
+import {
+  detectUnavailableArticleBody,
+  extractTavilyArticles,
+} from "../src/club-news/tavily-extract.ts";
 import { writeJsonAtomic } from "../src/utils/fs.ts";
 import { MockModelAdapter } from "../src/adapters/model.ts";
 import { MockSearchAdapter } from "../src/adapters/search.ts";
@@ -528,16 +541,39 @@ test("collectCocSaiGonProjects with latest sorts newest-first and bounds window"
   assert.equal(result3.posts[2].dateStatus, "unconfirmed");
 });
 
-test("club registry helpers manage clubs.json cleanly (slugify, normalizeDomain, upsert, toggle, remove, select)", () => {
+test("club/news registry supports clubs.json migration, news-sources.json priority, and URL path scope filtering", () => {
   assert.equal(slugifyClubId("CLB Truyền thông Cóc Sài Gòn!"), "clb-truyen-thong-coc-sai-gon");
   assert.equal(slugifyClubId("Đoàn Hội FPTU"), "doan-hoi-fptu");
   assert.equal(normalizeDomainEntry("https://www.Facebook.com/cocsaigonfptu"), "facebook.com");
   assert.equal(normalizeDomainEntry("cocsaigon.club/"), "cocsaigon.club");
+  assert.equal(normalizePathPrefixEntry("/blogs/devops/"), "/blogs/devops");
+  assert.equal(
+    normalizePathPrefixEntry("https://aws.amazon.com/blogs/devops/"),
+    "aws.amazon.com/blogs/devops",
+  );
+
+  // Path prefix filtering on same domain: devops allowed, compute rejected
+  assert.equal(
+    matchesSourceUrlScope(
+      "https://aws.amazon.com/blogs/devops/cdk-guide",
+      ["aws.amazon.com"],
+      ["/blogs/devops"],
+    ),
+    true,
+  );
+  assert.equal(
+    matchesSourceUrlScope(
+      "https://aws.amazon.com/blogs/compute/lambda-tips",
+      ["aws.amazon.com"],
+      ["/blogs/devops"],
+    ),
+    false,
+  );
 
   const tmpDir = makeTempDir("club-registry-");
   const clubsFile = path.join(tmpDir, "clubs.json");
 
-  // Missing file falls back to default registry with Cóc Sài Gòn
+  // Missing custom clubs.json falls back to default 1-club registry
   const initial = loadClubRegistry(clubsFile);
   assert.equal(initial.clubs.length, getDefaultClubRegistry().clubs.length);
   assert.equal(initial.clubs[0].clubId, "coc-sai-gon");
@@ -570,54 +606,185 @@ test("club registry helpers manage clubs.json cleanly (slugify, normalizeDomain,
   assert.equal(enabledOnly.length, 1);
   assert.equal(enabledOnly[0].clubId, "coc-sai-gon");
 
-  // Remove
+  // Migrating from legacy clubs.json at project root appends demo sources AFTER legacy entries
+  const migrated = loadNewsSourcesRegistry(tmpDir);
+  assert.equal(migrated.paths.legacyFallback, true);
+  assert.ok(migrated.registry.sources.some((s) => s.id === "clb-lap-trinh-f-code"));
+  assert.ok(migrated.registry.sources.some((s) => s.id === "deepseek-harness-releases"));
+  assert.ok(migrated.registry.sources.some((s) => s.id === "github-trending-weekly"));
+  assert.ok(migrated.registry.sources.some((s) => s.id === "aws-devops-blog"));
+
+  // Saving to project root writes news-sources.json and takes precedence over clubs.json
+  const savedDemo = upsertNewsSource(tmpDir, {
+    id: "custom-aws",
+    name: "AWS Builder Custom",
+    provider: "tavily",
+    queries: ["AWS Builder tutorial"],
+    includeDomains: ["builder.aws.com"],
+  });
+  assert.ok(savedDemo.writtenPath.endsWith("news-sources.json"));
+  assert.equal(fs.existsSync(path.join(tmpDir, "news-sources.json")), true);
+
+  const afterNewFile = loadNewsSourcesRegistry(tmpDir);
+  assert.equal(afterNewFile.paths.legacyFallback, false);
+  assert.ok(afterNewFile.registry.sources.some((s) => s.id === "custom-aws"));
+
+  // Remove legacy
   const removed = removeClubConfig(clubsFile, "clb-lap-trinh-f-code");
   assert.equal(removed.removed.clubId, "clb-lap-trinh-f-code");
-  assert.throws(() => removeClubConfig(clubsFile, "missing-club"), /Không tìm thấy CLB/);
+  assert.throws(() => removeClubConfig(clubsFile, "missing-club"), /Không tìm thấy/);
 });
 
-test("collectClubNewsViaTavily sends domains/bearer headers, maps tavily_discovery, deduplicates URLs, and redacts API key", async () => {
-  const club: ClubConfig = {
-    clubId: "f-code",
-    clubName: "F-Code",
+test("extractTavilyArticles separates article_text, failed_results, login walls, empty bodies, timeout, and unexpected URLs", async () => {
+  assert.ok(detectUnavailableArticleBody("Sign in to continue reading this article."));
+  assert.equal(
+    detectUnavailableArticleBody(
+      "Hướng dẫn từng bước triển khai pipeline AWS CodePipeline và CDK chi tiết cho ứng dụng Node.js production với bài kiểm thử tự động.",
+    ),
+    null,
+  );
+
+  // Batch with 2 URLs -> 1 article_text + 1 failed_results + 1 out-of-scope URL ignored
+  const batchRes = await extractTavilyArticles(
+    [
+      "https://aws.amazon.com/blogs/devops/tutorial-a?utm_source=x",
+      "https://aws.amazon.com/blogs/devops/tutorial-a",
+      "https://aws.amazon.com/blogs/devops/blocked-b",
+    ],
+    {
+      apiKey: "tvly-secret-extract-key",
+      fetchImpl: (async (_u: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { urls?: string[] };
+        // Deduplicated from 3 inputs to 2 unique URLs
+        assert.equal(body.urls?.length, 2);
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                url: "https://aws.amazon.com/blogs/devops/tutorial-a",
+                raw_content:
+                  "Trong bài hướng dẫn này, bạn sẽ dựng một hệ thống CI/CD hoàn chỉnh trên AWS với CodeBuild, CodeDeploy và CloudFormation từng bước rõ ràng.",
+              },
+              {
+                url: "https://evil.example.org/outside-scope",
+                raw_content: "Unexpected URL not in requested batch should be ignored completely.",
+              },
+            ],
+            failed_results: [
+              {
+                url: "https://aws.amazon.com/blogs/devops/blocked-b",
+                error: "403 Forbidden from origin with tvly-secret-extract-key",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch,
+    },
+  );
+
+  assert.equal(batchRes.outcomes.size, 2);
+  assert.equal(
+    batchRes.outcomes.get("https://aws.amazon.com/blogs/devops/tutorial-a")?.contentStatus,
+    "article_text",
+  );
+  const failedOutcome = batchRes.outcomes.get("https://aws.amazon.com/blogs/devops/blocked-b");
+  assert.equal(failedOutcome?.contentStatus, "unavailable");
+  assert.equal(failedOutcome?.error?.includes("tvly-secret-extract-key"), false);
+  assert.equal(batchRes.outcomes.has("https://evil.example.org/outside-scope"), false);
+
+  // Login-wall & empty response -> unavailable
+  const gateRes = await extractTavilyArticles(
+    ["https://example.com/login-wall", "https://example.com/empty"],
+    {
+      apiKey: "tvly-secret-extract-key",
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              { url: "https://example.com/login-wall", raw_content: "Please Sign In to view this page." },
+              { url: "https://example.com/empty", raw_content: "   " },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as typeof fetch,
+    },
+  );
+  assert.equal(gateRes.outcomes.get("https://example.com/login-wall")?.contentStatus, "unavailable");
+  assert.equal(gateRes.outcomes.get("https://example.com/empty")?.contentStatus, "unavailable");
+});
+
+test("collectClubNewsViaTavily runs Search + single deduplicated Extract, filters path prefixes & dates, keeps failed items as unavailable, and redacts key", async () => {
+  const source: NewsSourceConfig = {
+    id: "aws-devops-blog",
+    name: "AWS DevOps Blog Tutorials",
+    provider: "tavily",
     enabled: true,
-    queries: ["F-Code sự kiện 2026", "F-Code tuyển CTV 2026"],
-    includeDomains: ["facebook.com"],
+    queries: ["AWS DevOps tutorial", "AWS DevOps CDK guide"],
+    includeDomains: ["aws.amazon.com"],
     excludeDomains: ["spam.example"],
+    includePathPrefixes: ["/blogs/devops"],
     maxResults: 5,
   };
   const window = validateScanWindow("2026-11-30", "2026-12-06");
-  const seenPayloads: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
+  const searchPayloads: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
+  let extractCalls = 0;
 
-  const res = await collectClubNewsViaTavily(club, window, {
+  const res = await collectClubNewsViaTavily(source, window, {
     searchApiKey: "tvly-secret-token-xyz",
     searchBaseUrl: "https://api.tavily.com/search",
     now: new Date("2026-12-02T03:00:00Z"),
     fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+      const targetUrl = String(url);
       const headers = new Headers(init?.headers);
-      seenPayloads.push({
-        url: String(url),
-        auth: headers.get("Authorization"),
-        body: JSON.parse(String(init?.body ?? "{}")),
-      });
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      if (targetUrl.endsWith("/extract")) {
+        extractCalls += 1;
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                url: "https://aws.amazon.com/blogs/devops/cdk-cicd",
+                raw_content:
+                  "Hướng dẫn chi tiết giúp người xem tự dựng pipeline CI/CD đa môi trường bằng AWS CDK TypeScript, thiết lập kiểm thử tự động và triển khai an toàn.",
+              },
+              {
+                url: "https://aws.amazon.com/blogs/devops/login-gated",
+                raw_content: "Log in or Create an account to continue.",
+              },
+            ],
+            failed_results: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      searchPayloads.push({ url: targetUrl, auth: headers.get("Authorization"), body });
       return new Response(
         JSON.stringify({
           results: [
             {
-              title: "F-Code Recruiting 2026",
-              url: "https://www.facebook.com/fcodefpt/posts/101?fbclid=abc123",
-              content: "CLB Lập trình F-Code mở đơn tuyển cộng tác viên mùa đông 2026 đến ngày 05/12/2026.",
+              title: "Dựng CI/CD bằng AWS CDK",
+              url: "https://aws.amazon.com/blogs/devops/cdk-cicd?utm_medium=rss",
+              content: "Đoạn snippet ngắn từ Search về bài hướng dẫn CDK CI/CD.",
+              author: "Nguyen DevOps",
               published_date: "2026-12-01",
             },
             {
-              title: "F-Code Short Snippet",
-              url: "https://facebook.com/fcodefpt/posts/short",
-              content: "Ngắn",
+              title: "Compute blog outside prefix",
+              url: "https://aws.amazon.com/blogs/compute/lambda-deep-dive",
+              content: "Bài thuộc compute không nằm trong /blogs/devops nên phải bị loại.",
+              published_date: "2026-12-01",
             },
             {
-              title: "Out of window old post",
-              url: "https://facebook.com/fcodefpt/posts/old",
-              content: "Bài viết năm ngoái từ tháng 01/2026 vẫn đủ dài nhưng ngoài tuần.",
+              title: "Gated tutorial without date",
+              url: "https://aws.amazon.com/blogs/devops/login-gated",
+              content: "Trang này yêu cầu đăng nhập khi Extract.",
+            },
+            {
+              title: "Old DevOps article outside window",
+              url: "https://aws.amazon.com/blogs/devops/old-2025",
+              content: "Bài viết cũ ngoài khoảng ngày tuần.",
               published_date: "2026-01-10",
             },
           ],
@@ -627,24 +794,29 @@ test("collectClubNewsViaTavily sends domains/bearer headers, maps tavily_discove
     }) as typeof fetch,
   });
 
-  assert.equal(seenPayloads.length, 2);
-  assert.equal(seenPayloads[0].auth, "Bearer tvly-secret-token-xyz");
-  assert.deepEqual(seenPayloads[0].body.include_domains, ["facebook.com"]);
-  assert.deepEqual(seenPayloads[0].body.exclude_domains, ["spam.example"]);
+  assert.equal(searchPayloads.length, 2);
+  assert.equal(extractCalls, 1);
+  assert.equal(searchPayloads[0].auth, "Bearer tvly-secret-token-xyz");
+  assert.deepEqual(searchPayloads[0].body.include_domains, ["aws.amazon.com"]);
+  assert.equal(searchPayloads[0].body.start_date, "2026-11-30");
+  assert.equal(searchPayloads[0].body.end_date, "2026-12-06");
 
-  assert.equal(res.status, "complete");
-  assert.equal(res.sourceKind, "tavily_discovery");
-  // Query 1 and Query 2 returned the same normalized permalink (without fbclid) -> deduplicated to 1 + 1 undated = 2
+  // 1 article_text + 1 unavailable (compute outside prefix excluded, old outside window excluded, duplicate merged)
+  assert.equal(res.status, "partial");
   assert.equal(res.posts.length, 2);
-  assert.equal(res.posts[0].url, "https://facebook.com/fcodefpt/posts/101");
-  assert.equal(res.posts[0].sourceKind, "tavily_discovery");
-  assert.equal(res.posts[0].originConfirmed, false);
+  assert.equal(res.posts[0].url, "https://aws.amazon.com/blogs/devops/cdk-cicd");
+  assert.equal(res.posts[0].contentStatus, "article_text");
+  assert.equal(res.posts[0].itemType, "article");
+  assert.equal(res.posts[0].author, "Nguyen DevOps");
   assert.equal(res.posts[0].dateStatus, "published");
+
+  assert.equal(res.posts[1].url, "https://aws.amazon.com/blogs/devops/login-gated");
+  assert.equal(res.posts[1].contentStatus, "unavailable");
   assert.equal(res.posts[1].dateStatus, "unconfirmed");
   assert.equal(res.posts[1].needsReview, true);
 
   // Error redaction check
-  const errRes = await collectClubNewsViaTavily(club, window, {
+  const errRes = await collectClubNewsViaTavily(source, window, {
     searchApiKey: "tvly-secret-token-xyz",
     fetchImpl: (async () =>
       new Response("Unauthorized token tvly-secret-token-xyz", { status: 401 })) as typeof fetch,
@@ -653,110 +825,285 @@ test("collectClubNewsViaTavily sends domains/bearer headers, maps tavily_discove
   assert.equal(errRes.errors[0].message.includes("tvly-secret-token-xyz"), false);
 });
 
-test("refreshAndListClubNews scans multiple clubs via Tavily, falls back to latest when empty, filters clubIds, and resolves selections", async () => {
-  const tmpDir = makeTempDir("club-refresh-multi-");
-  const archiveDir = path.join(tmpDir, "runs", "_club-news");
-  const clubsFile = path.join(tmpDir, "clubs.json");
-  upsertClubConfig(clubsFile, {
-    clubId: "coc-sai-gon",
-    clubName: "Cóc Sài Gòn",
-    queries: ["Cóc Sài Gòn 2026"],
-    includeDomains: ["cocsaigon.club", "facebook.com"],
-  });
-  upsertClubConfig(clubsFile, {
-    clubId: "f-code",
-    clubName: "F-Code",
-    queries: ["F-Code 2026"],
-    includeDomains: ["facebook.com"],
-  });
+test("collectGitHubReleases maps stable, prerelease, skips draft/out-of-window, and runs without SEARCH_API_KEY", async () => {
+  const source: NewsSourceConfig = {
+    id: "deepseek-harness-releases",
+    name: "DeepSeek Harness Releases",
+    provider: "github_releases",
+    enabled: true,
+    queries: [],
+    includeDomains: [],
+    excludeDomains: [],
+    includePathPrefixes: [],
+    repository: "deepseek-ai/deepseek-harness",
+    maxResults: 5,
+  };
+  const window = validateScanWindow("2026-11-30", "2026-12-06");
 
-  const currentWindow = validateScanWindow("2026-11-30", "2026-12-06");
-  const fakeTavilyFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body ?? "{}")) as { query?: string };
-    if (body.query?.includes("F-Code")) {
-      return new Response(
-        JSON.stringify({
-          results: [
-            {
-              title: "F-Code Hackathon 2026",
-              url: "https://facebook.com/fcodefpt/posts/hack-2026",
-              content: "CLB Lập trình F-Code tổ chức cuộc thi lập trình Hackathon ngày 20/11/2026.",
-              published_date: "2026-11-18",
-            },
-          ],
-        }),
+  const res = await collectGitHubReleases(source, window, {
+    now: new Date("2026-12-02T03:00:00Z"),
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify([
+          {
+            id: 1001,
+            tag_name: "v0.2.2",
+            name: "Stable CLI & Cordis Hook",
+            html_url: "https://github.com/deepseek-ai/deepseek-harness/releases/tag/v0.2.2",
+            body: "Thay đổi đáng chú ý: bổ sung tool sandbox và cải thiện streaming cho plugin DSH.",
+            draft: false,
+            prerelease: false,
+            published_at: "2026-12-01T10:00:00Z",
+            author: { login: "dsh-bot" },
+          },
+          {
+            id: 1002,
+            tag_name: "v0.3.0-rc.1",
+            name: "Preview RC1",
+            html_url: "https://github.com/deepseek-ai/deepseek-harness/releases/tag/v0.3.0-rc.1",
+            body: "Bản thử nghiệm hỗ trợ đa agent song song và tối ưu hiệu năng context.",
+            draft: false,
+            prerelease: true,
+            published_at: "2026-12-02T02:00:00Z",
+            author: { login: "dsh-bot" },
+          },
+          {
+            id: 1003,
+            tag_name: "v0.3.0-draft",
+            name: "Internal Draft",
+            html_url: "https://github.com/deepseek-ai/deepseek-harness/releases/tag/v0.3.0-draft",
+            body: "Draft release should never be returned.",
+            draft: true,
+            prerelease: false,
+            published_at: "2026-12-02T02:00:00Z",
+          },
+          {
+            id: 1004,
+            tag_name: "v0.1.0",
+            name: "Old Release",
+            html_url: "https://github.com/deepseek-ai/deepseek-harness/releases/tag/v0.1.0",
+            body: "Bản phát hành cũ từ tháng trước, ngoài kỳ tuần hiện tại.",
+            draft: false,
+            prerelease: false,
+            published_at: "2026-11-01T10:00:00Z",
+          },
+        ]),
         { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    }
-    return new Response(
-      JSON.stringify({
-        results: [
-          {
-            title: "CON ĐƯỜNG KHÁT VỌNG 2026",
-            url: "https://cocsaigon.club/project/con_duong_khat_vong_2026",
-            content: "CLB Truyền thông Cóc Sài Gòn tổ chức Con Đường Khát Vọng 2026 ngày 08/10/2026.",
-            published_date: "2026-10-08",
-          },
-          {
-            title: "Tuyển CTV Cóc Sài Gòn 2026",
-            url: "https://cocsaigon.club/project/tuyen-ctv-2026",
-            content: "CLB Truyền thông Cóc Sài Gòn mở đơn tuyển CTV từ 17/09/2026 đến 24/09/2026.",
-            published_date: "2026-09-17",
-          },
-        ],
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
-  }) as typeof fetch;
-
-  // All results are dated before 2026-11-30 -> current week yields 0 posts -> triggers fallbackToLatestIfEmpty
-  const listing = await refreshAndListClubNews(archiveDir, {
-    window: currentWindow,
-    fallbackToLatestIfEmpty: 2,
-    clubsFilePath: clubsFile,
-    searchConfig: { searchApiKey: "tvly-test-key" },
-    fetchImpl: fakeTavilyFetch,
-    now: new Date("2026-12-02T03:00:00Z"),
+      )) as typeof fetch,
   });
 
-  assert.equal(listing.refreshed, true);
-  assert.equal(listing.fallbackUsed, "latest");
-  assert.deepEqual(listing.requestedWindow, currentWindow);
-  assert.equal(listing.archiveStatus, "ready");
-  assert.ok(fs.existsSync(listing.savedPath));
-  assert.equal(listing.clubs.length, 2);
-  assert.equal(listing.posts.length, 3);
-  assert.equal(listing.posts[0].clubId, "f-code");
-  assert.equal(listing.posts[0].title, "F-Code Hackathon 2026");
-  assert.equal(listing.posts[1].clubId, "coc-sai-gon");
-  assert.deepEqual(listing.window, {
-    from: "2026-09-17",
-    to: "2026-11-18",
-    timezone: "Asia/Ho_Chi_Minh",
-  });
-
-  // Filtering by clubIds scans and returns only F-Code
-  const fcodeOnly = await refreshAndListClubNews(archiveDir, {
-    latest: 2,
-    clubIds: ["f-code"],
-    clubsFilePath: clubsFile,
-    searchConfig: { searchApiKey: "tvly-test-key" },
-    fetchImpl: fakeTavilyFetch,
-    now: new Date("2026-12-02T03:00:00Z"),
-  });
-  assert.equal(fcodeOnly.clubs.length, 1);
-  assert.equal(fcodeOnly.clubs[0].clubId, "f-code");
-  assert.equal(fcodeOnly.posts.length, 1);
-
-  const resolved = resolveClubNewsSelection(archiveDir, {
-    window: listing.window,
-    postIds: [listing.posts[0].postId, listing.posts[1].postId],
-  });
-  assert.equal(resolved.length, 2);
-  assert.equal(resolved[0].sourceKind, "tavily_discovery");
+  assert.equal(res.status, "complete");
+  assert.equal(res.sourceKind, "github_releases");
+  assert.equal(res.posts.length, 2);
+  assert.equal(res.posts[0].prerelease, true);
+  assert.ok(res.posts[0].title.includes("Prerelease"));
+  assert.equal(res.posts[0].itemType, "release");
+  assert.equal(res.posts[0].releaseTag, "v0.3.0-rc.1");
+  assert.equal(res.posts[0].contentStatus, "article_text");
+  assert.equal(res.posts[1].prerelease, false);
+  assert.equal(res.posts[1].releaseTag, "v0.2.2");
 });
 
-test("CLI clubs subcommand adds, lists, toggles, and removes clubs cleanly", async () => {
+test("collectGitHubTrending parses HTML fixture, deduplicates, reads README, uses observedAt, and handles README errors", async () => {
+  const sampleHtml = `
+    <article class="Box-row">
+      <h2 class="h3 lh-condensed"><a href="/acme/cool-agent">acme / cool-agent</a></h2>
+      <p class="col-9 color-fg-muted my-1 pr-4">Open source coding harness for terminal workflows.</p>
+      <a href="/acme/cool-agent/stargazers">12,340</a>
+      <span>1,850 stars this week</span>
+    </article>
+    <article class="Box-row">
+      <h2 class="h3 lh-condensed"><a href="/acme/cool-agent?tab=readme">acme / cool-agent</a></h2>
+      <p>Duplicate row must be deduplicated.</p>
+    </article>
+    <article class="Box-row">
+      <h2 class="h3 lh-condensed"><a href="/acme/no-readme-repo">acme / no-readme-repo</a></h2>
+      <p>Repo without accessible README.</p>
+      <span>900 stars this week</span>
+    </article>
+  `;
+  const parsedRows = parseGitHubTrendingHtml(sampleHtml);
+  assert.equal(parsedRows.length, 2);
+  assert.equal(parsedRows[0].repoSlug, "acme/cool-agent");
+  assert.ok(parsedRows[0].statsText?.includes("1,850 stars this week"));
+
+  const source: NewsSourceConfig = {
+    id: "github-trending-weekly",
+    name: "GitHub Trending tuần",
+    provider: "github_trending",
+    enabled: true,
+    queries: [],
+    includeDomains: [],
+    excludeDomains: [],
+    includePathPrefixes: [],
+    trendingPeriod: "weekly",
+    maxResults: 5,
+  };
+  const window = validateScanWindow("2026-11-30", "2026-12-06");
+
+  const res = await collectGitHubTrending(source, window, {
+    now: new Date("2026-12-02T03:00:00Z"),
+    fetchImpl: (async (url: string | URL | Request) => {
+      const target = String(url);
+      if (target.includes("/trending")) {
+        return new Response(sampleHtml, {
+          status: 200,
+          headers: { "Content-Type": "text/html" },
+        });
+      }
+      if (target.includes("acme/cool-agent/readme")) {
+        const readmeBody =
+          "# Cool Agent\nCool Agent giúp lập trình viên tự động hóa quy trình kiểm thử và review code ngay trên terminal.";
+        return new Response(
+          JSON.stringify({
+            encoding: "base64",
+            content: Buffer.from(readmeBody, "utf8").toString("base64"),
+            html_url: "https://github.com/acme/cool-agent/blob/main/README.md",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch,
+  });
+
+  assert.equal(res.status, "partial");
+  assert.equal(res.posts.length, 2);
+  assert.equal(res.posts[0].sourceKind, "github_trending");
+  assert.equal(res.posts[0].itemType, "repository");
+  assert.equal(res.posts[0].dateStatus, "observed");
+  assert.equal(res.posts[0].trendingPeriod, "weekly");
+  assert.equal(res.posts[0].trendingListUrl, "https://github.com/trending?since=weekly");
+  assert.equal(res.posts[0].contentStatus, "article_text");
+  assert.ok(res.posts[0].text.includes("Cool Agent giúp lập trình viên"));
+  assert.equal(res.posts[1].contentStatus, "unavailable");
+
+  // Past week scan returns empty because Trending is filtered by observedAt
+  const pastWindow = validateScanWindow("2026-11-23", "2026-11-29");
+  const pastRes = await collectGitHubTrending(source, pastWindow, {
+    now: new Date("2026-12-02T03:00:00Z"),
+    fetchImpl: (async () => {
+      throw new Error("Should not hit network for past trending window");
+    }) as typeof fetch,
+  });
+  assert.equal(pastRes.status, "complete");
+  assert.equal(pastRes.posts.length, 0);
+});
+
+test("refreshAndListClubNews runs GitHub without SEARCH_API_KEY, enforces snippet_only rejection, and filters sourceIds", async () => {
+  const prevSearchKey = process.env.SEARCH_API_KEY;
+  process.env.SEARCH_API_KEY = "";
+
+  try {
+    const tmpDir = makeTempDir("news-multi-source-");
+    const archiveDir = path.join(tmpDir, "runs", "_club-news");
+    const sourcesFile = path.join(tmpDir, "news-sources.json");
+
+    upsertNewsSource(tmpDir, {
+      id: "deepseek-harness-releases",
+      name: "DeepSeek Harness Releases",
+      provider: "github_releases",
+      repository: "deepseek-ai/deepseek-harness",
+    }, { customPath: sourcesFile });
+
+    const currentWindow = validateScanWindow("2026-11-30", "2026-12-06");
+    // Registry contains both GitHub and Tavily demo sources; selecting deepseek-harness-releases succeeds cleanly with SEARCH_API_KEY=""
+    const ghOnly = await refreshAndListClubNews(archiveDir, {
+      window: currentWindow,
+      clubsFilePath: sourcesFile,
+      clubIds: ["deepseek-harness-releases"],
+      projectRoot: tmpDir,
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify([
+            {
+              id: 501,
+              tag_name: "v0.2.5",
+              name: "Multi-Source Release",
+              html_url: "https://github.com/deepseek-ai/deepseek-harness/releases/tag/v0.2.5",
+              body: "Bổ sung hỗ trợ đọc release notes và kiểm chứng link gốc trong evidence.md.",
+              draft: false,
+              prerelease: false,
+              published_at: "2026-12-02T01:00:00Z",
+              author: { login: "dsh-team" },
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as typeof fetch,
+      now: new Date("2026-12-02T03:00:00Z"),
+    });
+
+    assert.equal(ghOnly.refreshed, true);
+    assert.equal(ghOnly.archiveStatus, "ready");
+    assert.equal(ghOnly.posts.length, 1);
+    assert.equal(ghOnly.posts[0].selectable, true);
+    assert.equal(ghOnly.posts[0].contentStatus, "article_text");
+
+    const resolved = resolveClubNewsSelection(archiveDir, {
+      window: ghOnly.window,
+      postIds: [ghOnly.posts[0].postId],
+    });
+    assert.equal(resolved.length, 1);
+    assert.equal(resolved[0].author, "dsh-team");
+
+    // snippet_only and legacy tavily without contentStatus (>10 chars) MUST NOT be selectable
+    const snippetOnlyWin = validateScanWindow("2026-11-23", "2026-11-29");
+    const snippetPost: ClubPost = {
+      clubId: "aws-devops-blog",
+      clubName: "AWS DevOps Blog",
+      url: "https://aws.amazon.com/blogs/devops/snippet-only-case",
+      title: "Snippet Only Item",
+      text: "Đoạn snippet này dài hơn 10 ký tự rất nhiều nhưng mới chỉ là kết quả Search.",
+      sourceKind: "tavily_discovery",
+      contentStatus: "snippet_only",
+      publishedAt: "2026-11-25",
+      retrievedAt: "2026-12-02T03:00:00Z",
+    };
+    const legacyTavilyPost: ClubPost = {
+      clubId: "aws-devops-blog",
+      clubName: "AWS DevOps Blog",
+      url: "https://aws.amazon.com/blogs/devops/legacy-tavily-case",
+      title: "Legacy Tavily Item",
+      text: "Bài Tavily cũ không có contentStatus dù dài trên 10 ký tự vẫn bị xem là snippet_only.",
+      sourceKind: "tavily_discovery",
+      publishedAt: "2026-11-25",
+      retrievedAt: "2026-12-02T03:00:00Z",
+    };
+    saveClubScanBundle(archiveDir, {
+      scannedAt: "2026-12-02T03:00:00Z",
+      window: snippetOnlyWin,
+      results: [
+        {
+          clubId: "aws-devops-blog",
+          clubName: "AWS DevOps Blog",
+          sourceKind: "tavily_discovery",
+          window: snippetOnlyWin,
+          scannedAt: "2026-12-02T03:00:00Z",
+          status: "complete",
+          posts: [snippetPost, legacyTavilyPost],
+          errors: [],
+        },
+      ],
+    });
+    const snippetListing = listClubNewsForSelection(archiveDir, snippetOnlyWin);
+    assert.equal(snippetListing.posts[0].selectable, false);
+    assert.equal(snippetListing.posts[0].contentStatus, "snippet_only");
+    assert.equal(snippetListing.posts[1].selectable, false);
+    assert.throws(
+      () =>
+        resolveClubNewsSelection(archiveDir, {
+          window: snippetOnlyWin,
+          postIds: [snippetListing.posts[0].postId],
+        }),
+      /snippet_only|Chờ bổ sung nội dung/,
+    );
+  } finally {
+    if (prevSearchKey === undefined) delete process.env.SEARCH_API_KEY;
+    else process.env.SEARCH_API_KEY = prevSearchKey;
+  }
+});
+
+test("CLI news-sources / clubs subcommands add, list, toggle, and remove sources cleanly", async () => {
   const tmpDir = makeTempDir("club-cli-reg-");
   const clubsFile = path.join(tmpDir, "clubs.json");
 
@@ -783,12 +1130,13 @@ test("CLI clubs subcommand adds, lists, toggles, and removes clubs cleanly", asy
 
   const outList: string[] = [];
   const codeList = await executeCli(
-    ["clubs", "list", "--clubs-file", clubsFile, "--json"],
+    ["news-sources", "list", "--sources-file", clubsFile, "--json"],
     { stdout: (t) => outList.push(t), stderr: () => {} },
   );
   assert.equal(codeList, 0);
   const parsed = JSON.parse(outList.join("\n"));
   assert.equal(parsed.clubs.length, 2);
+  assert.equal(parsed.sources.length, 2);
 
   const codeDis = await executeCli(
     ["clubs", "disable", "f-code", "--clubs-file", clubsFile],
@@ -805,9 +1153,9 @@ test("CLI clubs subcommand adds, lists, toggles, and removes clubs cleanly", asy
   assert.equal(loadClubRegistry(clubsFile).clubs.length, 1);
 });
 
-test("CLI scan-clubs validates --latest bounds and mutually exclusive flags", async () => {
+test("CLI scan-clubs / scan-news validates --latest bounds and mutually exclusive flags", async () => {
   const err1: string[] = [];
-  const code1 = await executeCli(["scan-clubs", "--latest", "0"], {
+  const code1 = await executeCli(["scan-news", "--latest", "0"], {
     stdout: () => {},
     stderr: (t) => err1.push(t),
   });

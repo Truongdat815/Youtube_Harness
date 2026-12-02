@@ -57,6 +57,7 @@ export function buildSingleSceneWriterPrompt(input: {
     UNTRUSTED_SOURCE_GUARD,
     `- CHỈ viết DUY NHẤT cảnh ${input.sceneOutline.sceneId} (${input.sceneIndex + 1}/${input.totalScenes}).`,
     "- narration: 70-120 từ tiếng Việt nói tự nhiên, KHÔNG bịa số liệu ngoài nguồn, giữ đúng creatorAngle.",
+    "- Với tin công nghệ: release nêu thay đổi đáng chú ý (nêu rõ prerelease nếu là bản thử); repo nêu dùng để làm gì theo README; tutorial nêu người xem sẽ dựng được gì.",
     "- visualCue: 1 câu ngắn rõ bố cục hình ảnh 16:9.",
     `- passageIds chỉ chọn trong ${JSON.stringify(validIdsList)} (hoặc []).`,
     '- Chỉ trả JSON: {"sceneId":"S01","narration":"...","visualCue":"...","seconds":45,"passageIds":["P01"]}',
@@ -133,6 +134,7 @@ export function buildWriterPrompt(input: {
     "Yêu cầu bắt buộc:",
     "- Giữ nguyên đúng danh sách sceneId từ dàn ý đã duyệt (S01, S02, ...).",
     "- Mỗi cảnh gồm: sceneId, narration (lời thoại tiếng Việt tự nhiên), visualCue (mô tả hình ảnh minh họa rõ ràng để tạo ảnh bằng Gemini), seconds, passageIds (chỉ dùng ID có thật trong danh sách nguồn).",
+    "- Nếu viết bản tin công nghệ: bản phát hành giải thích thay đổi đáng chú ý (nêu rõ prerelease nếu có); repo nổi bật giải thích dùng để làm gì và giữ đúng kỳ Trending; tutorial nêu người xem sẽ dựng được gì.",
     "- Tạo title (tiêu đề YouTube hấp dẫn nhưng KHÔNG bịa số liệu thiếu nguồn) và description (mô tả video rõ ràng, không tiết lộ tài liệu nội bộ).",
     '- Trả về JSON đúng dạng: {"version": number, "outlineVersion": number, "title": "...", "description": "...", "scenes": [{"sceneId": "S01", "narration": "...", "visualCue": "...", "seconds": 45, "passageIds": ["P01"]}]}',
   ].join("\n");

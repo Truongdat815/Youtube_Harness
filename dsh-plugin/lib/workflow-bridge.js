@@ -161,78 +161,133 @@ async function createInProcessWorkflow({
   return { cfg, store, runsDir, workflow }
 }
 
-export async function runDshClubs({ projectRoot, args }) {
+export async function runDshNewsSources({ projectRoot, args }) {
   try {
     const mods = await loadHarnessModules(projectRoot)
-    const clubsFilePath = mods.clubRegistryMod.resolveClubsFilePath(projectRoot, args?.clubsFile)
+    const customPath =
+      typeof args?.sourcesFile === 'string' && args.sourcesFile.trim()
+        ? args.sourcesFile.trim()
+        : typeof args?.clubsFile === 'string' && args.clubsFile.trim()
+          ? args.clubsFile.trim()
+          : undefined
     const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : 'list'
+    const toClubViews = (sources) => sources.map(mods.clubRegistryMod.newsSourceToClubConfig)
 
     if (!action || action === 'list') {
-      const registry = mods.clubRegistryMod.loadClubRegistry(clubsFilePath)
-      return { ok: true, exitCode: 0, data: { clubsFile: clubsFilePath, ...registry } }
-    }
-
-    if (action === 'upsert') {
-      const result = mods.clubRegistryMod.upsertClubConfig(clubsFilePath, {
-        clubId: typeof args?.clubId === 'string' ? args.clubId : undefined,
-        clubName: typeof args?.clubName === 'string' ? args.clubName : undefined,
-        queries: Array.isArray(args?.queries) ? args.queries.map(String) : undefined,
-        includeDomains: Array.isArray(args?.includeDomains)
-          ? args.includeDomains.map(String)
-          : undefined,
-        excludeDomains: Array.isArray(args?.excludeDomains)
-          ? args.excludeDomains.map(String)
-          : undefined,
-        homepageUrl: typeof args?.homepageUrl === 'string' ? args.homepageUrl : undefined,
-        enabled: typeof args?.enabled === 'boolean' ? args.enabled : undefined,
-        maxResults:
-          args?.maxResults !== undefined ? Number(args.maxResults) : undefined,
-        notes: typeof args?.notes === 'string' ? args.notes : undefined,
+      const { registry, paths } = mods.clubRegistryMod.loadNewsSourcesRegistry(projectRoot, {
+        customPath,
       })
       return {
         ok: true,
         exitCode: 0,
         data: {
-          clubsFile: clubsFilePath,
-          created: result.created,
-          club: result.club,
-          clubs: result.registry.clubs,
+          sourcesFile: paths.readPath,
+          clubsFile: paths.readPath,
+          version: registry.version,
+          sources: registry.sources,
+          clubs: toClubViews(registry.sources),
         },
       }
     }
 
-    if (action === 'remove') {
-      if (typeof args?.clubId !== 'string' || !args.clubId.trim()) {
-        throw new Error('Cần truyền clubId để xóa CLB.')
-      }
-      const result = mods.clubRegistryMod.removeClubConfig(clubsFilePath, args.clubId)
-      return {
-        ok: true,
-        exitCode: 0,
-        data: {
-          clubsFile: clubsFilePath,
-          removed: result.removed,
-          clubs: result.registry.clubs,
+    if (action === 'upsert') {
+      const result = mods.clubRegistryMod.upsertNewsSource(
+        projectRoot,
+        {
+          id: typeof args?.id === 'string' ? args.id : typeof args?.clubId === 'string' ? args.clubId : undefined,
+          name:
+            typeof args?.name === 'string'
+              ? args.name
+              : typeof args?.clubName === 'string'
+                ? args.clubName
+                : undefined,
+          provider: typeof args?.provider === 'string' ? args.provider : undefined,
+          queries: Array.isArray(args?.queries) ? args.queries.map(String) : undefined,
+          includeDomains: Array.isArray(args?.includeDomains)
+            ? args.includeDomains.map(String)
+            : undefined,
+          excludeDomains: Array.isArray(args?.excludeDomains)
+            ? args.excludeDomains.map(String)
+            : undefined,
+          includePathPrefixes: Array.isArray(args?.includePathPrefixes)
+            ? args.includePathPrefixes.map(String)
+            : undefined,
+          repository: typeof args?.repository === 'string' ? args.repository : undefined,
+          trendingPeriod: typeof args?.trendingPeriod === 'string' ? args.trendingPeriod : undefined,
+          trendingLanguage:
+            typeof args?.trendingLanguage === 'string' ? args.trendingLanguage : undefined,
+          homepageUrl: typeof args?.homepageUrl === 'string' ? args.homepageUrl : undefined,
+          enabled: typeof args?.enabled === 'boolean' ? args.enabled : undefined,
+          maxResults: args?.maxResults !== undefined ? Number(args.maxResults) : undefined,
+          notes: typeof args?.notes === 'string' ? args.notes : undefined,
         },
-      }
-    }
-
-    if (action === 'toggle') {
-      if (typeof args?.clubId !== 'string' || !args.clubId.trim()) {
-        throw new Error('Cần truyền clubId để bật/tắt CLB.')
-      }
-      const result = mods.clubRegistryMod.toggleClubConfig(
-        clubsFilePath,
-        args.clubId,
-        typeof args?.enabled === 'boolean' ? args.enabled : undefined,
+        { customPath },
       )
       return {
         ok: true,
         exitCode: 0,
         data: {
-          clubsFile: clubsFilePath,
-          club: result.club,
-          clubs: result.registry.clubs,
+          sourcesFile: result.writtenPath,
+          clubsFile: result.writtenPath,
+          created: result.created,
+          source: result.source,
+          club: mods.clubRegistryMod.newsSourceToClubConfig(result.source),
+          sources: result.registry.sources,
+          clubs: toClubViews(result.registry.sources),
+        },
+      }
+    }
+
+    if (action === 'remove') {
+      const targetId =
+        typeof args?.id === 'string' && args.id.trim()
+          ? args.id
+          : typeof args?.clubId === 'string' && args.clubId.trim()
+            ? args.clubId
+            : ''
+      if (!targetId) {
+        throw new Error('Cần truyền id (hoặc clubId) để xóa nguồn tin.')
+      }
+      const result = mods.clubRegistryMod.removeNewsSource(projectRoot, targetId, { customPath })
+      return {
+        ok: true,
+        exitCode: 0,
+        data: {
+          sourcesFile: result.writtenPath,
+          clubsFile: result.writtenPath,
+          removed: result.removed,
+          sources: result.registry.sources,
+          clubs: toClubViews(result.registry.sources),
+        },
+      }
+    }
+
+    if (action === 'toggle') {
+      const targetId =
+        typeof args?.id === 'string' && args.id.trim()
+          ? args.id
+          : typeof args?.clubId === 'string' && args.clubId.trim()
+            ? args.clubId
+            : ''
+      if (!targetId) {
+        throw new Error('Cần truyền id (hoặc clubId) để bật/tắt nguồn tin.')
+      }
+      const result = mods.clubRegistryMod.toggleNewsSource(
+        projectRoot,
+        targetId,
+        typeof args?.enabled === 'boolean' ? args.enabled : undefined,
+        { customPath },
+      )
+      return {
+        ok: true,
+        exitCode: 0,
+        data: {
+          sourcesFile: result.writtenPath,
+          clubsFile: result.writtenPath,
+          source: result.source,
+          club: mods.clubRegistryMod.newsSourceToClubConfig(result.source),
+          sources: result.registry.sources,
+          clubs: toClubViews(result.registry.sources),
         },
       }
     }
@@ -245,15 +300,25 @@ export async function runDshClubs({ projectRoot, args }) {
   }
 }
 
-export async function runDshScanClubs({ projectRoot, args, pluginConfig }) {
+export const runDshClubs = runDshNewsSources
+
+export async function runDshScanNews({ projectRoot, args, pluginConfig }) {
   try {
     const mods = await loadHarnessModules(projectRoot)
     const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
     const clubNewsDir = path.join(runsDir, '_club-news')
-    const clubsFilePath = mods.clubRegistryMod.resolveClubsFilePath(projectRoot, args?.clubsFile)
-    const clubIds = Array.isArray(args?.clubIds)
-      ? args.clubIds.map((x) => String(x).trim()).filter(Boolean)
-      : undefined
+    const customPath =
+      typeof args?.sourcesFile === 'string' && args.sourcesFile.trim()
+        ? args.sourcesFile.trim()
+        : typeof args?.clubsFile === 'string' && args.clubsFile.trim()
+          ? args.clubsFile.trim()
+          : undefined
+    const rawIds = Array.isArray(args?.sourceIds)
+      ? args.sourceIds
+      : Array.isArray(args?.clubIds)
+        ? args.clubIds
+        : undefined
+    const clubIds = rawIds ? rawIds.map((x) => String(x).trim()).filter(Boolean) : undefined
 
     const fromFlag = typeof args?.from === 'string' && args.from.trim() ? args.from.trim() : undefined
     const toFlag = typeof args?.to === 'string' && args.to.trim() ? args.to.trim() : undefined
@@ -275,13 +340,15 @@ export async function runDshScanClubs({ projectRoot, args, pluginConfig }) {
       searchBaseUrl: cfg.searchBaseUrl,
       searchTimeoutMs: cfg.searchTimeoutMs,
     }
-    const fetchImpl = pluginConfig?.fetchImpl
     const commonOpts = {
-      clubsFilePath,
+      clubsFilePath: customPath,
       clubIds: clubIds && clubIds.length > 0 ? clubIds : undefined,
       projectRoot,
       searchConfig,
-      fetchImpl,
+      githubApiBaseUrl: pluginConfig?.githubApiBaseUrl,
+      githubTrendingBaseUrl: pluginConfig?.githubTrendingBaseUrl,
+      githubToken: pluginConfig?.githubToken,
+      fetchImpl: pluginConfig?.fetchImpl,
     }
 
     let refreshOptions
@@ -299,21 +366,15 @@ export async function runDshScanClubs({ projectRoot, args, pluginConfig }) {
         ...commonOpts,
         window: mods.clubScanMod.validateScanWindow(fromFlag, toFlag),
       }
-    } else if (weekFlag === 'current') {
+    } else if (!weekFlag || weekFlag === 'current') {
       refreshOptions = { ...commonOpts, window: mods.clubScanMod.getVietnamWeekWindow() }
     } else if (weekFlag === 'previous') {
       refreshOptions = {
         ...commonOpts,
         window: mods.clubScanMod.getPreviousWeekWindow(mods.clubScanMod.getVietnamWeekWindow()),
       }
-    } else if (weekFlag) {
-      throw new Error(`Giá trị week không hợp lệ: "${weekFlag}". Chỉ hỗ trợ "current" hoặc "previous".`)
     } else {
-      refreshOptions = {
-        ...commonOpts,
-        window: mods.clubScanMod.getVietnamWeekWindow(),
-        fallbackToLatestIfEmpty: 5,
-      }
+      throw new Error(`Giá trị week không hợp lệ: "${weekFlag}". Chỉ hỗ trợ "current" hoặc "previous".`)
     }
 
     const listing = await mods.clubScanMod.refreshAndListClubNews(clubNewsDir, refreshOptions)
@@ -323,9 +384,11 @@ export async function runDshScanClubs({ projectRoot, args, pluginConfig }) {
   }
 }
 
-export async function runDshClubNews({ projectRoot, args, pluginConfig }) {
+export const runDshScanClubs = runDshScanNews
+
+export async function runDshNewsList({ projectRoot, args, pluginConfig }) {
   if (args?.refresh === true || args?.latest !== undefined) {
-    return runDshScanClubs({ projectRoot, args, pluginConfig })
+    return runDshScanNews({ projectRoot, args, pluginConfig })
   }
   try {
     const mods = await loadHarnessModules(projectRoot)
@@ -357,6 +420,8 @@ export async function runDshClubNews({ projectRoot, args, pluginConfig }) {
   }
 }
 
+export const runDshClubNews = runDshNewsList
+
 export async function runDshStart({
   projectRoot,
   ctx,
@@ -382,26 +447,33 @@ export async function runDshStart({
     }
     const brief = mods.contractsMod.CreatorBriefSchema.parse(rawBrief)
 
+    const rawSelection = args?.newsSelection ?? args?.clubNewsSelection
+    const rawDirectItems = args?.newsItems ?? args?.clubPosts
+    const rawNewsFile =
+      typeof args?.newsFile === 'string' && args.newsFile.trim()
+        ? args.newsFile.trim()
+        : typeof args?.clubNewsFile === 'string' && args.clubNewsFile.trim()
+          ? args.clubNewsFile.trim()
+          : undefined
+
     const clubInputCount =
-      Number(Boolean(args?.clubNewsSelection)) +
-      Number(Boolean(args?.clubPosts)) +
-      Number(typeof args?.clubNewsFile === 'string' && args.clubNewsFile.trim().length > 0)
+      Number(Boolean(args?.newsSelection || args?.clubNewsSelection)) +
+      Number(args?.newsItems !== undefined || args?.clubPosts !== undefined) +
+      Number(Boolean(rawNewsFile))
     if (clubInputCount > 1) {
       throw new Error(
-        'Chỉ được truyền một nguồn tin CLB: clubNewsSelection, clubPosts hoặc clubNewsFile.',
+        'Chỉ được truyền một nguồn tin: newsSelection/clubNewsSelection, newsItems/clubPosts hoặc newsFile/clubNewsFile.',
       )
     }
 
     let clubPosts
-    if (args?.clubNewsSelection) {
-      const selection = mods.clubContractsMod.ClubNewsSelectionInputSchema.parse(
-        args.clubNewsSelection,
-      )
+    if (rawSelection) {
+      const selection = mods.clubContractsMod.ClubNewsSelectionInputSchema.parse(rawSelection)
       clubPosts = mods.clubScanMod.resolveClubNewsSelection(clubNewsDir, selection)
-    } else if (args?.clubPosts !== undefined) {
-      clubPosts = mods.clubContractsMod.ClubPostsSelectionArraySchema.parse(args.clubPosts)
-    } else if (typeof args?.clubNewsFile === 'string' && args.clubNewsFile.trim()) {
-      const rawClub = mods.fsMod.readJsonFile(resolveFromProject(projectRoot, args.clubNewsFile.trim()))
+    } else if (rawDirectItems !== undefined) {
+      clubPosts = mods.clubContractsMod.ClubPostsSelectionArraySchema.parse(rawDirectItems)
+    } else if (rawNewsFile) {
+      const rawClub = mods.fsMod.readJsonFile(resolveFromProject(projectRoot, rawNewsFile))
       const items =
         rawClub && typeof rawClub === 'object' && !Array.isArray(rawClub) && 'posts' in rawClub
           ? rawClub.posts

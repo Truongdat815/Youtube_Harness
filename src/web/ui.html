@@ -1132,7 +1132,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
                     <span>Nhập Brief</span>
                   </button>
-                  <button class="btn-pill tonal sm" id="btnOpenClubNews" title="Chọn tin CLB và tạo bản tin YouTube">Bản tin CLB</button>
+                  <button class="btn-pill tonal sm" id="btnOpenClubNews" title="Bản tin công nghệ &amp; Bản tin CLB — chọn Nguồn tin để tạo kịch bản YouTube">Bản tin công nghệ</button>
                   <button class="btn-pill tonal sm" id="btnQuickDemo">Demo Bầu trời xanh</button>
                 </div>
                 <button class="send-circle" id="btnSend" title="Gửi (Enter)">
@@ -1303,11 +1303,11 @@
     </div>
   </div>
 
-  <!-- DIALOG: CLUB NEWS STUDIO -->
+  <!-- DIALOG: TECH NEWS STUDIO -->
   <div class="backdrop" id="modalClubNews">
     <div class="dialog" style="max-width:780px;">
       <div class="dialog-head">
-        <h3>Bản tin CLB — Chọn tin &amp; Tạo dàn ý</h3>
+        <h3>Bản tin công nghệ — Nguồn tin &amp; Tạo dàn ý</h3>
         <button class="icon-btn sm" data-close="modalClubNews">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
@@ -1316,13 +1316,13 @@
       <div class="panel-block" style="margin-bottom:12px;">
         <div class="row between" style="margin-bottom:8px;">
           <div class="row">
-            <button type="button" class="btn-pill primary sm" id="btnCnTavilyScan">Quét ngay bằng Tavily</button>
+            <button type="button" class="btn-pill primary sm" id="btnCnTavilyScan">Quét tin</button>
             <button type="button" class="btn-pill tonal sm" id="btnCnCurrWeek">Tuần hiện tại</button>
             <button type="button" class="btn-pill sm" id="btnCnPrevWeek">Tuần trước</button>
             <span id="cnWindowLabel" style="font-size:12.5px;color:var(--muted);"></span>
           </div>
           <div class="row">
-            <button type="button" class="btn-pill tonal sm" id="btnCnToggleClubsMgr">Quản lý CLB</button>
+            <button type="button" class="btn-pill tonal sm" id="btnCnToggleClubsMgr">Quản lý Nguồn tin</button>
             <button type="button" class="btn-pill sm" id="btnCnImportFile">Nhập file quét JSON</button>
             <input type="file" id="cnFileInput" accept=".json,application/json" class="hidden" />
           </div>
@@ -1332,27 +1332,45 @@
 
       <div id="cnClubsManagerPanel" class="panel-block hidden" style="margin-bottom:12px;">
         <div class="row between" style="margin-bottom:8px;">
-          <strong style="font-size:13.5px;">Danh sách CLB quét web Tavily (clubs.json)</strong>
-          <span style="font-size:12px;color:var(--muted);">Cần SEARCH_API_KEY trong Cài đặt / .env</span>
+          <strong style="font-size:13.5px;">Danh sách Nguồn tin (news-sources.json)</strong>
+          <span style="font-size:12px;color:var(--muted);">Nguồn GitHub không cần API key; nguồn Tavily cần SEARCH_API_KEY</span>
         </div>
         <div id="cnClubsRegistryList" style="margin-bottom:10px;max-height:190px;overflow-y:auto;"></div>
         <div style="border-top:1px solid var(--line);padding-top:10px;">
           <div class="row between" style="margin-bottom:6px;">
-            <strong style="font-size:12.5px;" id="cnRegFormTitle">Thêm / Cập nhật CLB</strong>
+            <strong style="font-size:12.5px;" id="cnRegFormTitle">Thêm / Cập nhật Nguồn tin</strong>
             <button type="button" class="btn-pill sm" id="btnCnRegReset">Làm mới</button>
           </div>
           <div class="row" style="gap:8px;margin-bottom:8px;">
-            <input class="inp" id="cnRegName" placeholder="Tên CLB (vd: CLB Lập trình F-Code)" style="flex:1.3;min-width:170px;" />
-            <input class="inp" id="cnRegId" placeholder="Mã slug (bỏ trống tự tạo, vd: f-code)" style="flex:0.9;min-width:130px;" />
-            <input class="inp" id="cnRegMax" type="number" min="1" max="10" value="5" title="Số bài tối đa/CLB" style="width:74px;" />
+            <input class="inp" id="cnRegName" placeholder="Tên nguồn tin (vd: DeepSeek Harness Releases)" style="flex:1.2;min-width:170px;" />
+            <input class="inp" id="cnRegId" placeholder="Mã slug (bỏ trống tự tạo)" style="flex:0.8;min-width:120px;" />
+            <select class="inp" id="cnRegProvider" style="flex:0.8;min-width:140px;" title="Loại provider">
+              <option value="tavily">Website (Tavily)</option>
+              <option value="github_releases">GitHub Releases</option>
+              <option value="github_trending">GitHub Trending</option>
+            </select>
+            <input class="inp" id="cnRegMax" type="number" min="1" max="10" value="5" title="Số mục tối đa/nguồn" style="width:68px;" />
           </div>
-          <input class="inp" id="cnRegQueries" placeholder="Từ khóa tìm Tavily (ngăn cách bởi dấu phẩy hoặc xuống dòng)..." style="margin-bottom:8px;" />
+          <div id="cnRegTavilyFields">
+            <input class="inp" id="cnRegQueries" placeholder="Từ khóa tìm Tavily (ngăn cách bởi dấu phẩy hoặc xuống dòng)..." style="margin-bottom:8px;" />
+            <div class="row" style="gap:8px;margin-bottom:8px;">
+              <input class="inp" id="cnRegDomains" placeholder="Giới hạn domain (vd: aws.amazon.com, dev.to)" style="flex:1;min-width:180px;" />
+              <input class="inp" id="cnRegPathPrefixes" placeholder="Phạm vi URL path (vd: /blogs/devops)" style="flex:1;min-width:180px;" />
+            </div>
+          </div>
+          <div id="cnRegGithubRelFields" class="hidden" style="margin-bottom:8px;">
+            <input class="inp" id="cnRegRepo" placeholder="Repository dạng owner/repo (vd: deepseek-ai/deepseek-harness)" />
+          </div>
+          <div id="cnRegGithubTrendFields" class="hidden row" style="gap:8px;margin-bottom:8px;">
+            <select class="inp" id="cnRegPeriod" style="flex:1;">
+              <option value="weekly">Kỳ Trending: Tuần (weekly)</option>
+              <option value="daily">Kỳ Trending: Ngày (daily)</option>
+              <option value="monthly">Kỳ Trending: Tháng (monthly)</option>
+            </select>
+          </div>
           <div class="row" style="gap:8px;margin-bottom:8px;">
-            <input class="inp" id="cnRegDomains" placeholder="Giới hạn domain (vd: facebook.com, fpt.edu.vn — bỏ trống tìm toàn web)" style="flex:1.2;min-width:200px;" />
-            <input class="inp" id="cnRegUrl" placeholder="Link fanpage/website CLB (tùy chọn)" style="flex:1;min-width:160px;" />
-          </div>
-          <div class="row" style="justify-content:flex-end;">
-            <button type="button" class="btn-pill primary sm" id="btnCnRegSave">Lưu CLB</button>
+            <input class="inp" id="cnRegUrl" placeholder="Link trang chủ nguồn tin (tùy chọn)" style="flex:1;min-width:180px;" />
+            <button type="button" class="btn-pill primary sm" id="btnCnRegSave">Lưu nguồn tin</button>
           </div>
         </div>
       </div>
@@ -1384,8 +1402,8 @@
 
       <div class="panel-block" style="margin-bottom:12px;">
         <div class="row between" style="margin-bottom:8px;">
-          <strong style="font-size:13.5px;">Danh sách tin theo CLB (<span id="cnSelectedCount">0</span>/5 đã chọn)</strong>
-          <span style="font-size:12px;color:var(--muted);">Chọn 1–5 tin có nội dung gốc</span>
+          <strong style="font-size:13.5px;">Danh sách ứng viên theo Nguồn tin (<span id="cnSelectedCount">0</span>/5 đã chọn)</strong>
+          <span style="font-size:12px;color:var(--muted);">Chọn 1–5 mục đã đọc đủ nội dung gốc</span>
         </div>
         <div id="cnPostsContainer" style="max-height:240px;overflow-y:auto;"></div>
       </div>
@@ -1393,7 +1411,7 @@
       <div class="panel-block" style="margin-bottom:12px;">
         <strong style="font-size:13.5px;">Thông tin bản tin YouTube</strong>
         <label class="lbl">Chủ đề bản tin</label>
-        <input class="inp" id="cnTopic" value="Bản tin hoạt động CLB tuần này" />
+        <input class="inp" id="cnTopic" value="Bản tin công nghệ tuần này" />
         <div class="row" style="gap:8px;">
           <div style="flex:1.4;min-width:180px;">
             <label class="lbl">Khán giả mục tiêu</label>
@@ -2924,41 +2942,60 @@
       editingClubId: null,
     };
 
+    function updateProviderFormVisibility() {
+      const p = $("cnRegProvider").value;
+      $("cnRegTavilyFields").classList.toggle("hidden", p !== "tavily");
+      $("cnRegGithubRelFields").classList.toggle("hidden", p !== "github_releases");
+      $("cnRegGithubTrendFields").classList.toggle("hidden", p !== "github_trending");
+    }
+    $("cnRegProvider").onchange = updateProviderFormVisibility;
+
     function resetClubRegForm() {
       clubNewsState.editingClubId = null;
-      $("cnRegFormTitle").textContent = "Thêm / Cập nhật CLB";
+      $("cnRegFormTitle").textContent = "Thêm / Cập nhật Nguồn tin";
       $("cnRegName").value = "";
       $("cnRegId").value = "";
       $("cnRegId").disabled = false;
+      $("cnRegProvider").value = "tavily";
       $("cnRegQueries").value = "";
       $("cnRegDomains").value = "";
+      $("cnRegPathPrefixes").value = "";
+      $("cnRegRepo").value = "";
+      $("cnRegPeriod").value = "weekly";
       $("cnRegUrl").value = "";
       $("cnRegMax").value = "5";
+      updateProviderFormVisibility();
     }
 
     function renderClubsRegistry() {
       const box = $("cnClubsRegistryList");
       const list = clubNewsState.registryClubs || [];
       if (!list.length) {
-        box.innerHTML = `<div style="font-size:12.5px;color:var(--muted);">Chưa có CLB nào trong clubs.json.</div>`;
+        box.innerHTML = `<div style="font-size:12.5px;color:var(--muted);">Chưa có nguồn tin nào trong news-sources.json.</div>`;
         return;
       }
-      box.innerHTML = list.map((c) => {
-        const domLabel = (c.includeDomains || []).length ? c.includeDomains.join(", ") : "Toàn web";
-        const qLabel = (c.queries || []).join(" · ");
+      box.innerHTML = list.map((s) => {
+        const sid = s.id || s.clubId;
+        const sname = s.name || s.clubName;
+        const prov = s.provider || "tavily";
+        const detail = prov === "github_releases"
+          ? `Repo: ${s.repository || ""}`
+          : prov === "github_trending"
+            ? `GitHub Trending (${s.trendingPeriod || "weekly"})`
+            : `Từ khóa: ${(s.queries || []).join(" · ")} · Domain: ${(s.includeDomains || []).length ? s.includeDomains.join(", ") : "Toàn web"}${(s.includePathPrefixes || []).length ? ` · Path: ${s.includePathPrefixes.join(", ")}` : ""}`;
         return `
           <div class="note-box" style="margin-bottom:6px;padding:8px 10px;">
             <div class="row between" style="gap:8px;">
               <label class="row" style="gap:8px;cursor:pointer;flex:1;min-width:0;">
-                <input type="checkbox" class="cn-reg-toggle" data-id="${esc(c.clubId)}" ${c.enabled ? "checked" : ""} />
+                <input type="checkbox" class="cn-reg-toggle" data-id="${esc(sid)}" ${s.enabled ? "checked" : ""} />
                 <div style="min-width:0;">
-                  <div style="font-weight:500;font-size:13px;">${esc(c.clubName)} <span style="font-size:11.5px;color:var(--muted);">(${esc(c.clubId)})</span></div>
-                  <div style="font-size:11.5px;color:var(--muted);word-break:break-word;">Từ khóa: ${esc(qLabel)} · Domain: ${esc(domLabel)}</div>
+                  <div style="font-weight:500;font-size:13px;">${esc(sname)} <span style="font-size:11.5px;color:var(--muted);">(${esc(sid)} · ${esc(prov)})</span></div>
+                  <div style="font-size:11.5px;color:var(--muted);word-break:break-word;">${esc(detail)}</div>
                 </div>
               </label>
               <div class="row" style="gap:6px;">
-                <button type="button" class="btn-pill sm cn-reg-edit" data-id="${esc(c.clubId)}">Sửa</button>
-                <button type="button" class="btn-pill sm cn-reg-del" data-id="${esc(c.clubId)}">Xóa</button>
+                <button type="button" class="btn-pill sm cn-reg-edit" data-id="${esc(sid)}">Sửa</button>
+                <button type="button" class="btn-pill sm cn-reg-del" data-id="${esc(sid)}">Xóa</button>
               </div>
             </div>
           </div>
@@ -2968,12 +3005,12 @@
       box.querySelectorAll(".cn-reg-toggle").forEach((chk) => {
         chk.onchange = async () => {
           try {
-            const res = await api(`/api/clubs/${encodeURIComponent(chk.dataset.id)}`, {
+            const res = await api(`/api/news-sources/${encodeURIComponent(chk.dataset.id)}`, {
               method: "PATCH",
               body: JSON.stringify({ enabled: chk.checked }),
             });
-            clubNewsState.registryClubs = res.clubs || [];
-            toast(`${chk.checked ? "Đã bật" : "Đã tắt"} CLB "${res.club?.clubName || chk.dataset.id}"`);
+            clubNewsState.registryClubs = res.sources || res.clubs || [];
+            toast(`${chk.checked ? "Đã bật" : "Đã tắt"} nguồn "${res.source?.name || res.club?.clubName || chk.dataset.id}"`);
           } catch (e) {
             chk.checked = !chk.checked;
             toast(e.message, "err");
@@ -2983,17 +3020,24 @@
 
       box.querySelectorAll(".cn-reg-edit").forEach((btn) => {
         btn.onclick = () => {
-          const item = (clubNewsState.registryClubs || []).find((x) => x.clubId === btn.dataset.id);
+          const item = (clubNewsState.registryClubs || []).find((x) => (x.id || x.clubId) === btn.dataset.id);
           if (!item) return;
-          clubNewsState.editingClubId = item.clubId;
-          $("cnRegFormTitle").textContent = `Đang sửa: ${item.clubName} (${item.clubId})`;
-          $("cnRegName").value = item.clubName || "";
-          $("cnRegId").value = item.clubId || "";
+          const sid = item.id || item.clubId;
+          const sname = item.name || item.clubName;
+          clubNewsState.editingClubId = sid;
+          $("cnRegFormTitle").textContent = `Đang sửa: ${sname} (${sid})`;
+          $("cnRegName").value = sname || "";
+          $("cnRegId").value = sid || "";
           $("cnRegId").disabled = true;
+          $("cnRegProvider").value = item.provider || "tavily";
           $("cnRegQueries").value = (item.queries || []).join(", ");
           $("cnRegDomains").value = (item.includeDomains || []).join(", ");
+          $("cnRegPathPrefixes").value = (item.includePathPrefixes || []).join(", ");
+          $("cnRegRepo").value = item.repository || "";
+          $("cnRegPeriod").value = item.trendingPeriod || "weekly";
           $("cnRegUrl").value = item.homepageUrl || "";
           $("cnRegMax").value = String(item.maxResults || 5);
+          updateProviderFormVisibility();
         };
       });
 
@@ -3001,19 +3045,19 @@
         btn.onclick = async () => {
           const id = btn.dataset.id;
           try {
-            const res = await api(`/api/clubs/${encodeURIComponent(id)}`, { method: "DELETE" });
-            clubNewsState.registryClubs = res.clubs || [];
+            const res = await api(`/api/news-sources/${encodeURIComponent(id)}`, { method: "DELETE" });
+            clubNewsState.registryClubs = res.sources || res.clubs || [];
             if (clubNewsState.editingClubId === id) resetClubRegForm();
             renderClubsRegistry();
-            toast(`Đã xóa CLB "${res.removed?.clubName || id}"`);
+            toast(`Đã xóa nguồn "${res.removed?.name || res.removed?.clubName || id}"`);
           } catch (e) { toast(e.message, "err"); }
         };
       });
     }
 
     async function loadClubsRegistry() {
-      const data = await api("/api/clubs");
-      clubNewsState.registryClubs = data.clubs || [];
+      const data = await api("/api/news-sources");
+      clubNewsState.registryClubs = data.sources || data.clubs || [];
       renderClubsRegistry();
     }
 
@@ -3055,35 +3099,65 @@
         const cards = items.map((p) => {
           const key = clubPostKey(p);
           const checked = clubNewsState.selectedKeys.has(key);
-          const missingText = !p.text || p.text.trim().length < 10;
-          const dateBadge = p.publishedAt
-            ? `<span class="status-chip ok">Ngày đăng: ${esc(p.publishedAt.slice(0, 10))}</span>`
-            : p.eventDate
-              ? `<span class="status-chip">Ngày sự kiện: ${esc(p.eventDate)}</span>`
-              : `<span class="status-chip warn">Chưa xác nhận ngày đăng</span>`;
-          const reviewBadge = (p.needsReview || missingText)
-            ? `<span class="status-chip warn">${esc(p.reviewReason || (missingText ? "Chờ bổ sung caption" : "Cần rà soát"))}</span>`
-            : "";
-          const sourceBadge = p.sourceKind === "tavily_discovery"
-            ? `<span class="status-chip">Tavily Web</span>`
-            : "";
+          const clientMissingText = !p.text || p.text.trim().length < 10;
+          const clientBlockedStatus =
+            p.contentStatus === "snippet_only" ||
+            p.contentStatus === "unavailable" ||
+            (p.sourceKind === "tavily_discovery" && !p.contentStatus);
+          const blocked = p.selectable === false || clientMissingText || clientBlockedStatus;
+
+          const typeLabelMap = {
+            release: "Bản phát hành",
+            repository: "Repo nổi bật",
+            article: "Bài viết / Tutorial",
+          };
+          const typeBadge = p.itemType ? `<span class="status-chip">${esc(typeLabelMap[p.itemType] || p.itemType)}</span>` : "";
+          const preBadge = p.prerelease ? `<span class="status-chip warn">Bản thử (Prerelease)</span>` : "";
+
+          const dateBadge = (p.dateStatus === "observed" || p.observedAt)
+            ? `<span class="status-chip ok">Nổi bật trong kỳ (${esc(p.trendingPeriod || "weekly")} · ${esc((p.observedAt || "").slice(0, 10))})</span>`
+            : p.publishedAt
+              ? `<span class="status-chip ok">Ngày đăng: ${esc(p.publishedAt.slice(0, 10))}</span>`
+              : p.eventDate
+                ? `<span class="status-chip">Ngày sự kiện: ${esc(p.eventDate)}</span>`
+                : `<span class="status-chip warn">Chưa xác nhận ngày đăng</span>`;
+
+          const blockedText = p.unselectableReason || p.reviewReason || "Chờ bổ sung nội dung";
+          const reviewBadge = blocked
+            ? `<span class="status-chip warn">Chờ bổ sung nội dung</span><span class="status-chip err">${esc(blockedText)}</span>`
+            : p.needsReview
+              ? `<span class="status-chip warn">${esc(p.reviewReason || "Cần rà soát")}</span>`
+              : "";
+          const sourceBadge =
+            p.sourceKind === "tavily_discovery"
+              ? `<span class="status-chip">Tavily Web</span>`
+              : p.sourceKind === "github_releases"
+                ? `<span class="status-chip">GitHub Releases</span>`
+                : p.sourceKind === "github_trending"
+                  ? `<span class="status-chip">GitHub Trending</span>`
+                  : "";
+          const bodyPreview = (p.text || p.previewSnippet || "").trim();
           return `
-            <div class="note-box" style="margin-bottom:8px;">
-              <label style="display:flex;gap:10px;align-items:flex-start;cursor:${missingText ? "not-allowed" : "pointer"};">
-                <input type="checkbox" class="cn-post-chk" data-key="${esc(key)}" ${checked ? "checked" : ""} ${missingText ? "disabled" : ""} style="margin-top:3px;" />
+            <div class="note-box" style="margin-bottom:8px;${blocked ? "opacity:0.82;" : ""}">
+              <label style="display:flex;gap:10px;align-items:flex-start;cursor:${blocked ? "not-allowed" : "pointer"};">
+                <input type="checkbox" class="cn-post-chk" data-key="${esc(key)}" ${checked && !blocked ? "checked" : ""} ${blocked ? "disabled" : ""} style="margin-top:3px;" />
                 <div style="flex:1;min-width:0;">
                   <div style="font-weight:500;font-size:13.5px;">${esc(p.title)}</div>
                   <div class="row" style="margin:4px 0;gap:6px;font-size:12px;">
+                    ${typeBadge}
+                    ${preBadge}
                     ${dateBadge}
                     ${sourceBadge}
-                    ${p.organizer ? `<span class="status-chip">Tổ chức: ${esc(p.organizer)}</span>` : ""}
+                    ${(p.author || p.organizer) ? `<span class="status-chip">Tác giả/Nguồn: ${esc(p.author || p.organizer)}</span>` : ""}
+                    ${p.trendingStats ? `<span class="status-chip">${esc(p.trendingStats)}</span>` : ""}
                     ${p.registrationDeadline ? `<span class="status-chip">Hạn ĐK: ${esc(p.registrationDeadline)}</span>` : ""}
                     ${reviewBadge}
                   </div>
                   <div style="font-size:12px;margin-bottom:4px;">
                     <a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);word-break:break-all;">${esc(p.url)}</a>
+                    ${p.trendingListUrl ? ` · <a href="${esc(p.trendingListUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--muted);">Danh sách Trending</a>` : ""}
                   </div>
-                  <div style="font-size:12.5px;color:var(--text-2);white-space:pre-wrap;">${esc((p.text || "").slice(0, 320))}${(p.text || "").length > 320 ? "..." : ""}</div>
+                  <div style="font-size:12.5px;color:var(--text-2);white-space:pre-wrap;">${esc(bodyPreview.slice(0, 320))}${bodyPreview.length > 320 ? "..." : ""}</div>
                 </div>
               </label>
             </div>
@@ -3156,8 +3230,9 @@
     };
     $("btnCnRegReset").onclick = resetClubRegForm;
     $("btnCnRegSave").onclick = async () => {
-      const clubName = $("cnRegName").value.trim();
-      const clubId = $("cnRegId").value.trim() || undefined;
+      const name = $("cnRegName").value.trim();
+      const id = $("cnRegId").value.trim() || undefined;
+      const provider = $("cnRegProvider").value;
       const queries = $("cnRegQueries").value
         .split(/[,;\n]/)
         .map((s) => s.trim())
@@ -3166,39 +3241,49 @@
         .split(/[,;\n]/)
         .map((s) => s.trim())
         .filter(Boolean);
+      const includePathPrefixes = $("cnRegPathPrefixes").value
+        .split(/[,;\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const repository = $("cnRegRepo").value.trim() || undefined;
+      const trendingPeriod = $("cnRegPeriod").value || "weekly";
       const homepageUrl = $("cnRegUrl").value.trim() || undefined;
       const maxResults = Number($("cnRegMax").value) || 5;
       try {
-        const res = await api("/api/clubs", {
+        const res = await api("/api/news-sources", {
           method: "POST",
           body: JSON.stringify({
-            clubId,
-            clubName,
+            id,
+            name,
+            provider,
             queries: queries.length > 0 ? queries : undefined,
             includeDomains,
+            includePathPrefixes,
+            repository,
+            trendingPeriod,
             homepageUrl,
             maxResults,
           }),
         });
-        clubNewsState.registryClubs = res.clubs || [];
+        clubNewsState.registryClubs = res.sources || res.clubs || [];
         renderClubsRegistry();
         resetClubRegForm();
-        toast(`${res.created ? "Đã thêm" : "Đã cập nhật"} CLB "${res.club.clubName}"`);
+        toast(`${res.created ? "Đã thêm" : "Đã cập nhật"} nguồn "${res.source?.name || res.club?.clubName}"`);
       } catch (e) { toast(e.message, "err"); }
     };
     $("btnCnTavilyScan").onclick = async () => {
       const btn = $("btnCnTavilyScan");
       const prevText = btn.textContent;
       btn.disabled = true;
-      btn.textContent = "Đang quét Tavily...";
+      btn.textContent = "Đang quét tin...";
       try {
-        const res = await api("/api/club-news/scan", {
+        const res = await api("/api/news/scan", {
           method: "POST",
           body: JSON.stringify({ latest: 5 }),
         });
         await loadClubNewsWeek(res.window);
-        const count = (res.posts || []).length;
-        toast(`Đã quét qua Tavily (${(res.clubs || []).length} CLB): tìm thấy ${count} bài.`);
+        const usable = (res.posts || []).filter((p) => p.selectable).length;
+        toast(`Đã quét ${(res.clubs || []).length} nguồn: ${usable}/${(res.posts || []).length} mục đủ nội dung.`);
       } catch (e) {
         toast(e.message, "err");
       } finally {

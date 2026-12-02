@@ -2,7 +2,8 @@
  * YouTube Script Harness — DSH-native Cordis Host Plugin (`@local/dsh-youtube-script-harness`).
  *
  * Exposes the full YouTube Script Harness workflow inside DeepSeek Harness Desktop (`dsh`):
- * - 12 native tools (`ysh_clubs`, `ysh_scan_clubs`, `ysh_club_news`, `ysh_start`, `ysh_answer`,
+ * - 15 native tools (`ysh_news_sources`, `ysh_scan_news`, `ysh_news` + legacy aliases
+ *   `ysh_clubs`, `ysh_scan_clubs`, `ysh_club_news`, plus `ysh_start`, `ysh_answer`,
  *   `ysh_approve_outline`, `ysh_revise`, `ysh_recheck`, `ysh_approve_final`,
  *   `ysh_export`, `ysh_show`, `ysh_list`)
  * - Bundled `youtube-script-harness` skill registered on `ctx.skills`
@@ -19,12 +20,12 @@ import {
   runDshAnswer,
   runDshApproveFinal,
   runDshApproveOutline,
-  runDshClubNews,
-  runDshClubs,
   runDshExport,
+  runDshNewsList,
+  runDshNewsSources,
   runDshRecheck,
   runDshRevise,
-  runDshScanClubs,
+  runDshScanNews,
   runDshStart,
 } from './lib/workflow-bridge.js'
 
@@ -83,136 +84,212 @@ function createTools(ctx, pluginConfig) {
   const defaultMode = pluginConfig?.defaultMode === 'mock' ? 'mock' : 'live'
   const rootFor = (exec) => resolveProjectRoot(pluginConfig?.projectDir, getSessionCwd(ctx, exec?.agent))
 
+  const newsSourcesParams = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      action: {
+        type: 'string',
+        enum: ['list', 'upsert', 'toggle', 'remove'],
+        description: 'Hành động: list (xem danh sách), upsert (thêm/sửa), toggle (bật/tắt), remove (xóa).',
+      },
+      id: { type: 'string', description: 'Mã slug nguồn tin (ví dụ: deepseek-harness-releases, aws-devops-blog).' },
+      name: { type: 'string', description: 'Tên hiển thị của nguồn tin (bắt buộc khi tạo mới).' },
+      provider: {
+        type: 'string',
+        enum: ['tavily', 'github_releases', 'github_trending'],
+        description: 'Loại nguồn: tavily (Search+Extract website), github_releases (release repo), github_trending (repo nổi bật).',
+      },
+      repository: { type: 'string', description: 'Repo dạng owner/repo (dùng cho provider="github_releases").' },
+      queries: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Danh sách 1–5 từ khóa tìm kiếm (dùng cho provider="tavily").',
+      },
+      includeDomains: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Giới hạn domain tìm kiếm (ví dụ ["aws.amazon.com", "dev.to"]).',
+      },
+      excludeDomains: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Danh sách domain loại trừ.',
+      },
+      includePathPrefixes: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Giới hạn phạm vi đường dẫn URL (ví dụ ["/blogs/devops"]).',
+      },
+      trendingPeriod: {
+        type: 'string',
+        enum: ['daily', 'weekly', 'monthly'],
+        description: 'Kỳ Trending GitHub (bản đầu dùng weekly).',
+      },
+      trendingLanguage: { type: 'string', description: 'Ngôn ngữ lập trình lọc trên GitHub Trending (tùy chọn).' },
+      homepageUrl: { type: 'string', description: 'Link trang chủ nguồn tin (tùy chọn).' },
+      enabled: { type: 'boolean', description: 'Bật/tắt khi tạo, cập nhật hoặc toggle.' },
+      maxResults: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 10,
+        description: 'Số mục tối đa lấy cho mỗi nguồn khi quét (1–10).',
+      },
+      notes: { type: 'string', description: 'Ghi chú tùy chọn.' },
+      sourcesFile: { type: 'string', description: 'Đường dẫn file cấu hình JSON tùy chỉnh.' },
+      clubId: { type: 'string', description: 'Bí danh cũ của id.' },
+      clubName: { type: 'string', description: 'Bí danh cũ của name.' },
+      clubsFile: { type: 'string', description: 'Bí danh cũ của sourcesFile.' },
+    },
+  }
+
+  const scanNewsParams = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      latest: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 20,
+        description: 'Chỉ dùng khi người dùng muốn xem các mục mới nhất bất kể tuần; không tự ý gọi thay cho yêu cầu theo tuần.',
+      },
+      sourceIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Chỉ quét các mã nguồn cụ thể trong news-sources.json (bỏ trống để quét tất cả nguồn đang bật).',
+      },
+      week: {
+        type: 'string',
+        enum: ['current', 'previous'],
+        description: 'Quét theo tuần hiện tại hoặc tuần trước (Asia/Ho_Chi_Minh).',
+      },
+      from: { type: 'string', description: 'Ngày bắt đầu YYYY-MM-DD (dùng cùng to).' },
+      to: { type: 'string', description: 'Ngày kết thúc YYYY-MM-DD (dùng cùng from).' },
+      sourcesFile: { type: 'string' },
+      clubIds: { type: 'array', items: { type: 'string' }, description: 'Bí danh cũ của sourceIds.' },
+      clubsFile: { type: 'string', description: 'Bí danh cũ của sourcesFile.' },
+      runsDir: { type: 'string' },
+    },
+  }
+
+  const newsListParams = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      week: {
+        type: 'string',
+        enum: ['current', 'previous'],
+        description: 'Chọn tuần hiện tại (current) hoặc tuần trước (previous).',
+      },
+      from: { type: 'string', description: 'Ngày bắt đầu YYYY-MM-DD (dùng cùng to).' },
+      to: { type: 'string', description: 'Ngày kết thúc YYYY-MM-DD (dùng cùng from).' },
+      refresh: {
+        type: 'boolean',
+        description: 'Đặt true để quét trực tiếp các nguồn trước khi liệt kê.',
+      },
+      latest: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 20,
+        description: 'Khi quét trực tiếp, lấy N mục mới nhất cho mỗi nguồn.',
+      },
+      sourceIds: { type: 'array', items: { type: 'string' } },
+      sourcesFile: { type: 'string' },
+      clubIds: { type: 'array', items: { type: 'string' }, description: 'Bí danh cũ của sourceIds.' },
+      clubsFile: { type: 'string', description: 'Bí danh cũ của sourcesFile.' },
+      runsDir: { type: 'string' },
+    },
+  }
+
+  const selectionObjectSchema = {
+    type: 'object',
+    description: 'Chọn 1–5 mã bài/mục đủ điều kiện (contentStatus !== snippet_only/unavailable): { window: { from, to, timezone? }, postIds: ["CN-..."] }.',
+    properties: {
+      window: {
+        type: 'object',
+        properties: {
+          from: { type: 'string' },
+          to: { type: 'string' },
+          timezone: { type: 'string' },
+        },
+        required: ['from', 'to'],
+      },
+      postIds: {
+        type: 'array',
+        items: { type: 'string' },
+      },
+    },
+    required: ['window', 'postIds'],
+  }
+
   return [
     {
-      name: 'ysh_clubs',
+      name: 'ysh_news_sources',
       description:
-        'Quản lý danh sách CLB trong clubs.json (xem, thêm, sửa từ khóa/domain Tavily, bật/tắt hoặc xóa CLB) trực tiếp từ chat.',
-      parameters: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          action: {
-            type: 'string',
-            enum: ['list', 'upsert', 'toggle', 'remove'],
-            description: 'Hành động: list (xem danh sách), upsert (thêm/sửa), toggle (bật/tắt), remove (xóa).',
-          },
-          clubId: { type: 'string', description: 'Mã slug CLB (ví dụ: f-code, coc-sai-gon).' },
-          clubName: { type: 'string', description: 'Tên hiển thị của CLB (bắt buộc khi tạo mới).' },
-          queries: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'Danh sách 1–5 từ khóa tìm kiếm Tavily cho CLB.',
-          },
-          includeDomains: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'Giới hạn domain tìm kiếm (ví dụ ["facebook.com", "fpt.edu.vn"]). Bỏ trống để tìm toàn web.',
-          },
-          excludeDomains: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'Danh sách domain loại trừ.',
-          },
-          homepageUrl: { type: 'string', description: 'Link trang chủ/fanpage CLB (tùy chọn).' },
-          enabled: { type: 'boolean', description: 'Bật/tắt khi tạo, cập nhật hoặc toggle.' },
-          maxResults: {
-            type: 'integer',
-            minimum: 1,
-            maximum: 10,
-            description: 'Số bài tối đa lấy cho mỗi CLB khi quét (1–10).',
-          },
-          notes: { type: 'string', description: 'Ghi chú tùy chọn cho CLB.' },
-          clubsFile: { type: 'string', description: 'Đường dẫn file clubs.json tùy chỉnh (nếu không dùng mặc định).' },
-        },
-      },
+        'Quản lý danh sách Nguồn tin trong news-sources.json (xem, thêm, sửa, bật/tắt hoặc xóa nguồn tavily, github_releases, github_trending) trực tiếp từ chat.',
+      parameters: newsSourcesParams,
       output: STANDARD_OUTPUT,
       isConcurrencySafe: () => false,
       async execute(args, exec) {
-        return runDshClubs({ projectRoot: rootFor(exec), args })
+        return runDshNewsSources({ projectRoot: rootFor(exec), args })
+      },
+    },
+    {
+      name: 'ysh_scan_news',
+      description:
+        'Quét trực tiếp Bản tin công nghệ từ các nguồn đã bật (GitHub Releases, GitHub Trending + README, và website qua Tavily Search + Extract), lưu vào kho tuần và trả về danh sách ứng viên kèm loại tin, mốc thời gian, link gốc và trạng thái nội dung.',
+      parameters: scanNewsParams,
+      output: STANDARD_OUTPUT,
+      isConcurrencySafe: () => false,
+      async execute(args, exec) {
+        return runDshScanNews({ projectRoot: rootFor(exec), args, pluginConfig })
+      },
+    },
+    {
+      name: 'ysh_news',
+      description:
+        'Đọc kho Bản tin công nghệ theo tuần (Asia/Ho_Chi_Minh) để người dùng xem mã bài (postId), loại tin (release/repository/article), mốc thời gian, trạng thái chọn (selectable) và link gốc trước khi chọn cho ysh_start.',
+      parameters: newsListParams,
+      output: STANDARD_OUTPUT,
+      isConcurrencySafe: () => false,
+      async execute(args, exec) {
+        return runDshNewsList({ projectRoot: rootFor(exec), args, pluginConfig })
+      },
+    },
+    {
+      name: 'ysh_clubs',
+      description: 'Bí danh tương thích ngược của ysh_news_sources.',
+      parameters: newsSourcesParams,
+      output: STANDARD_OUTPUT,
+      isConcurrencySafe: () => false,
+      async execute(args, exec) {
+        return runDshNewsSources({ projectRoot: rootFor(exec), args })
       },
     },
     {
       name: 'ysh_scan_clubs',
-      description:
-        'Quét web tự động qua Tavily (cần SEARCH_API_KEY trong .env) cho tất cả CLB đang bật hoặc các clubIds trong clubs.json, tự động lưu vào runs/_club-news và trả về mã bài (postId), link gốc cùng window sẵn sàng cho ysh_start.',
-      parameters: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          latest: {
-            type: 'integer',
-            minimum: 1,
-            maximum: 20,
-            description:
-              'Lấy trực tiếp N bài mới nhất cho mỗi CLB qua Tavily (khuyên dùng khi người dùng hỏi "bài mới nhất" hoặc tuần hiện tại chưa có bài).',
-          },
-          clubIds: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'Chỉ quét các mã CLB cụ thể (bỏ trống để quét tất cả CLB đang bật trong clubs.json).',
-          },
-          week: {
-            type: 'string',
-            enum: ['current', 'previous'],
-            description: 'Quét theo tuần hiện tại hoặc tuần trước (Asia/Ho_Chi_Minh).',
-          },
-          from: { type: 'string', description: 'Ngày bắt đầu YYYY-MM-DD (dùng cùng to).' },
-          to: { type: 'string', description: 'Ngày kết thúc YYYY-MM-DD (dùng cùng from).' },
-          clubsFile: { type: 'string' },
-          runsDir: { type: 'string' },
-        },
-      },
+      description: 'Bí danh tương thích ngược của ysh_scan_news.',
+      parameters: scanNewsParams,
       output: STANDARD_OUTPUT,
       isConcurrencySafe: () => false,
       async execute(args, exec) {
-        return runDshScanClubs({ projectRoot: rootFor(exec), args, pluginConfig })
+        return runDshScanNews({ projectRoot: rootFor(exec), args, pluginConfig })
       },
     },
     {
       name: 'ysh_club_news',
-      description:
-        'Đọc kho tin CLB theo tuần (thứ Hai–Chủ nhật Asia/Ho_Chi_Minh) từ runs/_club-news để người dùng xem mã bài (postId), tên CLB, link, ngày đăng và trạng thái nguồn trước khi chọn cho ysh_start. Hỗ trợ refresh: true hoặc latest để quét Tavily trực tiếp khi cần.',
-      parameters: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          week: {
-            type: 'string',
-            enum: ['current', 'previous'],
-            description: 'Chọn tuần hiện tại (current) hoặc tuần trước (previous). Bỏ trống mặc định current nếu không truyền from/to.',
-          },
-          from: { type: 'string', description: 'Ngày bắt đầu YYYY-MM-DD (dùng cùng to).' },
-          to: { type: 'string', description: 'Ngày kết thúc YYYY-MM-DD (dùng cùng from).' },
-          refresh: {
-            type: 'boolean',
-            description: 'Đặt true để tự động quét trực tiếp qua Tavily rồi lưu vào kho trước khi liệt kê.',
-          },
-          latest: {
-            type: 'integer',
-            minimum: 1,
-            maximum: 20,
-            description: 'Khi kết hợp quét trực tiếp, lấy N bài mới nhất cho mỗi CLB qua Tavily.',
-          },
-          clubIds: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'Khi quét trực tiếp, lọc theo danh sách clubId.',
-          },
-          clubsFile: { type: 'string' },
-          runsDir: { type: 'string' },
-        },
-      },
+      description: 'Bí danh tương thích ngược của ysh_news.',
+      parameters: newsListParams,
       output: STANDARD_OUTPUT,
       isConcurrencySafe: () => false,
       async execute(args, exec) {
-        return runDshClubNews({ projectRoot: rootFor(exec), args, pluginConfig })
+        return runDshNewsList({ projectRoot: rootFor(exec), args, pluginConfig })
       },
     },
     {
       name: 'ysh_start',
       description:
-        'Khởi tạo phiên YouTube Script Harness mới từ CreatorBrief (hoặc briefFile), hỗ trợ luồng Bản tin CLB qua clubNewsSelection (chọn theo postId từ ysh_club_news), clubPosts (dán link + caption), hoặc clubNewsFile. Trong DSH mặc định chạy Live bằng model của phiên hiện tại.',
+        'Khởi tạo phiên YouTube Script Harness mới từ CreatorBrief (hoặc briefFile), hỗ trợ luồng Bản tin công nghệ qua newsSelection (chọn theo postId đủ nội dung), newsItems (dán thủ công), hoặc newsFile (cùng các bí danh clubNewsSelection/clubPosts/clubNewsFile). Trong DSH mặc định chạy Live bằng model của phiên hiện tại.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -225,34 +302,25 @@ function createTools(ctx, pluginConfig) {
             type: 'string',
             description: 'Đường dẫn file brief JSON có sẵn (ví dụ fixtures/brief.json). Dùng thay cho tham số brief.',
           },
-          clubNewsSelection: {
-            type: 'object',
-            description: 'Chọn 1–5 bài từ kho tuần: { window: { from, to, timezone? }, postIds: ["CN-..."] }.',
-            properties: {
-              window: {
-                type: 'object',
-                properties: {
-                  from: { type: 'string' },
-                  to: { type: 'string' },
-                  timezone: { type: 'string' },
-                },
-                required: ['from', 'to'],
-              },
-              postIds: {
-                type: 'array',
-                items: { type: 'string' },
-              },
-            },
-            required: ['window', 'postIds'],
+          newsSelection: selectionObjectSchema,
+          newsItems: {
+            type: 'array',
+            description: 'Danh sách 1–5 mục tin nhập trực tiếp kèm link + nội dung gốc đầy đủ.',
+            items: { type: 'object' },
           },
+          newsFile: {
+            type: 'string',
+            description: 'Đường dẫn file JSON chứa danh sách mục tin đã chọn.',
+          },
+          clubNewsSelection: selectionObjectSchema,
           clubPosts: {
             type: 'array',
-            description: 'Danh sách 1–5 đối tượng ClubPost nhập trực tiếp từ link + caption trong chat.',
+            description: 'Bí danh cũ của newsItems.',
             items: { type: 'object' },
           },
           clubNewsFile: {
             type: 'string',
-            description: 'Đường dẫn file JSON chứa danh sách bài CLB đã chọn (ví dụ fixtures/club-news/selected-posts.json).',
+            description: 'Bí danh cũ của newsFile.',
           },
           mode: { type: 'string', enum: ['mock', 'live'] },
           runsDir: { type: 'string' },
@@ -506,7 +574,7 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  // 2. Register all 12 YouTube Script Harness tools
+  // 2. Register all 15 YouTube Script Harness tools
   for (const tool of createTools(ctx, pluginConfig)) {
     try {
       ctx.tools.register(tool)
@@ -545,8 +613,9 @@ export function apply(ctx, config = {}) {
     const text = [
       'YouTube Script Harness (DSH Bundle active):',
       `- Project root: ${projectRoot}`,
-      '- Available tools: ysh_clubs, ysh_scan_clubs, ysh_club_news, ysh_start, ysh_answer, ysh_approve_outline, ysh_revise, ysh_recheck, ysh_approve_final, ysh_export, ysh_show, ysh_list.',
-      '- Club registry & Tavily web scanning: manage clubs in clubs.json via ysh_clubs and scan enabled/selected clubs live from chat via ysh_scan_clubs (requires SEARCH_API_KEY in .env) without terminal commands.',
+      '- Available tools: ysh_news_sources, ysh_scan_news, ysh_news (legacy aliases: ysh_clubs, ysh_scan_clubs, ysh_club_news), ysh_start, ysh_answer, ysh_approve_outline, ysh_revise, ysh_recheck, ysh_approve_final, ysh_export, ysh_show, ysh_list.',
+      '- Multi-source Tech News: manage sources in news-sources.json (or legacy clubs.json) via ysh_news_sources; scan GitHub Releases, GitHub Trending + README, and Tavily Search+Extract websites via ysh_scan_news.',
+      '- Weekly scanning keeps exact date window bounds (Asia/Ho_Chi_Minh); only pass latest when the user confirms switching away from a weekly view. Only selectable items (contentStatus="article_text") may be passed to ysh_start.',
       '- Live mode in DSH uses the active session model via ctx.llm (MODEL_API_KEY in .env is not required inside DSH).',
       '- Mandatory gates: always pause for creator approval at AWAITING_OUTLINE_APPROVAL and AWAITING_FINAL_APPROVAL; never forge decisions or edit runs/*.json or runs/_club-news/** directly.',
     ].join('\n')
