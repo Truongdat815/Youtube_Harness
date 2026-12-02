@@ -695,6 +695,27 @@ export class MockModelAdapter implements ModelAdapter {
   }
 }
 
+export interface ChatJsonCompletionResult {
+  content: string;
+  finishReason?: string | null;
+}
+
+export interface ChatJsonTransportRequest {
+  role: ModelRole;
+  system: string;
+  user: string;
+  temperature: number;
+  maxTokens: number;
+  disableThinking?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface ChatJsonTransport {
+  readonly providerName: string;
+  readonly modelName: string;
+  completeChatJson(req: ChatJsonTransportRequest): Promise<ChatJsonCompletionResult>;
+}
+
 interface OpenAIChatCompletionResponse {
   choices?: Array<{
     finish_reason?: string | null;
@@ -732,23 +753,17 @@ function computeInitialMaxTokens(modelName: string, role: ModelRole): number {
 
 const MAX_MICROTASK_ATTEMPTS = 4;
 
-export class DeepSeekModelAdapter implements ModelAdapter {
+class OpenAIChatJsonTransport implements ChatJsonTransport {
   readonly providerName = "deepseek";
   readonly modelName: string;
   private readonly apiKey: string;
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
-  private readonly retryBaseDelayMs: number;
-  private progressListener?: ModelProgressListener;
-  private checkpointStore?: TaskCheckpointStore;
-  private checkpointRunId?: string;
 
   constructor(
     config: Pick<HarnessConfig, "modelApiKey" | "modelName" | "modelBaseUrl" | "modelTimeoutMs">,
     fetchImpl: typeof fetch = fetch,
-    progressListener?: ModelProgressListener,
-    options: { retryBaseDelayMs?: number } = {},
   ) {
     this.apiKey = config.modelApiKey;
     this.modelName = config.modelName;
@@ -761,8 +776,133 @@ export class DeepSeekModelAdapter implements ModelAdapter {
         ? config.modelTimeoutMs
         : 180_000;
     this.fetchImpl = fetchImpl;
-    this.progressListener = progressListener;
+  }
+
+  async completeChatJson(req: ChatJsonTransportRequest): Promise<ChatJsonCompletionResult> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const onExternalAbort = () => controller.abort();
+    if (req.signal) {
+      if (req.signal.aborted) {
+        controller.abort();
+      } else {
+        req.signal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+
+    try {
+      const bodyPayload: Record<string, unknown> = {
+        model: this.modelName,
+        temperature: req.temperature,
+        max_tokens: req.maxTokens,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: req.system },
+          { role: "user", content: req.user },
+        ],
+      };
+      if (req.disableThinking) {
+        bodyPayload.thinking = { type: "disabled" };
+      }
+
+      const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const errText = redactSecret(await response.text().catch(() => ""), this.apiKey);
+        const err = new Error(`DeepSeek API lỗi HTTP ${response.status}: ${errText.slice(0, 240)}`) as Error & {
+          httpStatus?: number;
+        };
+        err.httpStatus = response.status;
+        throw err;
+      }
+
+      let payload: OpenAIChatCompletionResponse;
+      try {
+        payload = (await response.json()) as OpenAIChatCompletionResponse;
+      } catch (parseErr) {
+        throw new Error(
+          `DeepSeek API trả về dữ liệu không phải JSON hợp lệ cho vai trò ${req.role}: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
+        );
+      }
+
+      const choice = payload.choices?.[0];
+      if (choice?.finish_reason === "content_filter") {
+        throw new Error(
+          `Phản hồi DeepSeek API bị chặn bởi bộ lọc nội dung (finish_reason=content_filter) cho vai trò ${req.role}.`,
+        );
+      }
+
+      const content = choice?.message?.content;
+      if (!content || !content.trim()) {
+        if (choice?.finish_reason === "length") {
+          return { content: "", finishReason: "length" };
+        }
+        const reason =
+          payload.error?.message ??
+          (payload.choices && payload.choices.length > 0 ? "empty message content" : "empty choices");
+        throw new Error(
+          `DeepSeek API không trả nội dung cho vai trò ${req.role}: ${redactSecret(reason, this.apiKey)}`,
+        );
+      }
+
+      return {
+        content,
+        finishReason: choice?.finish_reason ?? "stop",
+      };
+    } catch (error) {
+      if (req.signal?.aborted) {
+        const abortErr = new Error(`Yêu cầu gọi model bị hủy cho vai trò ${req.role}.`) as Error & {
+          code?: string;
+        };
+        abortErr.name = "AbortError";
+        abortErr.code = "ABORTED";
+        throw abortErr;
+      }
+      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+        throw new Error(`DeepSeek API vượt quá thời gian chờ (${this.timeoutMs}ms) cho vai trò ${req.role}`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      if (req.signal) {
+        req.signal.removeEventListener("abort", onExternalAbort);
+      }
+    }
+  }
+}
+
+export class TransportBackedModelAdapter implements ModelAdapter {
+  readonly providerName: string;
+  readonly modelName: string;
+  private readonly transport: ChatJsonTransport;
+  private readonly retryBaseDelayMs: number;
+  private readonly signal?: AbortSignal;
+  private progressListener?: ModelProgressListener;
+  private checkpointStore?: TaskCheckpointStore;
+  private checkpointRunId?: string;
+
+  constructor(
+    transport: ChatJsonTransport,
+    options: {
+      progressListener?: ModelProgressListener;
+      retryBaseDelayMs?: number;
+      signal?: AbortSignal;
+    } = {},
+  ) {
+    this.transport = transport;
+    this.providerName = transport.providerName;
+    this.modelName = transport.modelName;
+    this.progressListener = options.progressListener;
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? 1500;
+    this.signal = options.signal;
   }
 
   setProgressListener(listener?: ModelProgressListener): void {
@@ -774,15 +914,38 @@ export class DeepSeekModelAdapter implements ModelAdapter {
     this.checkpointRunId = runId;
   }
 
+  private assertNotAborted(role: ModelRole): void {
+    if (this.signal?.aborted) {
+      const abortErr = new Error(`Yêu cầu gọi model bị hủy cho vai trò ${role}.`) as Error & {
+        code?: string;
+      };
+      abortErr.name = "AbortError";
+      abortErr.code = "ABORTED";
+      throw abortErr;
+    }
+  }
+
   private async sleepBackoff(attempt: number): Promise<void> {
-    if (this.retryBaseDelayMs <= 0) return;
+    if (this.retryBaseDelayMs <= 0 || this.signal?.aborted) return;
     const delay = Math.min(this.retryBaseDelayMs * Math.pow(2, attempt - 1), 8000);
     await new Promise((resolve) => setTimeout(resolve, delay));
   }
 
-  private isNonRetryableAuthError(err: unknown): boolean {
-    const status = (err as { httpStatus?: number })?.httpStatus;
-    return status === 401 || status === 403;
+  private isNonRetryableError(err: unknown): boolean {
+    if (this.signal?.aborted) return true;
+    const typed = err as { httpStatus?: number; code?: string; name?: string } | undefined;
+    if (!typed) return false;
+    if (typed.httpStatus === 401 || typed.httpStatus === 403) return true;
+    if (typed.name === "AbortError") return true;
+    if (
+      typed.code === "AUTH" ||
+      typed.code === "ABORTED" ||
+      typed.code === "NO_MODEL" ||
+      typed.code === "NO_ADAPTER"
+    ) {
+      return true;
+    }
+    return false;
   }
 
   private emitProgress(event: ModelProgressEvent): void {
@@ -858,110 +1021,55 @@ export class DeepSeekModelAdapter implements ModelAdapter {
     temperature: number,
     initialMaxTokens: number,
   ): Promise<unknown> {
+    this.assertNotAborted(role);
     const prefersDisabledThinking = /deepseek.*v4|v4.*flash/i.test(this.modelName);
 
-    const callOnce = async (
-      maxTokens: number,
-      disableThinking: boolean,
-    ): Promise<OpenAIChatCompletionResponse> => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-      try {
-        const bodyPayload: Record<string, unknown> = {
-          model: this.modelName,
-          temperature,
-          max_tokens: maxTokens,
-          response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: user },
-          ],
-        };
-        if (disableThinking) {
-          bodyPayload.thinking = { type: "disabled" };
-        }
-        const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${this.apiKey}`,
-          },
-          body: JSON.stringify(bodyPayload),
-          signal: controller.signal,
-        });
-
-        if (!response.ok) {
-          const errText = redactSecret(await response.text().catch(() => ""), this.apiKey);
-          const err = new Error(`DeepSeek API lỗi HTTP ${response.status}: ${errText.slice(0, 240)}`) as Error & {
-            httpStatus?: number;
-          };
-          err.httpStatus = response.status;
-          throw err;
-        }
-
-        try {
-          return (await response.json()) as OpenAIChatCompletionResponse;
-        } catch (parseErr) {
-          throw new Error(
-            `DeepSeek API trả về dữ liệu không phải JSON hợp lệ cho vai trò ${role}: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
-          );
-        }
-      } catch (error) {
-        if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
-          throw new Error(`DeepSeek API vượt quá thời gian chờ (${this.timeoutMs}ms) cho vai trò ${role}`);
-        }
-        throw error;
-      } finally {
-        clearTimeout(timer);
-      }
-    };
+    const callOnce = (maxTokens: number, disableThinking: boolean) =>
+      this.transport.completeChatJson({
+        role,
+        system,
+        user,
+        temperature,
+        maxTokens,
+        disableThinking,
+        signal: this.signal,
+      });
 
     let usedMaxTokens = initialMaxTokens;
     let disableThinking = prefersDisabledThinking;
-    let payload: OpenAIChatCompletionResponse;
+    let completion: ChatJsonCompletionResult;
     try {
-      payload = await callOnce(usedMaxTokens, disableThinking);
+      completion = await callOnce(usedMaxTokens, disableThinking);
     } catch (err) {
       const httpStatus = (err as { httpStatus?: number })?.httpStatus;
       const msg = err instanceof Error ? err.message : "";
       if (httpStatus === 400 && disableThinking && /thinking/i.test(msg)) {
         disableThinking = false;
-        payload = await callOnce(usedMaxTokens, false);
+        completion = await callOnce(usedMaxTokens, false);
       } else if (httpStatus === 400 && usedMaxTokens > STANDARD_MAX_TOKENS_CAP && /max_tokens/i.test(msg)) {
         usedMaxTokens = STANDARD_MAX_TOKENS_CAP;
-        payload = await callOnce(usedMaxTokens, disableThinking);
+        completion = await callOnce(usedMaxTokens, disableThinking);
       } else {
         throw err;
       }
     }
 
-    let choice = payload.choices?.[0];
     // If output hit length limit below ceiling (e.g. reasoning model emitting reasoning_content), retry once with ceiling
-    if (choice?.finish_reason === "length" && usedMaxTokens < MAX_TOKENS_CEILING) {
+    if (completion.finishReason === "length" && usedMaxTokens < MAX_TOKENS_CEILING) {
       usedMaxTokens = MAX_TOKENS_CEILING;
-      payload = await callOnce(usedMaxTokens, disableThinking);
-      choice = payload.choices?.[0];
+      completion = await callOnce(usedMaxTokens, disableThinking);
     }
 
-    if (choice?.finish_reason === "length") {
+    if (completion.finishReason === "length") {
       throw new Error(
-        `Phản hồi DeepSeek API bị cắt cụt (finish_reason=length) cho vai trò ${role}.`,
+        `Phản hồi model bị cắt cụt (finish_reason=length) cho vai trò ${role}.`,
       );
     }
-    if (choice?.finish_reason === "content_filter") {
-      throw new Error(
-        `Phản hồi DeepSeek API bị chặn bởi bộ lọc nội dung (finish_reason=content_filter) cho vai trò ${role}.`,
-      );
-    }
-    const content = choice?.message?.content;
-    if (!content || !content.trim()) {
-      const reason =
-        payload.error?.message ??
-        (payload.choices && payload.choices.length > 0 ? "empty message content" : "empty choices");
-      throw new Error(`DeepSeek API không trả nội dung cho vai trò ${role}: ${redactSecret(reason, this.apiKey)}`);
+    if (!completion.content || !completion.content.trim()) {
+      throw new Error(`Model không trả nội dung cho vai trò ${role}.`);
     }
 
-    return extractJsonFromModelText(content);
+    return extractJsonFromModelText(completion.content);
   }
 
   private async generateWriterSequential(input: Record<string, unknown>): Promise<DraftBundle> {
@@ -1103,7 +1211,7 @@ export class DeepSeekModelAdapter implements ModelAdapter {
           break;
         } catch (err) {
           lastErr = err;
-          if (this.isNonRetryableAuthError(err) || attempt >= MAX_MICROTASK_ATTEMPTS) {
+          if (this.isNonRetryableError(err) || attempt >= MAX_MICROTASK_ATTEMPTS) {
             break;
           }
           await this.sleepBackoff(attempt);
@@ -1181,7 +1289,7 @@ export class DeepSeekModelAdapter implements ModelAdapter {
           break;
         } catch (err) {
           lastMetaErr = err;
-          if (this.isNonRetryableAuthError(err) || attempt >= MAX_MICROTASK_ATTEMPTS) {
+          if (this.isNonRetryableError(err) || attempt >= MAX_MICROTASK_ATTEMPTS) {
             break;
           }
           await this.sleepBackoff(attempt);
@@ -1351,7 +1459,7 @@ export class DeepSeekModelAdapter implements ModelAdapter {
           return normalized;
         } catch (err) {
           lastErr = err;
-          if (this.isNonRetryableAuthError(err) || attempt >= MAX_MICROTASK_ATTEMPTS) {
+          if (this.isNonRetryableError(err) || attempt >= MAX_MICROTASK_ATTEMPTS) {
             break;
           }
           await this.sleepBackoff(attempt);
@@ -1448,6 +1556,31 @@ export class DeepSeekModelAdapter implements ModelAdapter {
     const initialMaxTokens = computeInitialMaxTokens(this.modelName, role);
     return this.requestChatJson(role, system, user, temperature, initialMaxTokens);
   }
+}
+
+export class DeepSeekModelAdapter extends TransportBackedModelAdapter {
+  constructor(
+    config: Pick<HarnessConfig, "modelApiKey" | "modelName" | "modelBaseUrl" | "modelTimeoutMs">,
+    fetchImpl: typeof fetch = fetch,
+    progressListener?: ModelProgressListener,
+    options: { retryBaseDelayMs?: number } = {},
+  ) {
+    super(new OpenAIChatJsonTransport(config, fetchImpl), {
+      progressListener,
+      retryBaseDelayMs: options.retryBaseDelayMs,
+    });
+  }
+}
+
+export function createTransportModelAdapter(
+  transport: ChatJsonTransport,
+  options: {
+    progressListener?: ModelProgressListener;
+    retryBaseDelayMs?: number;
+    signal?: AbortSignal;
+  } = {},
+): ModelAdapter {
+  return new TransportBackedModelAdapter(transport, options);
 }
 
 export function createModelAdapter(

@@ -13,10 +13,20 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { evaluateYshGuard } from './lib/guards.js'
-import { resolveProjectRoot, runHarnessCli, withTempJsonFile } from './lib/runner.js'
+import { resolveProjectRoot, runHarnessCli } from './lib/runner.js'
+import {
+  runDshAnswer,
+  runDshApproveFinal,
+  runDshApproveOutline,
+  runDshClubNews,
+  runDshExport,
+  runDshRecheck,
+  runDshRevise,
+  runDshStart,
+} from './lib/workflow-bridge.js'
 
 export const name = 'youtube-script-harness'
-export const inject = ['skills', 'tools', 'systemPrompt', 'workingDirectory']
+export const inject = ['skills', 'tools', 'systemPrompt', 'workingDirectory', 'llm']
 
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url))
 const SKILL_FILE = path.join(PLUGIN_DIR, 'skills', 'youtube-script-harness', 'SKILL.md')
@@ -67,14 +77,38 @@ function pushOpt(args, flag, value) {
 }
 
 function createTools(ctx, pluginConfig) {
-  const defaultMode = pluginConfig?.defaultMode === 'live' ? 'live' : 'mock'
+  const defaultMode = pluginConfig?.defaultMode === 'mock' ? 'mock' : 'live'
   const rootFor = (exec) => resolveProjectRoot(pluginConfig?.projectDir, getSessionCwd(ctx, exec?.agent))
 
   return [
     {
+      name: 'ysh_club_news',
+      description:
+        'Đọc kho tin CLB theo tuần (thứ Hai–Chủ nhật Asia/Ho_Chi_Minh) từ runs/_club-news để người dùng xem mã bài (postId), tên CLB, link, ngày đăng/sự kiện và trạng thái nguồn trước khi chọn cho ysh_start.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          week: {
+            type: 'string',
+            enum: ['current', 'previous'],
+            description: 'Chọn tuần hiện tại (current) hoặc tuần trước (previous). Bỏ trống mặc định current nếu không truyền from/to.',
+          },
+          from: { type: 'string', description: 'Ngày bắt đầu YYYY-MM-DD (dùng cùng to).' },
+          to: { type: 'string', description: 'Ngày kết thúc YYYY-MM-DD (dùng cùng from).' },
+          runsDir: { type: 'string' },
+        },
+      },
+      output: STANDARD_OUTPUT,
+      isConcurrencySafe: () => true,
+      async execute(args, exec) {
+        return runDshClubNews({ projectRoot: rootFor(exec), args })
+      },
+    },
+    {
       name: 'ysh_start',
       description:
-        'Khởi tạo phiên YouTube Script Harness mới từ CreatorBrief (chủ đề, khán giả, thời lượng, góc nhìn creator) hoặc từ đường dẫn briefFile. Tự động dừng ở Cổng 0 nếu thiếu creatorAngle hoặc Cổng 1 (AWAITING_OUTLINE_APPROVAL) để creator duyệt dàn ý.',
+        'Khởi tạo phiên YouTube Script Harness mới từ CreatorBrief (hoặc briefFile), hỗ trợ luồng Bản tin CLB qua clubNewsSelection (chọn theo postId từ ysh_club_news), clubPosts (dán link + caption), hoặc clubNewsFile. Trong DSH mặc định chạy Live bằng model của phiên hiện tại.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -87,6 +121,35 @@ function createTools(ctx, pluginConfig) {
             type: 'string',
             description: 'Đường dẫn file brief JSON có sẵn (ví dụ fixtures/brief.json). Dùng thay cho tham số brief.',
           },
+          clubNewsSelection: {
+            type: 'object',
+            description: 'Chọn 1–5 bài từ kho tuần: { window: { from, to, timezone? }, postIds: ["CN-..."] }.',
+            properties: {
+              window: {
+                type: 'object',
+                properties: {
+                  from: { type: 'string' },
+                  to: { type: 'string' },
+                  timezone: { type: 'string' },
+                },
+                required: ['from', 'to'],
+              },
+              postIds: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+            },
+            required: ['window', 'postIds'],
+          },
+          clubPosts: {
+            type: 'array',
+            description: 'Danh sách 1–5 đối tượng ClubPost nhập trực tiếp từ link + caption trong chat.',
+            items: { type: 'object' },
+          },
+          clubNewsFile: {
+            type: 'string',
+            description: 'Đường dẫn file JSON chứa danh sách bài CLB đã chọn (ví dụ fixtures/club-news/selected-posts.json).',
+          },
           mode: { type: 'string', enum: ['mock', 'live'] },
           runsDir: { type: 'string' },
         },
@@ -94,20 +157,14 @@ function createTools(ctx, pluginConfig) {
       output: STANDARD_OUTPUT,
       isConcurrencySafe: () => false,
       async execute(args, exec) {
-        const projectRoot = rootFor(exec)
-        const mode = args?.mode === 'live' ? 'live' : (args?.mode === 'mock' ? 'mock' : defaultMode)
-        if (typeof args?.briefFile === 'string' && args.briefFile.trim()) {
-          const cliArgs = ['start', '--brief', args.briefFile.trim(), '--mode', mode]
-          pushOpt(cliArgs, '--runs-dir', args?.runsDir)
-          return runHarnessCli({ projectRoot, args: cliArgs, signal: exec?.signal })
-        }
-        if (!args?.brief || typeof args.brief !== 'object') {
-          return { ok: false, exitCode: 1, error: 'Cần truyền tham số brief hoặc briefFile cho ysh_start.' }
-        }
-        return withTempJsonFile('ysh-brief', args.brief, (tmpPath) => {
-          const cliArgs = ['start', '--brief', tmpPath, '--mode', mode]
-          pushOpt(cliArgs, '--runs-dir', args?.runsDir)
-          return runHarnessCli({ projectRoot, args: cliArgs, signal: exec?.signal })
+        return runDshStart({
+          projectRoot: rootFor(exec),
+          ctx,
+          agent: exec?.agent,
+          signal: exec?.signal,
+          args,
+          defaultMode,
+          pluginConfig,
         })
       },
     },
@@ -127,9 +184,14 @@ function createTools(ctx, pluginConfig) {
       output: STANDARD_OUTPUT,
       isConcurrencySafe: () => false,
       async execute(args, exec) {
-        const cliArgs = ['answer', args.runId, '--angle', args.angle]
-        pushOpt(cliArgs, '--runs-dir', args?.runsDir)
-        return runHarnessCli({ projectRoot: rootFor(exec), args: cliArgs, signal: exec?.signal })
+        return runDshAnswer({
+          projectRoot: rootFor(exec),
+          ctx,
+          agent: exec?.agent,
+          signal: exec?.signal,
+          args,
+          pluginConfig,
+        })
       },
     },
     {
@@ -149,10 +211,14 @@ function createTools(ctx, pluginConfig) {
       output: STANDARD_OUTPUT,
       isConcurrencySafe: () => false,
       async execute(args, exec) {
-        const cliArgs = ['approve', args.runId, 'outline', '--version', String(args.version)]
-        pushOpt(cliArgs, '--by', args?.approvedBy)
-        pushOpt(cliArgs, '--runs-dir', args?.runsDir)
-        return runHarnessCli({ projectRoot: rootFor(exec), args: cliArgs, signal: exec?.signal })
+        return runDshApproveOutline({
+          projectRoot: rootFor(exec),
+          ctx,
+          agent: exec?.agent,
+          signal: exec?.signal,
+          args,
+          pluginConfig,
+        })
       },
     },
     {
@@ -172,9 +238,14 @@ function createTools(ctx, pluginConfig) {
       output: STANDARD_OUTPUT,
       isConcurrencySafe: () => false,
       async execute(args, exec) {
-        const cliArgs = ['revise', args.runId, args.target, '--note', args.note]
-        pushOpt(cliArgs, '--runs-dir', args?.runsDir)
-        return runHarnessCli({ projectRoot: rootFor(exec), args: cliArgs, signal: exec?.signal })
+        return runDshRevise({
+          projectRoot: rootFor(exec),
+          ctx,
+          agent: exec?.agent,
+          signal: exec?.signal,
+          args,
+          pluginConfig,
+        })
       },
     },
     {
@@ -193,9 +264,14 @@ function createTools(ctx, pluginConfig) {
       output: STANDARD_OUTPUT,
       isConcurrencySafe: () => false,
       async execute(args, exec) {
-        const cliArgs = ['recheck', args.runId, '--sources', args.sourcesFile]
-        pushOpt(cliArgs, '--runs-dir', args?.runsDir)
-        return runHarnessCli({ projectRoot: rootFor(exec), args: cliArgs, signal: exec?.signal })
+        return runDshRecheck({
+          projectRoot: rootFor(exec),
+          ctx,
+          agent: exec?.agent,
+          signal: exec?.signal,
+          args,
+          pluginConfig,
+        })
       },
     },
     {
@@ -228,24 +304,7 @@ function createTools(ctx, pluginConfig) {
       output: STANDARD_OUTPUT,
       isConcurrencySafe: () => false,
       async execute(args, exec) {
-        const projectRoot = rootFor(exec)
-        const decisions = Array.isArray(args?.decisions) ? args.decisions : []
-        return withTempJsonFile('ysh-decisions', { decisions }, (tmpPath) => {
-          const cliArgs = [
-            'approve',
-            args.runId,
-            'final',
-            '--draft-version',
-            String(args.draftVersion),
-            '--report-version',
-            String(args.reportVersion),
-            '--decisions',
-            tmpPath,
-          ]
-          pushOpt(cliArgs, '--by', args?.approvedBy)
-          pushOpt(cliArgs, '--runs-dir', args?.runsDir)
-          return runHarnessCli({ projectRoot, args: cliArgs, signal: exec?.signal })
-        })
+        return runDshApproveFinal({ projectRoot: rootFor(exec), args })
       },
     },
     {
@@ -266,11 +325,7 @@ function createTools(ctx, pluginConfig) {
       output: STANDARD_OUTPUT,
       isConcurrencySafe: () => false,
       async execute(args, exec) {
-        const cliArgs = ['export', args.runId, '--out', args?.outDir || `output/${args.runId}`]
-        if (args?.withImages) cliArgs.push('--with-images')
-        pushOpt(cliArgs, '--mode', args?.mode)
-        pushOpt(cliArgs, '--runs-dir', args?.runsDir)
-        return runHarnessCli({ projectRoot: rootFor(exec), args: cliArgs, signal: exec?.signal })
+        return runDshExport({ projectRoot: rootFor(exec), args })
       },
     },
     {
@@ -386,8 +441,9 @@ export function apply(ctx, config = {}) {
     const text = [
       'YouTube Script Harness (DSH Bundle active):',
       `- Project root: ${projectRoot}`,
-      '- Available tools: ysh_start, ysh_answer, ysh_approve_outline, ysh_revise, ysh_recheck, ysh_approve_final, ysh_export, ysh_show, ysh_list.',
-      '- Mandatory gates: always pause for creator approval at AWAITING_OUTLINE_APPROVAL and AWAITING_FINAL_APPROVAL; never forge decisions or edit runs/*.json directly.',
+      '- Available tools: ysh_club_news, ysh_start, ysh_answer, ysh_approve_outline, ysh_revise, ysh_recheck, ysh_approve_final, ysh_export, ysh_show, ysh_list.',
+      '- Live mode in DSH uses the active session model via ctx.llm (MODEL_API_KEY in .env is not required inside DSH).',
+      '- Mandatory gates: always pause for creator approval at AWAITING_OUTLINE_APPROVAL and AWAITING_FINAL_APPROVAL; never forge decisions or edit runs/*.json or runs/_club-news/** directly.',
     ].join('\n')
     try {
       const dispose = agent.ctx.systemPrompt.context({

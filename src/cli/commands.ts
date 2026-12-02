@@ -12,9 +12,16 @@ import { createImageAdapter } from "../adapters/gemini-image.ts";
 import { createModelAdapter } from "../adapters/model.ts";
 import { createSearchAdapter } from "../adapters/search.ts";
 import { DeepSeekBriefChatSession } from "../chat-brief.ts";
-import { ClubPostsSelectionArraySchema, type ClubPost } from "../club-news/contracts.ts";
 import {
+  ClubNewsSelectionInputSchema,
+  ClubPostsSelectionArraySchema,
+  type ClubPost,
+} from "../club-news/contracts.ts";
+import {
+  getPreviousWeekWindow,
   getVietnamWeekWindow,
+  listClubNewsForSelection,
+  resolveClubNewsSelection,
   saveClubScanBundle,
   scanClubs,
   validateScanWindow,
@@ -94,7 +101,8 @@ export function getHelpText(): string {
     "YouTube Script Harness CLI (DeepSeek Harness + Tavily Search + Gemini Image)",
     "",
     "Các lệnh hỗ trợ:",
-    "  start --brief <file.json> [--club-news <selected-posts.json>] [--mode mock|live] [--runs-dir runs]",
+    "  start --brief <file.json> [--club-news <selected-posts.json> | --club-news-selection <selection.json>] [--mode mock|live] [--runs-dir runs]",
+    "  club-news [--week current|previous | --from YYYY-MM-DD --to YYYY-MM-DD] [--runs-dir runs] [--json]",
     "  scan-clubs [--from YYYY-MM-DD --to YYYY-MM-DD | --week current] [--out <file> | --out-dir <dir>]",
     "  show <run-id> [--runs-dir runs]",
     '  answer <run-id> --angle "<góc nhìn creator>" [--runs-dir runs]',
@@ -146,6 +154,10 @@ export async function executeCli(
         const briefPath = getStringFlag(parsed.flags, "brief");
         if (!briefPath) throw new Error("Thiếu tham số --brief <path-to-brief.json>");
         const clubNewsPath = getStringFlag(parsed.flags, "club-news");
+        const clubSelectionPath = getStringFlag(parsed.flags, "club-news-selection");
+        if (clubNewsPath && clubSelectionPath) {
+          throw new Error("Chỉ được truyền một trong hai tham số --club-news hoặc --club-news-selection.");
+        }
         const mode = resolveMode(getStringFlag(parsed.flags, "mode"));
         const rawBrief = readJsonFile(path.resolve(briefPath));
         const brief = CreatorBriefSchema.parse(rawBrief);
@@ -157,6 +169,11 @@ export async function executeCli(
               ? (rawClub as { posts: unknown }).posts
               : rawClub;
           clubPosts = ClubPostsSelectionArraySchema.parse(items);
+        } else if (clubSelectionPath) {
+          const cfg = loadConfig({ runsDir, envFilePath });
+          const rawSelection = readJsonFile(path.resolve(clubSelectionPath));
+          const selection = ClubNewsSelectionInputSchema.parse(rawSelection);
+          clubPosts = resolveClubNewsSelection(path.join(cfg.runsDir, "_club-news"), selection);
         }
         const { workflow } = buildWorkflow(mode, runsDir, {
           requireSearch: !clubPosts,
@@ -164,6 +181,56 @@ export async function executeCli(
         });
         const snapshot = await workflow.start({ brief, mode, clubPosts });
         emitSnapshot(snapshot);
+        return 0;
+      }
+
+      case "club-news": {
+        const fromFlag = getStringFlag(parsed.flags, "from");
+        const toFlag = getStringFlag(parsed.flags, "to");
+        const weekFlag = getStringFlag(parsed.flags, "week");
+
+        const window =
+          fromFlag || toFlag
+            ? (() => {
+                if (!fromFlag || !toFlag) {
+                  throw new Error("Cần truyền đủ cả --from <YYYY-MM-DD> và --to <YYYY-MM-DD>.");
+                }
+                return validateScanWindow(fromFlag, toFlag);
+              })()
+            : !weekFlag || weekFlag === "current"
+              ? getVietnamWeekWindow()
+              : weekFlag === "previous"
+                ? getPreviousWeekWindow(getVietnamWeekWindow())
+                : (() => {
+                    throw new Error(
+                      `Giá trị --week không hợp lệ: "${weekFlag}". Chỉ hỗ trợ "current" hoặc "previous".`,
+                    );
+                  })();
+
+        const cfg = loadConfig({ runsDir, envFilePath });
+        const listing = listClubNewsForSelection(path.join(cfg.runsDir, "_club-news"), window);
+        if (jsonOutput) {
+          io.stdout(JSON.stringify(listing, null, 2));
+        } else {
+          io.stdout(
+            `Kho tin CLB tuần ${listing.window.from} .. ${listing.window.to} (${listing.window.timezone}) | trạng thái=${listing.archiveStatus}`,
+          );
+          if (listing.clubs.length === 0) {
+            io.stdout("  Chưa có lượt quét hợp lệ nào cho tuần này. Hãy chạy scan-clubs trước.");
+          } else {
+            for (const c of listing.clubs) {
+              io.stdout(`  - ${c.clubName} (${c.clubId}): ${c.status} (${c.postCount} tin)`);
+            }
+          }
+          for (const p of listing.posts) {
+            const dateLabel = p.publishedAt
+              ? `ngày đăng ${p.publishedAt.slice(0, 10)}`
+              : p.eventDate
+                ? `ngày sự kiện ${p.eventDate}`
+                : "chưa xác nhận ngày";
+            io.stdout(`  [${p.postId}] ${p.clubName} | ${p.title} | ${dateLabel} | ${p.url}`);
+          }
+        }
         return 0;
       }
 

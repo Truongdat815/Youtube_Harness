@@ -1,0 +1,440 @@
+/**
+ * In-process workflow bridge for DeepSeek Harness Desktop (`dsh`).
+ *
+ * Loads the repo's Node 24 TypeScript modules directly so `ysh_*` tools can inject
+ * a DSH-backed ModelAdapter (`ctx.llm` + `agent.model.current()`) while sharing the exact
+ * same RunStore, Zod contracts, prompts, state machine, and 15 Hard Invariants as CLI & Web Studio.
+ */
+
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createDshModelAdapter } from './dsh-model-adapter.js'
+
+const moduleCache = new Map()
+
+async function loadHarnessModules(projectRoot) {
+  const cached = moduleCache.get(projectRoot)
+  if (cached) return cached
+
+  const load = async (relPath) => {
+    try {
+      return await import(pathToFileURL(path.join(projectRoot, relPath)).href)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new Error(
+        `Không thể nạp module TypeScript "${relPath}" trong ${projectRoot} (yêu cầu Node.js >= 24): ${msg}`,
+      )
+    }
+  }
+
+  const promise = Promise.all([
+    load('src/config.ts'),
+    load('src/contracts.ts'),
+    load('src/run-store.ts'),
+    load('src/workflow.ts'),
+    load('src/adapters/model.ts'),
+    load('src/adapters/search.ts'),
+    load('src/adapters/gemini-image.ts'),
+    load('src/club-news/contracts.ts'),
+    load('src/club-news/scan.ts'),
+    load('src/utils/fs.ts'),
+    load('src/history.ts'),
+  ]).then(
+    ([
+      configMod,
+      contractsMod,
+      runStoreMod,
+      workflowMod,
+      modelMod,
+      searchMod,
+      imageMod,
+      clubContractsMod,
+      clubScanMod,
+      fsMod,
+      historyMod,
+    ]) => ({
+      configMod,
+      contractsMod,
+      runStoreMod,
+      workflowMod,
+      modelMod,
+      searchMod,
+      imageMod,
+      clubContractsMod,
+      clubScanMod,
+      fsMod,
+      historyMod,
+    }),
+  )
+
+  moduleCache.set(projectRoot, promise)
+  return promise
+}
+
+function resolveFromProject(projectRoot, rawPath) {
+  return path.isAbsolute(rawPath) ? rawPath : path.resolve(projectRoot, rawPath)
+}
+
+function resolveRunsDir(projectRoot, mods, runsDirArg) {
+  if (typeof runsDirArg === 'string' && runsDirArg.trim()) {
+    return resolveFromProject(projectRoot, runsDirArg.trim())
+  }
+  const cfg = mods.configMod.loadConfig({
+    mode: 'mock',
+    envFilePath: path.join(projectRoot, '.env'),
+  })
+  return resolveFromProject(projectRoot, cfg.runsDir)
+}
+
+function formatErrorResponse(err) {
+  if (err && typeof err === 'object' && Array.isArray(err.issues)) {
+    const details = err.issues
+      .map((issue) => `${issue.path?.join('.') || 'input'}: ${issue.message}`)
+      .join('; ')
+    return { ok: false, exitCode: 1, error: `LỖI DỮ LIỆU: ${details}` }
+  }
+  const message = err instanceof Error ? err.message : String(err)
+  return { ok: false, exitCode: 1, error: message }
+}
+
+async function createInProcessWorkflow({
+  projectRoot,
+  mods,
+  mode,
+  runsDirArg,
+  requireModel,
+  requireSearch,
+  requireGemini,
+  ctx,
+  agent,
+  signal,
+  pluginConfig,
+}) {
+  const runsDir = resolveRunsDir(projectRoot, mods, runsDirArg)
+  const cfg = mods.configMod.loadConfig({
+    mode,
+    runsDir,
+    envFilePath: path.join(projectRoot, '.env'),
+  })
+
+  // DSH owns model configuration and credentials for Live mode (`MODEL_API_KEY` may be empty!).
+  // Only check SEARCH_API_KEY or GEMINI_API_KEY when the step actually calls Tavily or Gemini Image.
+  if (mode === 'live') {
+    mods.configMod.assertLiveEnvReady(cfg, {
+      requireModel: false,
+      requireSearch: Boolean(requireSearch),
+      requireGemini: Boolean(requireGemini),
+    })
+  }
+
+  const store = new mods.runStoreMod.RunStore(runsDir)
+  let model
+  if (!requireModel || mode === 'mock') {
+    model = new mods.modelMod.MockModelAdapter()
+  } else {
+    model = await createDshModelAdapter({
+      projectRoot,
+      ctx,
+      agent,
+      signal,
+      retryBaseDelayMs: pluginConfig?.retryBaseDelayMs,
+    })
+  }
+
+  const search =
+    mode === 'live' && requireSearch
+      ? mods.searchMod.createSearchAdapter(cfg)
+      : new mods.searchMod.MockSearchAdapter()
+  const imageAdapter = mods.imageMod.createImageAdapter(cfg)
+
+  const workflow = new mods.workflowMod.ScriptHarnessWorkflow({
+    store,
+    model,
+    search,
+    imageAdapter,
+    baseDir: projectRoot,
+  })
+
+  return { cfg, store, runsDir, workflow }
+}
+
+export async function runDshClubNews({ projectRoot, args }) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
+    const clubNewsDir = path.join(runsDir, '_club-news')
+
+    const fromFlag = typeof args?.from === 'string' && args.from.trim() ? args.from.trim() : undefined
+    const toFlag = typeof args?.to === 'string' && args.to.trim() ? args.to.trim() : undefined
+    const weekFlag = typeof args?.week === 'string' && args.week.trim() ? args.week.trim() : undefined
+
+    let window
+    if (fromFlag || toFlag) {
+      if (!fromFlag || !toFlag) {
+        throw new Error('Cần truyền đủ cả from và to (YYYY-MM-DD).')
+      }
+      window = mods.clubScanMod.validateScanWindow(fromFlag, toFlag)
+    } else if (!weekFlag || weekFlag === 'current') {
+      window = mods.clubScanMod.getVietnamWeekWindow()
+    } else if (weekFlag === 'previous') {
+      window = mods.clubScanMod.getPreviousWeekWindow(mods.clubScanMod.getVietnamWeekWindow())
+    } else {
+      throw new Error(`Giá trị week không hợp lệ: "${weekFlag}". Chỉ hỗ trợ "current" hoặc "previous".`)
+    }
+
+    const listing = mods.clubScanMod.listClubNewsForSelection(clubNewsDir, window)
+    return { ok: true, exitCode: 0, data: listing }
+  } catch (err) {
+    return formatErrorResponse(err)
+  }
+}
+
+export async function runDshStart({
+  projectRoot,
+  ctx,
+  agent,
+  signal,
+  args,
+  defaultMode,
+  pluginConfig,
+}) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const mode = args?.mode === 'mock' ? 'mock' : args?.mode === 'live' ? 'live' : defaultMode
+    const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
+    const clubNewsDir = path.join(runsDir, '_club-news')
+
+    let rawBrief
+    if (typeof args?.briefFile === 'string' && args.briefFile.trim()) {
+      rawBrief = mods.fsMod.readJsonFile(resolveFromProject(projectRoot, args.briefFile.trim()))
+    } else if (args?.brief && typeof args.brief === 'object') {
+      rawBrief = args.brief
+    } else {
+      throw new Error('Cần truyền tham số brief hoặc briefFile cho ysh_start.')
+    }
+    const brief = mods.contractsMod.CreatorBriefSchema.parse(rawBrief)
+
+    const clubInputCount =
+      Number(Boolean(args?.clubNewsSelection)) +
+      Number(Boolean(args?.clubPosts)) +
+      Number(typeof args?.clubNewsFile === 'string' && args.clubNewsFile.trim().length > 0)
+    if (clubInputCount > 1) {
+      throw new Error(
+        'Chỉ được truyền một nguồn tin CLB: clubNewsSelection, clubPosts hoặc clubNewsFile.',
+      )
+    }
+
+    let clubPosts
+    if (args?.clubNewsSelection) {
+      const selection = mods.clubContractsMod.ClubNewsSelectionInputSchema.parse(
+        args.clubNewsSelection,
+      )
+      clubPosts = mods.clubScanMod.resolveClubNewsSelection(clubNewsDir, selection)
+    } else if (args?.clubPosts !== undefined) {
+      clubPosts = mods.clubContractsMod.ClubPostsSelectionArraySchema.parse(args.clubPosts)
+    } else if (typeof args?.clubNewsFile === 'string' && args.clubNewsFile.trim()) {
+      const rawClub = mods.fsMod.readJsonFile(resolveFromProject(projectRoot, args.clubNewsFile.trim()))
+      const items =
+        rawClub && typeof rawClub === 'object' && !Array.isArray(rawClub) && 'posts' in rawClub
+          ? rawClub.posts
+          : rawClub
+      clubPosts = mods.clubContractsMod.ClubPostsSelectionArraySchema.parse(items)
+    }
+
+    const { workflow } = await createInProcessWorkflow({
+      projectRoot,
+      mods,
+      mode,
+      runsDirArg: args?.runsDir,
+      requireModel: true,
+      requireSearch: !clubPosts,
+      ctx,
+      agent,
+      signal,
+      pluginConfig,
+    })
+
+    const snapshot = await workflow.start({ brief, mode, clubPosts })
+    return { ok: true, exitCode: 0, data: snapshot }
+  } catch (err) {
+    return formatErrorResponse(err)
+  }
+}
+
+export async function runDshAnswer({ projectRoot, ctx, agent, signal, args, pluginConfig }) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
+    const store = new mods.runStoreMod.RunStore(runsDir)
+    const existing = store.load(args.runId)
+    const hasClubPosts = Boolean(existing.clubPosts && existing.clubPosts.length > 0)
+
+    const { workflow } = await createInProcessWorkflow({
+      projectRoot,
+      mods,
+      mode: existing.mode,
+      runsDirArg: args?.runsDir,
+      requireModel: true,
+      requireSearch: !hasClubPosts,
+      ctx,
+      agent,
+      signal,
+      pluginConfig,
+    })
+
+    const snapshot = await workflow.answer(args.runId, args.angle)
+    return { ok: true, exitCode: 0, data: snapshot }
+  } catch (err) {
+    return formatErrorResponse(err)
+  }
+}
+
+export async function runDshApproveOutline({ projectRoot, ctx, agent, signal, args, pluginConfig }) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
+    const store = new mods.runStoreMod.RunStore(runsDir)
+    const existing = store.load(args.runId)
+
+    const { workflow } = await createInProcessWorkflow({
+      projectRoot,
+      mods,
+      mode: existing.mode,
+      runsDirArg: args?.runsDir,
+      requireModel: true,
+      requireSearch: false,
+      ctx,
+      agent,
+      signal,
+      pluginConfig,
+    })
+
+    const snapshot = await workflow.approveOutline(
+      args.runId,
+      Number(args.version),
+      args?.approvedBy || 'creator',
+    )
+    return { ok: true, exitCode: 0, data: snapshot }
+  } catch (err) {
+    return formatErrorResponse(err)
+  }
+}
+
+export async function runDshRevise({ projectRoot, ctx, agent, signal, args, pluginConfig }) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
+    const store = new mods.runStoreMod.RunStore(runsDir)
+    const existing = store.load(args.runId)
+
+    const { workflow } = await createInProcessWorkflow({
+      projectRoot,
+      mods,
+      mode: existing.mode,
+      runsDirArg: args?.runsDir,
+      requireModel: true,
+      requireSearch: false,
+      ctx,
+      agent,
+      signal,
+      pluginConfig,
+    })
+
+    const snapshot =
+      args.target === 'outline'
+        ? await workflow.reviseOutline(args.runId, args.note)
+        : args.target === 'draft'
+          ? await workflow.reviseDraft(args.runId, args.note)
+          : (() => {
+              throw new Error(`Mục tiêu revise không hợp lệ: "${args.target}".`)
+            })()
+    return { ok: true, exitCode: 0, data: snapshot }
+  } catch (err) {
+    return formatErrorResponse(err)
+  }
+}
+
+export async function runDshRecheck({ projectRoot, ctx, agent, signal, args, pluginConfig }) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
+    const store = new mods.runStoreMod.RunStore(runsDir)
+    const existing = store.load(args.runId)
+    const ingestionMod = await import(pathToFileURL(path.join(projectRoot, 'src', 'ingestion.ts')).href)
+    const updatedSources = ingestionMod.loadSourcesInputFile(args.sourcesFile, projectRoot)
+
+    const { workflow } = await createInProcessWorkflow({
+      projectRoot,
+      mods,
+      mode: existing.mode,
+      runsDirArg: args?.runsDir,
+      requireModel: true,
+      requireSearch: false,
+      ctx,
+      agent,
+      signal,
+      pluginConfig,
+    })
+
+    const snapshot = await workflow.recheck(args.runId, updatedSources)
+    return { ok: true, exitCode: 0, data: snapshot }
+  } catch (err) {
+    return formatErrorResponse(err)
+  }
+}
+
+export async function runDshApproveFinal({ projectRoot, args }) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const { workflow } = await createInProcessWorkflow({
+      projectRoot,
+      mods,
+      mode: 'mock',
+      runsDirArg: args?.runsDir,
+      requireModel: false,
+      requireSearch: false,
+    })
+
+    const decisions = mods.contractsMod.DecisionsFileSchema.parse({
+      decisions: Array.isArray(args?.decisions) ? args.decisions : [],
+    }).decisions
+
+    const snapshot = workflow.approveFinal({
+      runId: args.runId,
+      draftVersion: Number(args.draftVersion),
+      reportVersion: Number(args.reportVersion),
+      decisions,
+      approvedBy: args?.approvedBy || 'creator',
+    })
+    return { ok: true, exitCode: 0, data: snapshot }
+  } catch (err) {
+    return formatErrorResponse(err)
+  }
+}
+
+export async function runDshExport({ projectRoot, args }) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
+    const store = new mods.runStoreMod.RunStore(runsDir)
+    const existing = store.load(args.runId)
+    const imgMode = args?.mode === 'live' ? 'live' : args?.mode === 'mock' ? 'mock' : existing.mode
+    const withImages = Boolean(args?.withImages)
+
+    const { workflow } = await createInProcessWorkflow({
+      projectRoot,
+      mods,
+      mode: imgMode,
+      runsDirArg: args?.runsDir,
+      requireModel: false,
+      requireSearch: false,
+      requireGemini: withImages && imgMode === 'live',
+    })
+
+    const outDir = resolveFromProject(projectRoot, args?.outDir || `output/${args.runId}`)
+    const { snapshot, result } = await workflow.export(args.runId, outDir, { withImages })
+    return { ok: true, exitCode: 0, data: { snapshot, exported: result } }
+  } catch (err) {
+    return formatErrorResponse(err)
+  }
+}

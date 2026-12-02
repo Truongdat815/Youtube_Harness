@@ -100,3 +100,25 @@ export const ClubScanBundleSchema = z.object({
   results: z.array(ClubScanResultSchema),
 });
 export type ClubScanBundle = z.infer<typeof ClubScanBundleSchema>;
+
+export const ClubNewsArchiveStatusSchema = z.enum([
+  "ready",
+  "missing_archive",
+  "empty",
+  "partial_or_failed",
+]);
+export type ClubNewsArchiveStatus = z.infer<typeof ClubNewsArchiveStatusSchema>;
+
+export const ClubNewsSelectionInputSchema = z
+  .object({
+    window: ScanWindowSchema,
+    postIds: z
+      .array(z.string().trim().min(1, "Mã bài (postId) không được để trống."))
+      .min(1, "Cần chọn ít nhất 1 mã bài (postId).")
+      .max(5, "Chỉ được chọn tối đa 5 mã bài (postId)."),
+  })
+  .refine(
+    (val) => new Set(val.postIds).size === val.postIds.length,
+    "Danh sách postIds chứa mã bài trùng lặp.",
+  );
+export type ClubNewsSelectionInput = z.infer<typeof ClubNewsSelectionInputSchema>;

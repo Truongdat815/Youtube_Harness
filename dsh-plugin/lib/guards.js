@@ -13,6 +13,7 @@ const MUTATING_FILE_TOOLS = new Set(['write', 'edit', 'apply_patch'])
 const SAFE_TEMPLATE_FILES = [/\.example$/i, /\.sample$/i, /\.template$/i]
 const SECRET_FILE_PATTERNS = [/(?:^|\/)\.env(?:\.[^/]+)?$/i, /credentials/i, /\.(?:pem|key|p12|pfx)$/i]
 const RUN_SNAPSHOT_PATTERN = /(?:^|\/)runs\/[^/]+\.json$/i
+const CLUB_NEWS_ARCHIVE_PATTERN = /(?:^|\/)runs\/_club-news(?:\/|$)/i
 
 function normalizePath(raw) {
   let text = String(raw ?? '').replace(/\\/g, '/')
@@ -37,15 +38,16 @@ function isSecretPath(filePath) {
 
 function isRunSnapshotPath(filePath) {
   if (!filePath) return false
-  return RUN_SNAPSHOT_PATTERN.test(normalizePath(filePath))
+  const norm = normalizePath(filePath)
+  return RUN_SNAPSHOT_PATTERN.test(norm) || CLUB_NEWS_ARCHIVE_PATTERN.test(norm)
 }
 
-function buildDecision({ approvalPolicy, configApproval, reason, en, vi }) {
+function buildDecision({ approvalPolicy, configApproval, reason, en, vi, code = 'YSH_GUARDRAIL_DENIED' }) {
   if (approvalPolicy === 'never' || configApproval === 'deny') {
     return {
       kind: 'deny',
       reason,
-      info: { name: 'youtube-script-harness', code: 'YSH_GUARDRAIL_DENIED', reason: en },
+      info: { name: 'youtube-script-harness', code, reason: en },
     }
   }
   return {
@@ -56,11 +58,42 @@ function buildDecision({ approvalPolicy, configApproval, reason, en, vi }) {
 }
 
 export function evaluateYshGuard({ toolName, toolInput, config, approvalPolicy }) {
+  const guardCfg = config?.guardrails ?? {}
+  const configApproval = guardCfg.approval === 'deny' ? 'deny' : 'ask'
+
+  if (guardCfg.requireHumanGateApproval !== false && toolInput && typeof toolInput === 'object') {
+    if (toolName === 'ysh_approve_outline') {
+      const runId = typeof toolInput.runId === 'string' && toolInput.runId.trim() ? toolInput.runId.trim() : '<unknown>'
+      const version = toolInput.version ?? '?'
+      return buildDecision({
+        approvalPolicy,
+        configApproval,
+        code: 'YSH_APPROVAL_GATE_REQUIRED',
+        reason: `Cổng duyệt 1 (Dàn ý): Cần người dùng xác nhận duyệt dàn ý v${version} cho phiên ${runId} trước khi gọi Writer & Verifier.`,
+        en: `Outline Gate approval required for run ${runId} (outline v${version}) before writing and verifying the script.`,
+        vi: `Xác nhận duyệt dàn ý v${version} cho phiên ${runId} trước khi AI viết kịch bản và kiểm chứng bằng chứng.`,
+      })
+    }
+
+    if (toolName === 'ysh_approve_final') {
+      const runId = typeof toolInput.runId === 'string' && toolInput.runId.trim() ? toolInput.runId.trim() : '<unknown>'
+      const draftVersion = toolInput.draftVersion ?? '?'
+      const reportVersion = toolInput.reportVersion ?? '?'
+      const decCount = Array.isArray(toolInput.decisions) ? toolInput.decisions.length : 0
+      return buildDecision({
+        approvalPolicy,
+        configApproval,
+        code: 'YSH_APPROVAL_GATE_REQUIRED',
+        reason: `Cổng duyệt 2 (Duyệt cuối): Cần người dùng xác nhận duyệt cuối phiên ${runId} (draft v${draftVersion} / report v${reportVersion}, ${decCount} quyết định cảnh báo).`,
+        en: `Final Gate approval required for run ${runId} (draft v${draftVersion} / report v${reportVersion}, ${decCount} editorial decision(s)).`,
+        vi: `Xác nhận duyệt cuối phiên ${runId} (bản nháp v${draftVersion} / báo cáo v${reportVersion}, ${decCount} quyết định cảnh báo).`,
+      })
+    }
+  }
+
   if (!GUARDED_READ_TOOLS.has(toolName) || !toolInput || typeof toolInput !== 'object') {
     return null
   }
-  const guardCfg = config?.guardrails ?? {}
-  const configApproval = guardCfg.approval === 'deny' ? 'deny' : 'ask'
   const filePath = typeof toolInput.file_path === 'string' ? toolInput.file_path : ''
   const command = typeof toolInput.command === 'string' ? toolInput.command : ''
 

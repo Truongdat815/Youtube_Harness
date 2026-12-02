@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DeepSeekModelAdapter } from "../src/adapters/model.ts";
+import {
+  createTransportModelAdapter,
+  DeepSeekModelAdapter,
+  type ChatJsonTransport,
+} from "../src/adapters/model.ts";
 import { TaskCheckpointStore } from "../src/adapters/task-checkpoint.ts";
 import {
   extractAndSanitizeSvg,
@@ -717,5 +721,148 @@ test("GeminiImageAdapter does not mask HTTP 401 auth errors with SVG fallback", 
         outputDir: outDir,
       }),
     /HTTP 401/,
+  );
+});
+
+test("createTransportModelAdapter runs outline, sequential writer, and sequential verifier with custom transport and retries length ceiling", async () => {
+  const calls: Array<{ role: string; maxTokens: number }> = [];
+  let lengthOnce = false;
+
+  const transport: ChatJsonTransport = {
+    providerName: "dsh:deeplol",
+    modelName: "deepseek-chat",
+    async completeChatJson(req) {
+      calls.push({ role: req.role, maxTokens: req.maxTokens });
+      if (req.role === "outline" && !lengthOnce) {
+        lengthOnce = true;
+        return { content: '{"partial":', finishReason: "length" };
+      }
+      if (req.role === "outline") {
+        return {
+          finishReason: "stop",
+          content: JSON.stringify({
+            version: 1,
+            estimatedMinutes: 3,
+            scenes: [
+              { sceneId: "S01", purpose: "Mở đầu", keyPoints: ["A"], seconds: 45, passageIds: ["CP01"] },
+              { sceneId: "S02", purpose: "Nội dung", keyPoints: ["B"], seconds: 90, passageIds: ["CP01"] },
+            ],
+          }),
+        };
+      }
+      if (req.role === "writer") {
+        if (req.user.includes("Tóm tắt cảnh:")) {
+          return {
+            finishReason: "stop",
+            content: JSON.stringify({ title: "Bản tin Cóc Sài Gòn", description: "Mô tả bản tin CLB." }),
+          };
+        }
+        const m = req.system.match(/cảnh (S\d+)/);
+        const sid = m ? m[1] : "S01";
+        return {
+          finishReason: "stop",
+          content: JSON.stringify({
+            sceneId: sid,
+            narration: `Lời thoại cảnh ${sid}.`,
+            visualCue: `Cảnh ${sid}`,
+            seconds: 45,
+            passageIds: ["CP01"],
+          }),
+        };
+      }
+      if (req.role === "verifier") {
+        return {
+          finishReason: "stop",
+          content: JSON.stringify({ claims: [], evidenceLinks: [] }),
+        };
+      }
+      return { finishReason: "stop", content: "{}" };
+    },
+  };
+
+  const adapter = createTransportModelAdapter(transport, { retryBaseDelayMs: 0 });
+  const outline = (await adapter.generate("outline", {
+    brief: TEST_BRIEF,
+    sources: [{ sourceId: "CLUB01", title: "Tin CLB", originId: "o1", visibility: "public" }],
+    passages: [{ passageId: "CP01", sourceId: "CLUB01", text: "Sự kiện diễn ra ngày 05/12/2026." }],
+    nextVersion: 1,
+  })) as { version: number; scenes: Array<{ sceneId: string }> };
+  assert.equal(outline.version, 1);
+  assert.equal(calls[0].role, "outline");
+  assert.equal(calls[1].role, "outline");
+  assert.equal(calls[1].maxTokens, 16384);
+
+  const draft = (await adapter.generate("writer", {
+    brief: TEST_BRIEF,
+    outline,
+    sources: [{ sourceId: "CLUB01", title: "Tin CLB", originId: "o1", visibility: "public" }],
+    passages: [{ passageId: "CP01", sourceId: "CLUB01", text: "Sự kiện diễn ra ngày 05/12/2026." }],
+    nextVersion: 1,
+  })) as { scenes: unknown[]; title: string };
+  assert.equal(draft.scenes.length, 2);
+  assert.equal(draft.title, "Bản tin Cóc Sài Gòn");
+
+  const verified = (await adapter.generate("verifier", {
+    brief: TEST_BRIEF,
+    draft,
+    sources: [{ sourceId: "CLUB01", title: "Tin CLB", originId: "o1", visibility: "public" }],
+    passages: [{ passageId: "CP01", sourceId: "CLUB01", text: "Sự kiện diễn ra ngày 05/12/2026." }],
+  })) as { claims: unknown[] };
+  assert.deepEqual(verified.claims, []);
+});
+
+test("createTransportModelAdapter fails fast on AbortSignal without retrying and surfaces invalid JSON", async () => {
+  const controller = new AbortController();
+  let abortAttempts = 0;
+  const abortAdapter = createTransportModelAdapter(
+    {
+      providerName: "dsh:deeplol",
+      modelName: "deepseek/deepseek-v4.1-flash-1017-free",
+      async completeChatJson() {
+        abortAttempts += 1;
+        controller.abort();
+        const err = new Error("aborted") as Error & { code?: string };
+        err.name = "AbortError";
+        err.code = "ABORTED";
+        throw err;
+      },
+    },
+    { retryBaseDelayMs: 0, signal: controller.signal },
+  );
+
+  await assert.rejects(
+    () =>
+      abortAdapter.generate("writer", {
+        brief: TEST_BRIEF,
+        outline: {
+          version: 1,
+          estimatedMinutes: 3,
+          scenes: [
+            { sceneId: "S01", purpose: "A", keyPoints: ["A"], seconds: 30, passageIds: [] },
+            { sceneId: "S02", purpose: "B", keyPoints: ["B"], seconds: 30, passageIds: [] },
+          ],
+        },
+        sources: [],
+        passages: [],
+        nextVersion: 1,
+      }),
+    /hủy|aborted/i,
+  );
+  assert.equal(abortAttempts, 1);
+
+  const badJsonAdapter = createTransportModelAdapter(
+    {
+      providerName: "dsh:deeplol",
+      modelName: "deepseek-chat",
+      async completeChatJson() {
+        return { content: "not valid json at all", finishReason: "stop" };
+      },
+    },
+    { retryBaseDelayMs: 0 },
+  );
+
+  await assert.rejects(
+    () => badJsonAdapter.generate("ask_brief", { brief: TEST_BRIEF }),
+    /Không tìm thấy JSON hợp lệ/,
   );
 });

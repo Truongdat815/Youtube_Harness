@@ -1,7 +1,14 @@
 /**
- * Apply-time & E2E smoke test for `@local/dsh-youtube-script-harness`.
- * Verifies Cordis registration, per-agent context, guardrails, and live execution
- * of ysh_start -> ysh_approve_outline -> ysh_show -> ysh_list in mock mode.
+ * Apply-time, Guardrail, & E2E tests for `@local/dsh-youtube-script-harness`.
+ *
+ * Covers:
+ * - Cordis registration (10 tools including `ysh_club_news`, `inject` with `llm`, skill, agent context)
+ * - `tools/pre-execute` guardrails (`.env`, `runs/*.json`, `runs/_club-news/**`, plus Gate 1 & Gate 2 approvals)
+ * - Mock mode execution (`ysh_start` -> `ysh_approve_outline` -> `ysh_show` -> `ysh_list`)
+ * - DSH Live mode (`MODEL_API_KEY=""`, simulated `ctx.llm.stream` + `agent.model.current()`)
+ *   running the full Cóc Sài Gòn Club News workflow (`ysh_club_news` -> `ysh_start` ->
+ *   `ysh_approve_outline` -> `ysh_approve_final` -> `ysh_export` with original URL in `evidence.md`)
+ * - Error handling (missing model selection, aborted signal, invalid JSON -> `NEEDS_REPAIR`)
  */
 
 import test from 'node:test'
@@ -9,9 +16,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import * as plugin from '../index.js'
 
-test('DSH plugin registers skill, 9 ysh_* tools, agent context, and enforces guardrails', async () => {
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
+
+function createMockContext({ approvalPolicy = 'never', llmStreamImpl = null } = {}) {
   const skills = []
   const tools = []
   const contexts = []
@@ -23,23 +33,33 @@ test('DSH plugin registers skill, 9 ysh_* tools, agent context, and enforces gua
     skills: { register: (skill) => { skills.push(skill); return () => {} } },
     tools: { register: (tool) => { tools.push(tool); return () => {} } },
     systemPrompt: { context: (c) => { contexts.push(c); return () => {} } },
-    workingDirectory: { get: () => path.resolve(import.meta.dirname, '..', '..') },
-    get: (svc) => (svc === 'approval' ? { overrideOf: () => 'never' } : undefined),
+    workingDirectory: { get: () => REPO_ROOT },
+    ...(llmStreamImpl ? { llm: { stream: llmStreamImpl } } : {}),
+    get: (svc) => (svc === 'approval' ? { overrideOf: () => approvalPolicy } : undefined),
     on: (ev, fn) => { handlers.set(ev, [...(handlers.get(ev) ?? []), fn]); return () => {} },
     effect: (cb, label) => { effects.push({ cleanup: cb(), label }); return () => {} },
   }
 
-  assert.equal(plugin.name, 'youtube-script-harness')
-  assert.deepEqual(plugin.inject, ['skills', 'tools', 'systemPrompt', 'workingDirectory'])
+  return { ctx, skills, tools, contexts, handlers, effects }
+}
 
-  plugin.apply(ctx, { defaultMode: 'mock' })
+test('DSH plugin registers skill, 10 ysh_* tools, agent context, and enforces guardrails & approval gates', async () => {
+  const { ctx, skills, tools, contexts, handlers, effects } = createMockContext({
+    approvalPolicy: 'never',
+  })
+
+  assert.equal(plugin.name, 'youtube-script-harness')
+  assert.deepEqual(plugin.inject, ['skills', 'tools', 'systemPrompt', 'workingDirectory', 'llm'])
+
+  plugin.apply(ctx, { defaultMode: 'mock', retryBaseDelayMs: 0 })
 
   assert.equal(skills.length, 1)
   assert.equal(skills[0].name, 'youtube-script-harness')
-  assert.equal(tools.length, 9)
+  assert.equal(tools.length, 10)
   assert.deepEqual(
     tools.map((t) => t.name),
     [
+      'ysh_club_news',
       'ysh_start',
       'ysh_answer',
       'ysh_approve_outline',
@@ -60,9 +80,10 @@ test('DSH plugin registers skill, 9 ysh_* tools, agent context, and enforces gua
   }
   for (const h of handlers.get('agent/created')) h({ agent })
   assert.equal(contexts.length, 1)
+  assert.match(contexts[0].text, /ysh_club_news/)
   assert.match(contexts[0].text, /ysh_start/)
 
-  // Guardrails: .env & runs/*.json blocked under never-ask policy
+  // Guardrails under 'never' policy: .env, runs/*.json, runs/_club-news, and approval gates deny
   const preExec = handlers.get('tools/pre-execute')[0]
   let nextCalls = 0
   const next = async () => { nextCalls += 1; return { kind: 'allow' } }
@@ -74,13 +95,68 @@ test('DSH plugin registers skill, 9 ysh_* tools, agent context, and enforces gua
   const snapBlock = await preExec({ name: 'write', arguments: { file_path: '/repo/runs/run-1.json' }, agent }, next)
   assert.equal(snapBlock.kind, 'deny')
   assert.match(snapBlock.reason, /runs\/\*\.json/)
+
+  const clubNewsArchiveBlock = await preExec(
+    { name: 'write', arguments: { file_path: '/repo/runs/_club-news/2026-W49/scan-1.json' }, agent },
+    next,
+  )
+  assert.equal(clubNewsArchiveBlock.kind, 'deny')
+
+  const gate1Deny = await preExec(
+    { name: 'ysh_approve_outline', arguments: { runId: 'run-demo-1', version: 2 }, agent },
+    next,
+  )
+  assert.equal(gate1Deny.kind, 'deny')
+  assert.equal(gate1Deny.info.code, 'YSH_APPROVAL_GATE_REQUIRED')
+  assert.match(gate1Deny.reason, /run-demo-1/)
+  assert.match(gate1Deny.reason, /v2/)
+
+  const gate2Deny = await preExec(
+    {
+      name: 'ysh_approve_final',
+      arguments: {
+        runId: 'run-demo-1',
+        draftVersion: 1,
+        reportVersion: 1,
+        decisions: [{ warningId: 'W:1', action: 'keep', reason: 'ok' }],
+      },
+      agent,
+    },
+    next,
+  )
+  assert.equal(gate2Deny.kind, 'deny')
+  assert.equal(gate2Deny.info.code, 'YSH_APPROVAL_GATE_REQUIRED')
   assert.equal(nextCalls, 0)
 
   const normalAllow = await preExec({ name: 'read', arguments: { file_path: '/repo/src/cli.ts' }, agent }, next)
   assert.equal(normalAllow.kind, 'allow')
   assert.equal(nextCalls, 1)
 
-  // E2E tool execution through ysh_start -> ysh_approve_outline -> ysh_show -> ysh_list
+  // Under 'ask' policy, ysh_approve_outline and ysh_approve_final return { kind: 'ask', displayReason }
+  const askSetup = createMockContext({ approvalPolicy: 'ask' })
+  plugin.apply(askSetup.ctx, { defaultMode: 'live', retryBaseDelayMs: 0 })
+  const askPreExec = askSetup.handlers.get('tools/pre-execute')[0]
+  const gate1Ask = await askPreExec(
+    { name: 'ysh_approve_outline', arguments: { runId: 'run-ask-1', version: 1 }, agent },
+    next,
+  )
+  assert.equal(gate1Ask.kind, 'ask')
+  assert.match(gate1Ask.displayReason.vi, /run-ask-1/)
+  assert.match(gate1Ask.displayReason.en, /run-ask-1/)
+
+  const gate2Ask = await askPreExec(
+    {
+      name: 'ysh_approve_final',
+      arguments: { runId: 'run-ask-1', draftVersion: 1, reportVersion: 1, decisions: [] },
+      agent,
+    },
+    next,
+  )
+  assert.equal(gate2Ask.kind, 'ask')
+  assert.match(gate2Ask.displayReason.vi, /run-ask-1/)
+  askSetup.effects[0].cleanup()
+
+  // Mock E2E tool execution
   const tmpRuns = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ysh-test-'))
   const toolByName = new Map(tools.map((t) => [t.name, t]))
   const execCtx = { agent, signal: new AbortController().signal }
@@ -118,6 +194,368 @@ test('DSH plugin registers skill, 9 ysh_* tools, agent context, and enforces gua
   assert.equal(listed.data.length, 1)
   assert.equal(listed.data[0].runId, runId)
 
-  // Clean teardown
   effects[0].cleanup()
+})
+
+test('DSH Live Club News workflow uses active DSH session model with MODEL_API_KEY empty and exports evidence.md with original URLs', async () => {
+  const prevModelKey = process.env.MODEL_API_KEY
+  const prevDeepseekKey = process.env.DEEPSEEK_API_KEY
+  process.env.MODEL_API_KEY = ''
+  process.env.DEEPSEEK_API_KEY = ''
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-live-club-'))
+  const runsDir = path.join(tmpDir, 'runs')
+  const outDir = path.join(tmpDir, 'exported')
+
+  try {
+    const scanMod = await import(pathToFileURL(path.join(REPO_ROOT, 'src', 'club-news', 'scan.ts')).href)
+    const window = scanMod.validateScanWindow('2026-11-30', '2026-12-06')
+    const csgPost = {
+      clubId: 'coc-sai-gon',
+      clubName: 'Cóc Sài Gòn',
+      providerPostId: 'csg-live-01',
+      url: 'https://cocsaigon.club/project/con_duong_khat_vong_2026',
+      title: 'CON ĐƯỜNG KHÁT VỌNG 2026',
+      text: 'CLB Truyền thông Cóc Sài Gòn tổ chức đêm Gala Con Đường Khát Vọng 2026 vào ngày 05/12/2026 tại Hội trường A. Hạn đăng ký tham gia: 04/12/2026.',
+      sourceKind: 'club_website',
+      eventDate: '2026-12-05',
+      registrationDeadline: '2026-12-04',
+      organizer: 'CLB Truyền thông Cóc Sài Gòn',
+      dateStatus: 'event_date',
+      originConfirmed: true,
+      retrievedAt: '2026-12-02T03:00:00.000Z',
+    }
+    const repostPost = {
+      clubId: 'coc-sai-gon',
+      clubName: 'Cóc Sài Gòn',
+      providerPostId: 'fcode-share-01',
+      url: 'https://www.facebook.com/cocsaigonfptu/posts/fcode2026',
+      title: 'F-Code tuyển CTV 2026',
+      text: 'Fanpage Cóc Sài Gòn chia sẻ lại thông báo: CLB Lập trình F-Code mở đơn tuyển CTV đến ngày 06/12/2026.',
+      sourceKind: 'manual_facebook',
+      publishedAt: '2026-12-01T10:00:00+07:00',
+      registrationDeadline: '06/12/2026',
+      organizer: 'CLB Lập trình F-Code',
+      dateStatus: 'published',
+      retrievedAt: '2026-12-02T03:00:00.000Z',
+    }
+    scanMod.saveClubScanBundle(path.join(runsDir, '_club-news'), {
+      scannedAt: '2026-12-02T03:00:00.000Z',
+      window,
+      results: [
+        {
+          clubId: 'coc-sai-gon',
+          clubName: 'Cóc Sài Gòn',
+          sourceKind: 'club_website',
+          window,
+          scannedAt: '2026-12-02T03:00:00.000Z',
+          status: 'complete',
+          posts: [csgPost, repostPost],
+          errors: [],
+        },
+      ],
+    })
+
+    const llmCalls = []
+    async function* mockDshLlmStream(opts) {
+      llmCalls.push({ provider: opts.provider, model: opts.model, system: opts.system, user: opts.user })
+      let jsonStr = '{}'
+
+      if (opts.system.includes('lập dàn ý')) {
+        jsonStr = JSON.stringify({
+          version: 1,
+          estimatedMinutes: 3,
+          scenes: [
+            {
+              sceneId: 'S01',
+              purpose: 'Mở đầu bản tin Cóc Sài Gòn tuần này',
+              keyPoints: ['Giới thiệu bản tin tuần', 'Góc nhìn tổng hợp nhanh'],
+              seconds: 40,
+              passageIds: ['CP01'],
+            },
+            {
+              sceneId: 'S02',
+              purpose: 'Tin Cóc Sài Gòn Gala Con Đường Khát Vọng 2026',
+              keyPoints: ['Ngày 05/12/2026', 'Hạn đăng ký 04/12/2026'],
+              seconds: 70,
+              passageIds: ['CP01'],
+            },
+            {
+              sceneId: 'S03',
+              purpose: 'Tin chia sẻ từ CLB Lập trình F-Code',
+              keyPoints: ['CLB Lập trình F-Code tuyển CTV đến 06/12/2026'],
+              seconds: 70,
+              passageIds: ['CP02'],
+            },
+          ],
+        })
+      } else if (opts.system.includes('chốt tiêu đề')) {
+        jsonStr = JSON.stringify({
+          title: 'Bản tin Cóc Sài Gòn tuần 49',
+          description: 'Tổng hợp hoạt động của CLB Truyền thông Cóc Sài Gòn và CLB Lập trình F-Code.',
+        })
+      } else if (opts.system.includes('viết từng cảnh')) {
+        if (opts.system.includes('cảnh S01')) {
+          jsonStr = JSON.stringify({
+            sceneId: 'S01',
+            narration: 'Chào các bạn, tuần này chúng ta điểm nhanh các hoạt động nổi bật kèm link gốc để kiểm tra.',
+            visualCue: 'Studio host opening club bulletin',
+            seconds: 40,
+            passageIds: ['CP01'],
+          })
+        } else if (opts.system.includes('cảnh S02')) {
+          jsonStr = JSON.stringify({
+            sceneId: 'S02',
+            narration: 'CLB Truyền thông Cóc Sài Gòn tổ chức đêm Gala Con Đường Khát Vọng 2026 vào ngày 05/12/2026 tại Hội trường A.',
+            visualCue: 'Event card highlighting 05/12/2026 Gala',
+            seconds: 70,
+            passageIds: ['CP01'],
+          })
+        } else {
+          jsonStr = JSON.stringify({
+            sceneId: 'S03',
+            narration: 'CLB Lập trình F-Code mở đơn tuyển CTV đến ngày 06/12/2026.',
+            visualCue: 'Recruitment poster card for F-Code',
+            seconds: 70,
+            passageIds: ['CP02'],
+          })
+        }
+      } else if (opts.system.includes('Verifier')) {
+        if (opts.system.includes('CHỈ kiểm chứng title')) {
+          jsonStr = JSON.stringify({ claims: [], evidenceLinks: [] })
+        } else if (opts.system.includes('cảnh S01')) {
+          jsonStr = JSON.stringify({ claims: [], evidenceLinks: [] })
+        } else if (opts.system.includes('cảnh S02')) {
+          jsonStr = JSON.stringify({
+            claims: [
+              {
+                claimId: 'C01',
+                location: 'scenes.S02.narration',
+                text: 'CLB Truyền thông Cóc Sài Gòn tổ chức đêm Gala Con Đường Khát Vọng 2026 vào ngày 05/12/2026 tại Hội trường A.',
+                kind: 'fact',
+              },
+            ],
+            evidenceLinks: [
+              {
+                claimId: 'C01',
+                passageId: 'CP01',
+                verdict: 'supports',
+                rationale: 'Khớp nguyên văn thông báo Cóc Sài Gòn.',
+              },
+            ],
+          })
+        } else {
+          jsonStr = JSON.stringify({
+            claims: [
+              {
+                claimId: 'C01',
+                location: 'scenes.S03.narration',
+                text: 'CLB Lập trình F-Code mở đơn tuyển CTV đến ngày 06/12/2026.',
+                kind: 'fact',
+              },
+            ],
+            evidenceLinks: [
+              {
+                claimId: 'C01',
+                passageId: 'CP02',
+                verdict: 'supports',
+                rationale: 'Khớp thông báo chia sẻ từ F-Code.',
+              },
+            ],
+          })
+        }
+      }
+
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text: jsonStr }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: jsonStr } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }
+
+    const { ctx, tools, effects } = createMockContext({
+      approvalPolicy: 'ask',
+      llmStreamImpl: mockDshLlmStream,
+    })
+    plugin.apply(ctx, { retryBaseDelayMs: 0 }) // defaultMode omitted -> must default to 'live'
+
+    const toolByName = new Map(tools.map((t) => [t.name, t]))
+    const agent = {
+      id: 'agent-live-1',
+      session: { id: 'sess-live-1' },
+      model: {
+        current: () => ({
+          provider: 'deeplol',
+          model: 'deepseek/deepseek-v4.1-flash-1017-free',
+        }),
+      },
+      ctx: { systemPrompt: { context: () => () => {} } },
+    }
+    const execCtx = { agent, signal: new AbortController().signal }
+
+    // 1. Read weekly archive via ysh_club_news
+    const listing = await toolByName.get('ysh_club_news').execute(
+      { from: '2026-11-30', to: '2026-12-06', runsDir },
+      execCtx,
+    )
+    assert.equal(listing.ok, true, listing.error)
+    assert.equal(listing.data.archiveStatus, 'ready')
+    assert.equal(listing.data.posts.length, 2)
+
+    // 2. Start Live run using clubNewsSelection (mode omitted -> defaults to 'live' with DSH model!)
+    const started = await toolByName.get('ysh_start').execute(
+      {
+        brief: {
+          topic: 'Bản tin Cóc Sài Gòn tuần 49',
+          audience: 'Sinh viên FPTU',
+          targetMinutes: 3,
+          creatorAngle: 'Điểm nhanh hoạt động kèm link gốc để kiểm tra',
+        },
+        clubNewsSelection: {
+          window: listing.data.window,
+          postIds: listing.data.posts.map((p) => p.postId),
+        },
+        runsDir,
+      },
+      execCtx,
+    )
+    assert.equal(started.ok, true, started.error)
+    assert.equal(started.data.mode, 'live')
+    assert.equal(started.data.status, 'AWAITING_OUTLINE_APPROVAL')
+    assert.equal(llmCalls.length, 1)
+    assert.equal(llmCalls[0].provider, 'deeplol')
+    assert.equal(llmCalls[0].model, 'deepseek/deepseek-v4.1-flash-1017-free')
+
+    // 3. Approve Gate 1 -> calls DSH model for sequential Writer & Verifier
+    const afterGate1 = await toolByName.get('ysh_approve_outline').execute(
+      { runId: started.data.runId, version: 1, runsDir },
+      execCtx,
+    )
+    assert.equal(afterGate1.ok, true, afterGate1.error)
+    assert.equal(afterGate1.data.status, 'AWAITING_FINAL_APPROVAL')
+    // outline(1) + writer(3 scenes + 1 meta) + verifier(1 meta + 3 scenes) = 9 DSH llm calls
+    assert.equal(llmCalls.length, 9)
+    assert.ok(llmCalls.every((c) => c.provider === 'deeplol' && c.model === 'deepseek/deepseek-v4.1-flash-1017-free'))
+
+    // Third-party repost (F-Code shared on Cóc Sài Gòn) produces an unknown_source_origin warning requiring decision
+    const decisions = afterGate1.data.report.warnings
+      .filter((w) => w.requiresDecision)
+      .map((w) => ({
+        warningId: w.warningId,
+        action: 'keep',
+        reason: 'Đã đối chiếu link gốc F-Code và giữ lại trong bản tin.',
+      }))
+    assert.ok(decisions.length >= 1)
+
+    // 4. Approve Gate 2 -> FINAL_APPROVED -> Export 4 files with original URLs in evidence.md
+    const afterGate2 = await toolByName.get('ysh_approve_final').execute(
+      {
+        runId: started.data.runId,
+        draftVersion: afterGate1.data.draft.version,
+        reportVersion: afterGate1.data.report.reportVersion,
+        decisions,
+        runsDir,
+      },
+      execCtx,
+    )
+    assert.equal(afterGate2.ok, true, afterGate2.error)
+    assert.equal(afterGate2.data.status, 'FINAL_APPROVED')
+
+    const exported = await toolByName.get('ysh_export').execute(
+      { runId: started.data.runId, outDir, runsDir },
+      execCtx,
+    )
+    assert.equal(exported.ok, true, exported.error)
+    const evidenceMd = fs.readFileSync(path.join(outDir, 'evidence.md'), 'utf8')
+    const metadataMd = fs.readFileSync(path.join(outDir, 'youtube-metadata.md'), 'utf8')
+    assert.ok(evidenceMd.includes('https://cocsaigon.club/project/con_duong_khat_vong_2026'))
+    assert.ok(evidenceMd.includes('https://facebook.com/cocsaigonfptu/posts/fcode2026'))
+    assert.ok(metadataMd.includes('https://cocsaigon.club/project/con_duong_khat_vong_2026'))
+
+    effects[0].cleanup()
+  } finally {
+    if (prevModelKey === undefined) delete process.env.MODEL_API_KEY
+    else process.env.MODEL_API_KEY = prevModelKey
+    if (prevDeepseekKey === undefined) delete process.env.DEEPSEEK_API_KEY
+    else process.env.DEEPSEEK_API_KEY = prevDeepseekKey
+  }
+})
+
+test('DSH Live surfaces missing model, aborted signal, and invalid JSON -> NEEDS_REPAIR cleanly', async () => {
+  const tmpRuns = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-live-err-'))
+  const samplePost = {
+    clubId: 'coc-sai-gon',
+    clubName: 'Cóc Sài Gòn',
+    url: 'https://cocsaigon.club/project/demo-1',
+    title: 'Workshop Demo',
+    text: 'CLB Truyền thông Cóc Sài Gòn tổ chức Workshop Demo ngày 05/12/2026.',
+    sourceKind: 'club_website',
+    retrievedAt: '2026-12-02T03:00:00.000Z',
+  }
+  const brief = {
+    topic: 'Tin CLB demo lỗi',
+    audience: 'Sinh viên',
+    targetMinutes: 3,
+    creatorAngle: 'Tóm tắt ngắn gọn kèm link đối chiếu',
+  }
+
+  // 1. Missing model on agent
+  const setupNoModel = createMockContext({
+    llmStreamImpl: async function* () {
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  })
+  plugin.apply(setupNoModel.ctx, { retryBaseDelayMs: 0 })
+  const startNoModel = setupNoModel.tools.find((t) => t.name === 'ysh_start')
+  const noModelRes = await startNoModel.execute(
+    { brief, clubPosts: [samplePost], runsDir: tmpRuns },
+    { agent: { id: 'a-nomodel', session: { id: 's-nm' } }, signal: new AbortController().signal },
+  )
+  assert.equal(noModelRes.ok, false)
+  assert.match(noModelRes.error, /chưa chọn model/i)
+  setupNoModel.effects[0].cleanup()
+
+  // 2. Aborted signal -> cancels cleanly with zero infinite retries -> NEEDS_REPAIR
+  const abortController = new AbortController()
+  let streamCalls = 0
+  const setupAbort = createMockContext({
+    llmStreamImpl: async function* () {
+      streamCalls += 1
+      abortController.abort()
+      yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'User cancelled', code: 'ABORTED' } } }
+    },
+  })
+  plugin.apply(setupAbort.ctx, { retryBaseDelayMs: 0 })
+  const startAbort = setupAbort.tools.find((t) => t.name === 'ysh_start')
+  const abortAgent = {
+    id: 'a-abort',
+    session: { id: 's-ab' },
+    model: { current: () => ({ provider: 'deeplol', model: 'deepseek-chat' }) },
+  }
+  const abortRes = await startAbort.execute(
+    { brief, clubPosts: [samplePost], runsDir: tmpRuns },
+    { agent: abortAgent, signal: abortController.signal },
+  )
+  assert.equal(abortRes.ok, true)
+  assert.equal(abortRes.data.status, 'NEEDS_REPAIR')
+  assert.match(abortRes.data.repairState.reason, /hủy|cancelled/i)
+  assert.equal(streamCalls, 1) // Cancelled signal stops immediately without retry calls
+  setupAbort.effects[0].cleanup()
+
+  // 3. Invalid JSON from ctx.llm -> NEEDS_REPAIR
+  const setupBadJson = createMockContext({
+    llmStreamImpl: async function* () {
+      yield { type: 'text-delta', index: 0, text: 'Day khong phai JSON' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  })
+  plugin.apply(setupBadJson.ctx, { retryBaseDelayMs: 0 })
+  const startBad = setupBadJson.tools.find((t) => t.name === 'ysh_start')
+  const badRes = await startBad.execute(
+    { brief, clubPosts: [samplePost], runsDir: tmpRuns },
+    { agent: abortAgent, signal: new AbortController().signal },
+  )
+  assert.equal(badRes.ok, true)
+  assert.equal(badRes.data.status, 'NEEDS_REPAIR')
+  assert.match(badRes.data.repairState.reason, /JSON/i)
+  setupBadJson.effects[0].cleanup()
 })

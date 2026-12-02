@@ -2,10 +2,15 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { readJsonFile, writeJsonAtomic } from "../utils/fs.ts";
+import { sha256Short } from "../utils/text.ts";
 import { collectCocSaiGonProjects } from "./coc-sai-gon.ts";
 import {
+  ClubNewsSelectionInputSchema,
+  ClubPostsSelectionArraySchema,
   ClubScanBundleSchema,
   ScanWindowSchema,
+  type ClubNewsArchiveStatus,
+  type ClubNewsSelectionInput,
   type ClubPost,
   type ClubScanBundle,
   type ClubScanItemError,
@@ -14,7 +19,7 @@ import {
   type ClubSourceKind,
   type ScanWindow,
 } from "./contracts.ts";
-import { deduplicateClubPosts } from "./sources.ts";
+import { deduplicateClubPosts, getClubPostDedupKey } from "./sources.ts";
 
 const VIETNAM_OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -294,4 +299,150 @@ export function loadWeeklyClubNews(clubNewsDir: string, window: ScanWindow): Wee
     clubs,
     posts: deduped,
   };
+}
+
+export interface ClubNewsSelectionPreview {
+  postId: string;
+  clubId: string;
+  clubName: string;
+  title: string;
+  url: string;
+  sourceKind: ClubSourceKind;
+  publishedAt?: string;
+  eventDate?: string;
+  registrationDeadline?: string;
+  organizer?: string;
+  dateStatus: "published" | "event_date" | "unconfirmed";
+  listingStatus?: string;
+  needsReview: boolean;
+  reviewReason?: string;
+  selectable: boolean;
+  textPreview: string;
+}
+
+export interface ClubNewsSelectionListing {
+  window: ScanWindow;
+  previousWindow: ScanWindow;
+  archiveStatus: ClubNewsArchiveStatus;
+  allSucceeded: boolean;
+  clubs: ClubStatusSummary[];
+  posts: ClubNewsSelectionPreview[];
+}
+
+/**
+ * Generates a deterministic selection ID from dedup key and content fields that affect the script.
+ * Any caption/date/organizer edit yields a new postId, forcing re-selection.
+ */
+export function computeClubPostSelectionId(post: ClubPost): string {
+  const canonical = {
+    dedupKey: getClubPostDedupKey(post),
+    title: post.title.trim(),
+    text: post.text.trim(),
+    url: post.url.trim(),
+    organizer: post.organizer ?? "",
+    publishedAt: post.publishedAt ?? "",
+    eventDate: post.eventDate ?? "",
+    registrationDeadline: post.registrationDeadline ?? "",
+  };
+  return `CN-${sha256Short(JSON.stringify(canonical), 12)}`;
+}
+
+/**
+ * Lists weekly club news with deterministic postIds and archive status for chat/CLI selection.
+ */
+export function listClubNewsForSelection(
+  clubNewsDir: string,
+  window: ScanWindow,
+): ClubNewsSelectionListing {
+  const validWindow = validateScanWindow(window.from, window.to);
+  const feed = loadWeeklyClubNews(clubNewsDir, validWindow);
+
+  const archiveStatus: ClubNewsArchiveStatus =
+    feed.clubs.length === 0
+      ? "missing_archive"
+      : !feed.allSucceeded
+        ? "partial_or_failed"
+        : feed.posts.length === 0
+          ? "empty"
+          : "ready";
+
+  const posts: ClubNewsSelectionPreview[] = feed.posts.map((post) => {
+    const trimmedText = post.text.trim();
+    const selectable = trimmedText.length >= 10;
+    const needsReview = Boolean(post.needsReview || !selectable);
+    const reviewReason =
+      post.reviewReason ??
+      (!selectable ? "Thiếu nội dung gốc để đưa vào phiên viết" : undefined);
+
+    return {
+      postId: computeClubPostSelectionId(post),
+      clubId: post.clubId,
+      clubName: post.clubName ?? post.clubId,
+      title: post.title,
+      url: post.url,
+      sourceKind: post.sourceKind,
+      publishedAt: post.publishedAt,
+      eventDate: post.eventDate,
+      registrationDeadline: post.registrationDeadline,
+      organizer: post.organizer,
+      dateStatus:
+        post.dateStatus ??
+        (post.publishedAt ? "published" : post.eventDate ? "event_date" : "unconfirmed"),
+      listingStatus: post.listingStatus,
+      needsReview,
+      reviewReason,
+      selectable,
+      textPreview: trimmedText.slice(0, 220),
+    };
+  });
+
+  return {
+    window: feed.window,
+    previousWindow: feed.previousWindow,
+    archiveStatus,
+    allSucceeded: feed.allSucceeded,
+    clubs: feed.clubs,
+    posts,
+  };
+}
+
+/**
+ * Resolves 1..5 postIds against the weekly archive, verifying each ID exists, is unchanged, and has content.
+ */
+export function resolveClubNewsSelection(
+  clubNewsDir: string,
+  selection: ClubNewsSelectionInput,
+): ClubPost[] {
+  const parsed = ClubNewsSelectionInputSchema.parse(selection);
+  const validWindow = validateScanWindow(parsed.window.from, parsed.window.to);
+  const feed = loadWeeklyClubNews(clubNewsDir, validWindow);
+
+  if (feed.clubs.length === 0) {
+    throw new Error(
+      `Kho tin CLB tuần ${validWindow.from}..${validWindow.to} chưa có lượt quét hợp lệ. Hãy chạy scan-clubs trước.`,
+    );
+  }
+
+  const byPostId = new Map<string, ClubPost>();
+  for (const post of feed.posts) {
+    byPostId.set(computeClubPostSelectionId(post), post);
+  }
+
+  const selected: ClubPost[] = [];
+  for (const postId of parsed.postIds) {
+    const found = byPostId.get(postId);
+    if (!found) {
+      throw new Error(
+        `Không tìm thấy mã bài "${postId}" trong kho tuần ${validWindow.from}..${validWindow.to} (mã sai hoặc nội dung bài đã thay đổi kể từ lúc xem — hãy gọi lại club-news để chọn lại).`,
+      );
+    }
+    if (found.text.trim().length < 10) {
+      throw new Error(
+        `Bài "${postId}" (${found.title}) chưa đủ nội dung gốc/caption để đưa vào phiên viết.`,
+      );
+    }
+    selected.push(found);
+  }
+
+  return ClubPostsSelectionArraySchema.parse(selected);
 }

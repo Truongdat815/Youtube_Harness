@@ -7,13 +7,17 @@ import { executeCli } from "../src/cli/commands.ts";
 import { collectCocSaiGonProjects } from "../src/club-news/coc-sai-gon.ts";
 import type { ClubPost } from "../src/club-news/contracts.ts";
 import {
+  computeClubPostSelectionId,
   getIsoWeekKey,
   getVietnamWeekWindow,
+  listClubNewsForSelection,
   loadWeeklyClubNews,
+  resolveClubNewsSelection,
   saveClubScanBundle,
   scanClubs,
   validateScanWindow,
 } from "../src/club-news/scan.ts";
+import { writeJsonAtomic } from "../src/utils/fs.ts";
 import { MockModelAdapter } from "../src/adapters/model.ts";
 import { MockSearchAdapter } from "../src/adapters/search.ts";
 import { RunStore } from "../src/run-store.ts";
@@ -253,4 +257,220 @@ test("CLI scan-clubs parses --week current and rejects invalid --from/--to", asy
   );
   assert.equal(code, 1);
   assert.ok(err.join("\n").includes("không được sau"));
+});
+
+test("listClubNewsForSelection and resolveClubNewsSelection validate IDs, detect edited captions, and reject unselectable items", () => {
+  const tmpDir = makeTempDir("club-select-");
+  const archiveDir = path.join(tmpDir, "runs", "_club-news");
+  const window = validateScanWindow("2026-11-30", "2026-12-06");
+
+  // Missing archive returns missing_archive & resolve throws
+  const emptyList = listClubNewsForSelection(archiveDir, window);
+  assert.equal(emptyList.archiveStatus, "missing_archive");
+  assert.throws(
+    () => resolveClubNewsSelection(archiveDir, { window, postIds: ["CN-123"] }),
+    /chưa có lượt quét/,
+  );
+
+  // Invalid date window rejected
+  assert.throws(
+    () => listClubNewsForSelection(archiveDir, { from: "2026-12-07", to: "2026-12-01", timezone: "Asia/Ho_Chi_Minh" }),
+    /không được sau/,
+  );
+
+  const post1: ClubPost = {
+    clubId: "coc-sai-gon",
+    clubName: "Cóc Sài Gòn",
+    providerPostId: "csg-01",
+    url: "https://cocsaigon.club/project/csg-01",
+    title: "Talkshow Thiết kế 2026",
+    text: "CLB Truyền thông Cóc Sài Gòn tổ chức Talkshow Thiết kế ngày 04/12/2026 tại Hội trường A.",
+    sourceKind: "club_website",
+    eventDate: "2026-12-04",
+    dateStatus: "event_date",
+    organizer: "CLB Truyền thông Cóc Sài Gòn",
+    originConfirmed: true,
+    retrievedAt: "2026-12-02T01:00:00.000Z",
+  };
+  const postLinkOnly: ClubPost = {
+    clubId: "coc-sai-gon",
+    clubName: "Cóc Sài Gòn",
+    providerPostId: "csg-link-only",
+    url: "https://cocsaigon.club/project/csg-link-only",
+    title: "Bài chỉ có tiêu đề",
+    text: "Ngắn",
+    sourceKind: "club_website",
+    retrievedAt: "2026-12-02T01:00:00.000Z",
+  };
+
+  saveClubScanBundle(archiveDir, {
+    scannedAt: "2026-12-02T01:00:00.000Z",
+    window,
+    results: [
+      {
+        clubId: "coc-sai-gon",
+        clubName: "Cóc Sài Gòn",
+        sourceKind: "club_website",
+        window,
+        scannedAt: "2026-12-02T01:00:00.000Z",
+        status: "complete",
+        posts: [post1, postLinkOnly],
+        errors: [],
+      },
+    ],
+  });
+
+  const listing = listClubNewsForSelection(archiveDir, window);
+  assert.equal(listing.archiveStatus, "ready");
+  assert.equal(listing.posts.length, 2);
+
+  const preview1 = listing.posts.find((p) => p.title === "Talkshow Thiết kế 2026");
+  const previewLinkOnly = listing.posts.find((p) => p.title === "Bài chỉ có tiêu đề");
+  assert.ok(preview1);
+  assert.ok(previewLinkOnly);
+  assert.equal(preview1.selectable, true);
+  assert.equal(preview1.postId, computeClubPostSelectionId(post1));
+  assert.equal(previewLinkOnly.selectable, false);
+  assert.equal(previewLinkOnly.needsReview, true);
+
+  // Valid selection resolves exact post
+  const resolved = resolveClubNewsSelection(archiveDir, {
+    window,
+    postIds: [preview1.postId],
+  });
+  assert.equal(resolved.length, 1);
+  assert.equal(resolved[0].url, post1.url);
+
+  // Duplicate IDs, unknown IDs, and unselectable link-only posts rejected
+  assert.throws(
+    () => resolveClubNewsSelection(archiveDir, { window, postIds: [preview1.postId, preview1.postId] }),
+    /trùng lặp/,
+  );
+  assert.throws(
+    () => resolveClubNewsSelection(archiveDir, { window, postIds: ["CN-nonexistent"] }),
+    /Không tìm thấy mã bài/,
+  );
+  assert.throws(
+    () => resolveClubNewsSelection(archiveDir, { window, postIds: [previewLinkOnly.postId] }),
+    /chưa đủ nội dung/,
+  );
+
+  // When a newer scan updates caption, old postId must be rejected (must re-select)
+  saveClubScanBundle(archiveDir, {
+    scannedAt: "2026-12-02T02:00:00.000Z",
+    window,
+    results: [
+      {
+        clubId: "coc-sai-gon",
+        clubName: "Cóc Sài Gòn",
+        sourceKind: "club_website",
+        window,
+        scannedAt: "2026-12-02T02:00:00.000Z",
+        status: "complete",
+        posts: [
+          {
+            ...post1,
+            text: "Bản cập nhật mới: Talkshow Thiết kế dời sang ngày 05/12/2026 tại Hội trường B.",
+            retrievedAt: "2026-12-02T02:00:00.000Z",
+          },
+        ],
+        errors: [],
+      },
+    ],
+  });
+
+  const listingAfterEdit = listClubNewsForSelection(archiveDir, window);
+  const newPreview1 = listingAfterEdit.posts.find((p) => p.title === "Talkshow Thiết kế 2026");
+  assert.ok(newPreview1);
+  assert.notEqual(newPreview1.postId, preview1.postId);
+  assert.throws(
+    () => resolveClubNewsSelection(archiveDir, { window, postIds: [preview1.postId] }),
+    /nội dung bài đã thay đổi/,
+  );
+});
+
+test("CLI club-news --json and start --club-news-selection work end-to-end", async () => {
+  const tmpDir = makeTempDir("club-cli-sel-");
+  const runsDir = path.join(tmpDir, "runs");
+  const archiveDir = path.join(runsDir, "_club-news");
+  const window = getVietnamWeekWindow();
+
+  const post: ClubPost = {
+    clubId: "coc-sai-gon",
+    clubName: "Cóc Sài Gòn",
+    providerPostId: "csg-cli-01",
+    url: "https://cocsaigon.club/project/csg-cli-01",
+    title: "Gala Kết Nối Cóc Sài Gòn",
+    text: "CLB Truyền thông Cóc Sài Gòn tổ chức Gala Kết Nối vào ngày 05/12/2026 tại Sảnh chính.",
+    sourceKind: "club_website",
+    eventDate: "2026-12-05",
+    dateStatus: "event_date",
+    organizer: "CLB Truyền thông Cóc Sài Gòn",
+    originConfirmed: true,
+    retrievedAt: new Date().toISOString(),
+  };
+
+  saveClubScanBundle(archiveDir, {
+    scannedAt: new Date().toISOString(),
+    window,
+    results: [
+      {
+        clubId: "coc-sai-gon",
+        clubName: "Cóc Sài Gòn",
+        sourceKind: "club_website",
+        window,
+        scannedAt: new Date().toISOString(),
+        status: "complete",
+        posts: [post],
+        errors: [],
+      },
+    ],
+  });
+
+  const listOut: string[] = [];
+  const listErr: string[] = [];
+  const listCode = await executeCli(
+    ["club-news", "--week", "current", "--runs-dir", runsDir, "--json"],
+    { stdout: (t) => listOut.push(t), stderr: (t) => listErr.push(t) },
+  );
+  assert.equal(listCode, 0, listErr.join("\n"));
+  const listing = JSON.parse(listOut.join("\n"));
+  assert.equal(listing.archiveStatus, "ready");
+  assert.equal(listing.posts.length, 1);
+
+  const briefPath = path.join(tmpDir, "brief.json");
+  const selPath = path.join(tmpDir, "selection.json");
+  writeJsonAtomic(briefPath, {
+    topic: "Bản tin Cóc Sài Gòn tuần này",
+    audience: "Sinh viên FPTU",
+    targetMinutes: 3,
+    creatorAngle: "Điểm tin nhanh kèm link gốc để đối chiếu",
+  });
+  writeJsonAtomic(selPath, {
+    window: listing.window,
+    postIds: [listing.posts[0].postId],
+  });
+
+  const startOut: string[] = [];
+  const startErr: string[] = [];
+  const startCode = await executeCli(
+    [
+      "start",
+      "--brief",
+      briefPath,
+      "--club-news-selection",
+      selPath,
+      "--mode",
+      "mock",
+      "--runs-dir",
+      runsDir,
+      "--json",
+    ],
+    { stdout: (t) => startOut.push(t), stderr: (t) => startErr.push(t) },
+  );
+  assert.equal(startCode, 0, startErr.join("\n"));
+  const snap = JSON.parse(startOut.join("\n"));
+  assert.equal(snap.status, "AWAITING_OUTLINE_APPROVAL");
+  assert.equal(snap.clubPosts.length, 1);
+  assert.equal(snap.clubPosts[0].url, post.url);
 });
