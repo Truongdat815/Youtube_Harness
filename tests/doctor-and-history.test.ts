@@ -60,6 +60,38 @@ test("runDoctorDiagnostics marks fixtures OK even when live keys are absent", ()
   assert.ok(fixtureChecks.every((c) => c.ok));
 });
 
+test("runDoctorDiagnostics validates IMAGE_PROVIDER=9router, TTS, and FFmpeg/FFprobe binaries", () => {
+  const report = runDoctorDiagnostics({
+    envFilePath: path.join(os.tmpdir(), "nonexistent.env"),
+    env: {
+      IMAGE_PROVIDER: "9router",
+      NINEROUTER_URL: "http://127.0.0.1:20128",
+      NINEROUTER_API_KEY: "9r-valid-key-123",
+      NINEROUTER_IMAGE_MODEL: "gemini-3.1-flash-image",
+      NINEROUTER_TTS_MODEL: "edge-tts/vi-VN-HoaiMyNeural",
+    },
+    checkBinary: (bin) => ({ ok: true, detail: `${bin} version 7.0` }),
+  });
+  assert.equal(report.imageProvider, "9router");
+  assert.equal(report.liveReadyImages, true);
+  assert.equal(report.liveReadyGeminiImages, false);
+  assert.equal(report.liveReadyTts, true);
+  assert.equal(report.liveReadyVideo, true);
+
+  const missingBin = runDoctorDiagnostics({
+    envFilePath: path.join(os.tmpdir(), "nonexistent.env"),
+    env: {
+      IMAGE_PROVIDER: "9router",
+      NINEROUTER_API_KEY: "9r-valid-key-123",
+    },
+    checkBinary: (bin) => ({ ok: false, detail: `missing ${bin}` }),
+  });
+  assert.equal(missingBin.liveReadyVideo, false);
+  const formatted = formatDoctorReport(missingBin);
+  assert.equal(formatted.includes("9r-valid-key-123"), false);
+  assert.ok(formatted.includes("Live Visuals (9router): SẴN SÀNG"));
+});
+
 test("CLI doctor --json returns valid diagnostic report", async () => {
   const res = await runCli(["doctor", "--json"]);
   assert.equal(res.code, 0);

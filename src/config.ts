@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_API_SETTINGS } from "./constants.ts";
 
+export type ImageProvider = "gemini" | "9router";
+
 export interface HarnessConfig {
   mode: "mock" | "live";
   runsDir: string;
@@ -12,10 +14,31 @@ export interface HarnessConfig {
   searchApiKey: string;
   searchBaseUrl: string;
   searchTimeoutMs: number;
+  imageProvider: ImageProvider;
   geminiApiKey: string;
   geminiImageModel: string;
   geminiBaseUrl: string;
   geminiTimeoutMs: number;
+  nineRouterUrl: string;
+  nineRouterApiKey: string;
+  nineRouterImageModel: string;
+  nineRouterTtsModel: string;
+  nineRouterTimeoutMs: number;
+  ffmpegBin: string;
+  ffprobeBin: string;
+}
+
+function parseImageProvider(raw: string | undefined): ImageProvider {
+  if (!raw || raw.trim().length === 0) {
+    return DEFAULT_API_SETTINGS.imageProvider;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "gemini" || normalized === "9router") {
+    return normalized;
+  }
+  throw new Error(
+    `IMAGE_PROVIDER không hợp lệ: "${raw}". Chỉ chấp nhận "gemini" hoặc "9router".`,
+  );
 }
 
 export function parseDotEnv(content: string): Record<string, string> {
@@ -100,10 +123,27 @@ export function loadConfig(options: {
     searchApiKey: firstNonEmpty(env.SEARCH_API_KEY, env.TAVILY_API_KEY),
     searchBaseUrl: firstNonEmpty(env.SEARCH_BASE_URL, DEFAULT_API_SETTINGS.searchBaseUrl),
     searchTimeoutMs: parsePositiveInt(env.SEARCH_TIMEOUT_MS, DEFAULT_API_SETTINGS.searchTimeoutMs),
+    imageProvider: parseImageProvider(env.IMAGE_PROVIDER),
     geminiApiKey: firstNonEmpty(env.GEMINI_API_KEY),
     geminiImageModel: firstNonEmpty(env.GEMINI_IMAGE_MODEL, DEFAULT_API_SETTINGS.geminiImageModel),
     geminiBaseUrl: firstNonEmpty(env.GEMINI_BASE_URL, DEFAULT_API_SETTINGS.geminiBaseUrl).replace(/\/+$/, ""),
     geminiTimeoutMs: parsePositiveInt(env.GEMINI_TIMEOUT_MS, DEFAULT_API_SETTINGS.geminiTimeoutMs),
+    nineRouterUrl: firstNonEmpty(env.NINEROUTER_URL, DEFAULT_API_SETTINGS.nineRouterUrl).replace(/\/+$/, ""),
+    nineRouterApiKey: firstNonEmpty(env.NINEROUTER_API_KEY),
+    nineRouterImageModel: firstNonEmpty(
+      env.NINEROUTER_IMAGE_MODEL,
+      DEFAULT_API_SETTINGS.nineRouterImageModel,
+    ),
+    nineRouterTtsModel: firstNonEmpty(
+      env.NINEROUTER_TTS_MODEL,
+      DEFAULT_API_SETTINGS.nineRouterTtsModel,
+    ),
+    nineRouterTimeoutMs: parsePositiveInt(
+      env.NINEROUTER_TIMEOUT_MS,
+      DEFAULT_API_SETTINGS.nineRouterTimeoutMs,
+    ),
+    ffmpegBin: firstNonEmpty(env.FFMPEG_BIN, DEFAULT_API_SETTINGS.ffmpegBin),
+    ffprobeBin: firstNonEmpty(env.FFPROBE_BIN, DEFAULT_API_SETTINGS.ffprobeBin),
   };
 }
 
@@ -120,9 +160,17 @@ export function isConfiguredSecret(value: string): boolean {
   return true;
 }
 
+export interface LiveEnvRequirementOptions {
+  requireModel?: boolean;
+  requireSearch?: boolean;
+  requireGemini?: boolean;
+  requireImage?: boolean;
+  requireTts?: boolean;
+}
+
 export function getMissingLiveEnvVars(
   config: HarnessConfig,
-  options: { requireModel?: boolean; requireSearch?: boolean; requireGemini?: boolean } = {},
+  options: LiveEnvRequirementOptions = {},
 ): string[] {
   const missing: string[] = [];
   if (options.requireModel !== false) {
@@ -132,15 +180,27 @@ export function getMissingLiveEnvVars(
   if (options.requireSearch !== false && !isConfiguredSecret(config.searchApiKey)) {
     missing.push("SEARCH_API_KEY");
   }
-  if (options.requireGemini && !isConfiguredSecret(config.geminiApiKey)) {
-    missing.push("GEMINI_API_KEY");
+  const needImage = Boolean(options.requireImage || options.requireGemini);
+  if (needImage) {
+    if (config.imageProvider === "9router") {
+      if (!isConfiguredSecret(config.nineRouterApiKey)) missing.push("NINEROUTER_API_KEY");
+      if (!config.nineRouterUrl) missing.push("NINEROUTER_URL");
+      if (!config.nineRouterImageModel) missing.push("NINEROUTER_IMAGE_MODEL");
+    } else {
+      if (!isConfiguredSecret(config.geminiApiKey)) missing.push("GEMINI_API_KEY");
+    }
   }
-  return missing;
+  if (options.requireTts) {
+    if (!isConfiguredSecret(config.nineRouterApiKey)) missing.push("NINEROUTER_API_KEY");
+    if (!config.nineRouterUrl) missing.push("NINEROUTER_URL");
+    if (!config.nineRouterTtsModel) missing.push("NINEROUTER_TTS_MODEL");
+  }
+  return Array.from(new Set(missing));
 }
 
 export function assertLiveEnvReady(
   config: HarnessConfig,
-  options: { requireModel?: boolean; requireSearch?: boolean; requireGemini?: boolean } = {},
+  options: LiveEnvRequirementOptions = {},
 ): void {
   if (config.mode !== "live") return;
   const missing = getMissingLiveEnvVars(config, options);

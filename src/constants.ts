@@ -24,9 +24,16 @@ export const DEFAULT_API_SETTINGS = {
   modelTimeoutMs: 180_000,
   searchBaseUrl: "https://api.tavily.com/search",
   searchTimeoutMs: 15_000,
+  imageProvider: "gemini" as const,
   geminiImageModel: "gemini-2.5-flash-image",
   geminiBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
   geminiTimeoutMs: 60_000,
+  nineRouterUrl: "http://127.0.0.1:20128",
+  nineRouterImageModel: "gemini-3.1-flash-image",
+  nineRouterTtsModel: "edge-tts/vi-VN-HoaiMyNeural",
+  nineRouterTimeoutMs: 60_000,
+  ffmpegBin: "ffmpeg",
+  ffprobeBin: "ffprobe",
   runsDir: "runs",
 } as const;
 

@@ -5,10 +5,12 @@ import { buildGeminiSvgStoryboardPrompt, buildGeminiVisualPrompt } from "../prom
 import { assertPathWithinBaseDir, ensureDir, writeFileAtomic } from "../utils/fs.ts";
 import { redactSecret } from "../utils/text.ts";
 
+import { NineRouterImageAdapter } from "./nine-router-image.ts";
+
 const SAFE_SCENE_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 const DEFAULT_FREE_SVG_FALLBACK_MODEL = "gemini-2.5-flash";
 
-function resolveSafeSceneImagePath(outputDir: string, sceneId: string, ext: string): string {
+export function resolveSafeSceneImagePath(outputDir: string, sceneId: string, ext: string): string {
   if (!SAFE_SCENE_ID_REGEX.test(sceneId)) {
     throw new Error(`sceneId không hợp lệ cho tên file ảnh: ${sceneId}`);
   }
@@ -24,7 +26,7 @@ export interface SceneVisualRequest {
 }
 
 export interface ImageAdapter {
-  readonly providerName: "gemini" | "mock";
+  readonly providerName: "gemini" | "9router" | "mock";
   readonly modelName: string;
   generateSceneImage(request: SceneVisualRequest): Promise<GeneratedVisual>;
 }
@@ -129,7 +131,7 @@ interface ImagenPredictResponse {
   error?: { message?: string };
 }
 
-function extensionFromMimeType(mimeType: string): string {
+export function extensionFromMimeType(mimeType: string): string {
   const lower = mimeType.toLowerCase();
   if (lower.includes("svg")) return ".svg";
   if (lower.includes("jpeg") || lower.includes("jpg")) return ".jpg";
@@ -481,7 +483,15 @@ export class GeminiImageAdapter implements ImageAdapter {
 }
 
 export function createImageAdapter(config: HarnessConfig): ImageAdapter {
-  if (config.mode === "live" && isConfiguredSecret(config.geminiApiKey)) {
+  if (config.mode !== "live") {
+    return new MockImageAdapter();
+  }
+  if (config.imageProvider === "9router") {
+    return isConfiguredSecret(config.nineRouterApiKey)
+      ? new NineRouterImageAdapter(config)
+      : new MockImageAdapter();
+  }
+  if (isConfiguredSecret(config.geminiApiKey)) {
     return new GeminiImageAdapter(config);
   }
   return new MockImageAdapter();

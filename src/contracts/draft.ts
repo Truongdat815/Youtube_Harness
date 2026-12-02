@@ -28,11 +28,13 @@ export const GeneratedVisualSchema = z
   .object({
     sceneId: z.string().trim().min(1),
     prompt: z.string().trim().min(1),
-    provider: z.enum(["gemini", "mock"]),
+    provider: z.enum(["gemini", "9router", "mock"]),
     model: z.string().trim().min(1),
     filePath: z.string(),
     mimeType: z.string().min(1),
     createdAt: z.string().min(1),
+    draftVersion: z.number().int().positive().optional(),
+    visualCueHash: z.string().optional(),
     error: z.string().optional(),
   })
   .refine((v) => Boolean(v.error) || v.filePath.trim().length > 0, {

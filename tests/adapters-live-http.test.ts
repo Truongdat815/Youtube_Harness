@@ -13,7 +13,18 @@ import {
   extractAndSanitizeSvg,
   GeminiImageAdapter,
   MockImageAdapter,
+  createImageAdapter,
 } from "../src/adapters/gemini-image.ts";
+import {
+  detectRasterImageType,
+  NineRouterImageAdapter,
+  resolveNineRouterEndpoint,
+} from "../src/adapters/nine-router-image.ts";
+import {
+  NineRouterSpeechAdapter,
+  parseNineRouterTtsModel,
+} from "../src/adapters/nine-router-speech.ts";
+import { assertLiveEnvReady, loadConfig } from "../src/config.ts";
 import { CreatorBriefSchema } from "../src/contracts.ts";
 import { extractJsonFromModelText } from "../src/prompts/guard.ts";
 
@@ -864,5 +875,290 @@ test("createTransportModelAdapter fails fast on AbortSignal without retrying and
   await assert.rejects(
     () => badJsonAdapter.generate("ask_brief", { brief: TEST_BRIEF }),
     /Không tìm thấy JSON hợp lệ/,
+  );
+});
+
+test("NineRouterImageAdapter saves PNG/JPEG b64_json, avoids /v1/v1 duplication, and validates payloads", async () => {
+  assert.equal(
+    resolveNineRouterEndpoint("http://127.0.0.1:20128", "images/generations"),
+    "http://127.0.0.1:20128/v1/images/generations",
+  );
+  assert.equal(
+    resolveNineRouterEndpoint("http://127.0.0.1:20128/v1/", "/images/generations"),
+    "http://127.0.0.1:20128/v1/images/generations",
+  );
+
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "ninerouter-img-"));
+  const pngBytes = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(16, 1)]);
+  let seenUrl = "";
+  let seenAuth = "";
+  let seenBody: Record<string, unknown> = {};
+
+  const okFetch: typeof fetch = async (url, init) => {
+    seenUrl = String(url);
+    seenAuth = String((init?.headers as Record<string, string>)?.Authorization ?? "");
+    seenBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        data: [{ b64_json: `data:image/png;base64,${pngBytes.toString("base64")}` }],
+      }),
+      { status: 200 },
+    );
+  };
+
+  const adapter = new NineRouterImageAdapter(
+    {
+      nineRouterApiKey: "9r-secret-key",
+      nineRouterUrl: "http://127.0.0.1:20128",
+      nineRouterImageModel: "gemini-3.1-flash-image",
+      nineRouterTimeoutMs: 5000,
+    },
+    okFetch,
+  );
+
+  const visual = await adapter.generateSceneImage({
+    brief: TEST_BRIEF,
+    scene: {
+      sceneId: "S01",
+      narration: "Lời thoại cảnh 1.",
+      visualCue: "Ánh sáng mặt trời chiếu qua khí quyển",
+      seconds: 30,
+      passageIds: ["P01"],
+    },
+    outputDir: outDir,
+  });
+
+  assert.equal(seenUrl, "http://127.0.0.1:20128/v1/images/generations");
+  assert.equal(seenAuth, "Bearer 9r-secret-key");
+  assert.equal(seenBody.model, "gemini-3.1-flash-image");
+  assert.equal(seenBody.response_format, "b64_json");
+  assert.equal(visual.provider, "9router");
+  assert.equal(visual.mimeType, "image/png");
+  assert.ok(visual.filePath.endsWith("S01.png"));
+  assert.deepEqual(fs.readFileSync(visual.filePath), pngBytes);
+  assert.ok(detectRasterImageType(pngBytes)?.ext === ".png");
+
+  // Missing b64_json
+  const emptyAdapter = new NineRouterImageAdapter(
+    {
+      nineRouterApiKey: "9r-secret-key",
+      nineRouterUrl: "http://127.0.0.1:20128",
+      nineRouterImageModel: "gemini-3.1-flash-image",
+      nineRouterTimeoutMs: 5000,
+    },
+    async () => new Response(JSON.stringify({ data: [{}] }), { status: 200 }),
+  );
+  await assert.rejects(
+    () =>
+      emptyAdapter.generateSceneImage({
+        brief: TEST_BRIEF,
+        scene: { sceneId: "S02", narration: "A", visualCue: "B", seconds: 10, passageIds: [] },
+        outputDir: outDir,
+      }),
+    /b64_json trống/,
+  );
+
+  // URL-only response rejected cleanly
+  const urlOnlyAdapter = new NineRouterImageAdapter(
+    {
+      nineRouterApiKey: "9r-secret-key",
+      nineRouterUrl: "http://127.0.0.1:20128",
+      nineRouterImageModel: "gemini-3.1-flash-image",
+      nineRouterTimeoutMs: 5000,
+    },
+    async () => new Response(JSON.stringify({ data: [{ url: "https://example.com/a.png" }] }), { status: 200 }),
+  );
+  await assert.rejects(
+    () =>
+      urlOnlyAdapter.generateSceneImage({
+        brief: TEST_BRIEF,
+        scene: { sceneId: "S02", narration: "A", visualCue: "B", seconds: 10, passageIds: [] },
+        outputDir: outDir,
+      }),
+    /b64_json cục bộ/,
+  );
+
+  // HTTP 403 redacts secret
+  const authErrAdapter = new NineRouterImageAdapter(
+    {
+      nineRouterApiKey: "9r-secret-do-not-leak",
+      nineRouterUrl: "http://127.0.0.1:20128",
+      nineRouterImageModel: "gemini-3.1-flash-image",
+      nineRouterTimeoutMs: 5000,
+    },
+    async () => new Response("forbidden 9r-secret-do-not-leak", { status: 403 }),
+  );
+  await assert.rejects(
+    () =>
+      authErrAdapter.generateSceneImage({
+        brief: TEST_BRIEF,
+        scene: { sceneId: "S03", narration: "A", visualCue: "C", seconds: 10, passageIds: [] },
+        outputDir: outDir,
+      }),
+    (err: Error) => {
+      assert.match(err.message, /HTTP 403/);
+      assert.match(err.message, /S03/);
+      assert.equal(err.message.includes("9r-secret-do-not-leak"), false);
+      return true;
+    },
+  );
+
+  // Timeout aborts cleanly
+  const slowAdapter = new NineRouterImageAdapter(
+    {
+      nineRouterApiKey: "9r-key",
+      nineRouterUrl: "http://127.0.0.1:20128",
+      nineRouterImageModel: "gemini-3.1-flash-image",
+      nineRouterTimeoutMs: 25,
+    },
+    async (_u, init) =>
+      new Promise((_res, rej) => {
+        init?.signal?.addEventListener("abort", () => {
+          const e = new Error("abort");
+          e.name = "AbortError";
+          rej(e);
+        });
+      }),
+  );
+  await assert.rejects(
+    () =>
+      slowAdapter.generateSceneImage({
+        brief: TEST_BRIEF,
+        scene: { sceneId: "S04", narration: "A", visualCue: "D", seconds: 10, passageIds: [] },
+        outputDir: outDir,
+      }),
+    /vượt quá thời gian chờ/,
+  );
+});
+
+test("createImageAdapter & assertLiveEnvReady select only active IMAGE_PROVIDER credentials", () => {
+  const nineRouterCfg = loadConfig({
+    mode: "live",
+    envFilePath: path.join(os.tmpdir(), "none-img.env"),
+    env: {
+      IMAGE_PROVIDER: "9router",
+      NINEROUTER_API_KEY: "9r-key",
+      NINEROUTER_URL: "http://127.0.0.1:20128",
+      NINEROUTER_IMAGE_MODEL: "gemini-3.1-flash-image",
+    },
+  });
+  assert.doesNotThrow(() =>
+    assertLiveEnvReady(nineRouterCfg, {
+      requireModel: false,
+      requireSearch: false,
+      requireImage: true,
+    }),
+  );
+  const selected = createImageAdapter(nineRouterCfg);
+  assert.equal(selected.providerName, "9router");
+  assert.equal(selected.modelName, "gemini-3.1-flash-image");
+
+  const geminiCfg = loadConfig({
+    mode: "live",
+    envFilePath: path.join(os.tmpdir(), "none-gem.env"),
+    env: {
+      IMAGE_PROVIDER: "gemini",
+      GEMINI_API_KEY: "AIza-gem-only",
+    },
+  });
+  assert.doesNotThrow(() =>
+    assertLiveEnvReady(geminiCfg, {
+      requireModel: false,
+      requireSearch: false,
+      requireImage: true,
+    }),
+  );
+  assert.equal(createImageAdapter(geminiCfg).providerName, "gemini");
+});
+
+test("NineRouterSpeechAdapter sends verbatim Vietnamese narration and handles JSON-200 / HTTP errors", async () => {
+  assert.deepEqual(parseNineRouterTtsModel("edge-tts/vi-VN-HoaiMyNeural"), {
+    model: "edge-tts/vi-VN-HoaiMyNeural",
+    voice: "vi-VN-HoaiMyNeural",
+  });
+
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "ninerouter-tts-"));
+  const fakeMp3 = Buffer.concat([Buffer.from("494433", "hex"), Buffer.alloc(128, 7)]);
+  let seenBody: Record<string, unknown> = {};
+
+  const okTts = new NineRouterSpeechAdapter(
+    {
+      nineRouterApiKey: "9r-tts-secret",
+      nineRouterUrl: "http://127.0.0.1:20128",
+      nineRouterTtsModel: "edge-tts/vi-VN-HoaiMyNeural",
+      nineRouterTimeoutMs: 5000,
+    },
+    async (_url, init) => {
+      seenBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return new Response(fakeMp3, {
+        status: 200,
+        headers: { "Content-Type": "audio/mpeg" },
+      });
+    },
+  );
+
+  const narration = "Xin chào Việt Nam! Hôm nay chúng ta phân tích DeepSeek Harness.";
+  const audio = await okTts.synthesizeSceneSpeech({
+    scene: {
+      sceneId: "S01",
+      narration,
+      visualCue: "Logo DeepSeek Harness",
+      seconds: 12,
+      passageIds: [],
+    },
+    outputDir: outDir,
+  });
+
+  assert.equal(seenBody.model, "edge-tts/vi-VN-HoaiMyNeural");
+  assert.equal(seenBody.voice, "vi-VN-HoaiMyNeural");
+  assert.equal(seenBody.input, narration);
+  assert.equal(audio.provider, "9router");
+  assert.ok(audio.filePath.endsWith("S01.mp3"));
+  assert.deepEqual(fs.readFileSync(audio.filePath), fakeMp3);
+
+  // Rejects application/json disguised as HTTP 200
+  const json200Tts = new NineRouterSpeechAdapter(
+    {
+      nineRouterApiKey: "9r-tts-secret",
+      nineRouterUrl: "http://127.0.0.1:20128",
+      nineRouterTtsModel: "edge-tts/vi-VN-HoaiMyNeural",
+      nineRouterTimeoutMs: 5000,
+    },
+    async () =>
+      new Response(JSON.stringify({ error: "tts upstream failed" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+  );
+  await assert.rejects(
+    () =>
+      json200Tts.synthesizeSceneSpeech({
+        scene: { sceneId: "S02", narration: "A", visualCue: "B", seconds: 5, passageIds: [] },
+        outputDir: outDir,
+      }),
+    /thay vì audio/,
+  );
+
+  // Redacts secret on HTTP error
+  const errTts = new NineRouterSpeechAdapter(
+    {
+      nineRouterApiKey: "9r-tts-secret-xyz",
+      nineRouterUrl: "http://127.0.0.1:20128",
+      nineRouterTtsModel: "edge-tts/vi-VN-HoaiMyNeural",
+      nineRouterTimeoutMs: 5000,
+    },
+    async () => new Response("bad key 9r-tts-secret-xyz", { status: 401 }),
+  );
+  await assert.rejects(
+    () =>
+      errTts.synthesizeSceneSpeech({
+        scene: { sceneId: "S03", narration: "A", visualCue: "C", seconds: 5, passageIds: [] },
+        outputDir: outDir,
+      }),
+    (err: Error) => {
+      assert.match(err.message, /HTTP 401/);
+      assert.equal(err.message.includes("9r-tts-secret-xyz"), false);
+      return true;
+    },
   );
 });

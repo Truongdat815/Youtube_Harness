@@ -1,6 +1,7 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { isConfiguredSecret, loadConfig, type HarnessConfig } from "./config.ts";
+import { isConfiguredSecret, loadConfig, type HarnessConfig, type ImageProvider } from "./config.ts";
 export { isConfiguredSecret };
 import { CreatorBriefSchema } from "./contracts.ts";
 import { loadSourcesInputFile } from "./ingestion.ts";
@@ -16,9 +17,43 @@ export interface DoctorCheckItem {
 export interface DoctorReport {
   nodeVersion: string;
   envFileExists: boolean;
+  imageProvider: ImageProvider;
   liveReadyCore: boolean;
   liveReadyGeminiImages: boolean;
+  liveReadyImages: boolean;
+  liveReadyTts: boolean;
+  liveReadyVideo: boolean;
   checks: DoctorCheckItem[];
+}
+
+function defaultCheckBinary(bin: string): { ok: boolean; detail: string } {
+  try {
+    const res = spawnSync(bin, ["-version"], {
+      encoding: "utf8",
+      timeout: 3000,
+      windowsHide: true,
+    });
+    if (res.error) {
+      const code = (res.error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") {
+        return {
+          ok: false,
+          detail: `Chưa tìm thấy "${bin}" trên PATH (cài đặt hoặc cấu hình biến FFMPEG_BIN/FFPROBE_BIN)`,
+        };
+      }
+      return { ok: false, detail: `Lỗi kiểm tra "${bin}": ${res.error.message}` };
+    }
+    if (res.status !== 0) {
+      return { ok: false, detail: `"${bin} -version" thoát mã ${res.status}` };
+    }
+    const firstLine = (res.stdout || res.stderr || "").split(/\r?\n/)[0]?.trim() || "OK";
+    return { ok: true, detail: firstLine };
+  } catch (err) {
+    return {
+      ok: false,
+      detail: `Không kiểm tra được "${bin}": ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 }
 
 export function maskSecretStatus(value: string): string {
@@ -65,6 +100,7 @@ export function runDoctorDiagnostics(options: {
   env?: NodeJS.ProcessEnv;
   envFilePath?: string;
   baseDir?: string;
+  checkBinary?: (bin: string) => { ok: boolean; detail: string };
 } = {}): DoctorReport {
   const baseDir = options.baseDir ?? process.cwd();
   const envFilePath = options.envFilePath ?? path.resolve(baseDir, ".env");
@@ -79,6 +115,19 @@ export function runDoctorDiagnostics(options: {
   const modelReady = isConfiguredSecret(config.modelApiKey) && config.modelName.trim().length > 0;
   const searchReady = isConfiguredSecret(config.searchApiKey);
   const geminiReady = isConfiguredSecret(config.geminiApiKey);
+  const nineRouterReady =
+    isConfiguredSecret(config.nineRouterApiKey) &&
+    config.nineRouterUrl.trim().length > 0;
+  const nineRouterImageReady =
+    nineRouterReady && config.nineRouterImageModel.trim().length > 0;
+  const nineRouterTtsReady =
+    nineRouterReady && config.nineRouterTtsModel.trim().length > 0;
+  const activeImagesReady =
+    config.imageProvider === "9router" ? nineRouterImageReady : geminiReady;
+
+  const checkBin = options.checkBinary ?? defaultCheckBinary;
+  const ffmpegStatus = checkBin(config.ffmpegBin);
+  const ffprobeStatus = checkBin(config.ffprobeBin);
 
   const checks: DoctorCheckItem[] = [
     {
@@ -102,18 +151,51 @@ export function runDoctorDiagnostics(options: {
       detail: `SEARCH_API_KEY=${maskSecretStatus(config.searchApiKey)}, BASE=${config.searchBaseUrl}`,
     },
     {
+      name: "live:image-provider",
+      ok: activeImagesReady,
+      detail: `IMAGE_PROVIDER=${config.imageProvider}, trạng thái=${activeImagesReady ? "Sẵn sàng" : "Thiếu credential hoặc model"}`,
+    },
+    {
       name: "live:gemini-image",
       ok: geminiReady,
       detail: `GEMINI_API_KEY=${maskSecretStatus(config.geminiApiKey)}, MODEL=${config.geminiImageModel}`,
     },
+    {
+      name: "live:9router-image",
+      ok: nineRouterImageReady,
+      detail: `NINEROUTER_API_KEY=${maskSecretStatus(config.nineRouterApiKey)}, URL=${config.nineRouterUrl}, MODEL=${config.nineRouterImageModel}`,
+    },
+    {
+      name: "live:9router-tts",
+      ok: nineRouterTtsReady,
+      detail: `NINEROUTER_API_KEY=${maskSecretStatus(config.nineRouterApiKey)}, URL=${config.nineRouterUrl}, MODEL=${config.nineRouterTtsModel}`,
+    },
+    {
+      name: "runtime:ffmpeg",
+      ok: ffmpegStatus.ok,
+      detail: `${config.ffmpegBin}: ${ffmpegStatus.detail}`,
+    },
+    {
+      name: "runtime:ffprobe",
+      ok: ffprobeStatus.ok,
+      detail: `${config.ffprobeBin}: ${ffprobeStatus.detail}`,
+    },
     ...checkFixtureIntegrity(baseDir),
   ];
+
+  const liveReadyImages = majorNode >= 24 && activeImagesReady;
+  const liveReadyTts = majorNode >= 24 && nineRouterTtsReady;
+  const liveReadyVideo = liveReadyImages && liveReadyTts && ffmpegStatus.ok && ffprobeStatus.ok;
 
   return {
     nodeVersion: process.versions.node,
     envFileExists,
+    imageProvider: config.imageProvider,
     liveReadyCore: majorNode >= 24 && modelReady && searchReady,
     liveReadyGeminiImages: majorNode >= 24 && geminiReady,
+    liveReadyImages,
+    liveReadyTts,
+    liveReadyVideo,
     checks,
   };
 }
@@ -122,7 +204,8 @@ export function formatDoctorReport(report: DoctorReport): string {
   const lines = [
     "=== YouTube Script Harness Doctor ===",
     `Live Core (DeepSeek + Tavily): ${report.liveReadyCore ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"}`,
-    `Live Visuals (Gemini Image):   ${report.liveReadyGeminiImages ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"}`,
+    `Live Visuals (${report.imageProvider}): ${report.liveReadyImages ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"}`,
+    `Live Video (9Router TTS + FFmpeg): ${report.liveReadyVideo ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"}`,
     "",
   ];
   for (const item of report.checks) {
