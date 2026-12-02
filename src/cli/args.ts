@@ -4,7 +4,7 @@ export interface ParsedCliArgs {
   flags: Record<string, string | boolean>;
 }
 
-const KNOWN_BOOLEAN_FLAGS = new Set(["json", "with-images", "auto-start", "help"]);
+const KNOWN_BOOLEAN_FLAGS = new Set(["json", "with-images", "auto-start", "help", "disabled"]);
 
 export function parseCliArgs(argv: string[]): ParsedCliArgs {
   const [command = "help", ...rest] = argv;

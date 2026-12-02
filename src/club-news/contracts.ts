@@ -122,3 +122,41 @@ export const ClubNewsSelectionInputSchema = z
     "Danh sách postIds chứa mã bài trùng lặp.",
   );
 export type ClubNewsSelectionInput = z.infer<typeof ClubNewsSelectionInputSchema>;
+
+export const ClubIdSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[a-z0-9][a-z0-9-]{0,47}$/,
+    "clubId chỉ gồm chữ thường a-z, số 0-9 và dấu gạch ngang '-' (1–48 ký tự).",
+  );
+
+export const ClubConfigSchema = z.object({
+  clubId: ClubIdSchema,
+  clubName: z.string().trim().min(1, "Thiếu tên CLB (clubName)").max(120),
+  enabled: z.boolean().default(true),
+  queries: z
+    .array(z.string().trim().min(1, "Từ khóa tìm kiếm không được trống").max(200))
+    .min(1, "CLB cần ít nhất 1 từ khóa tìm kiếm Tavily.")
+    .max(5, "Tối đa 5 từ khóa tìm kiếm cho mỗi CLB."),
+  includeDomains: z.array(z.string().trim().min(1).max(120)).max(10).default([]),
+  excludeDomains: z.array(z.string().trim().min(1).max(120)).max(10).default([]),
+  homepageUrl: HttpUrlSchema.optional(),
+  maxResults: z.number().int().min(1).max(10).default(5),
+  notes: z.string().trim().max(300).optional(),
+});
+export type ClubConfig = z.infer<typeof ClubConfigSchema>;
+
+export const ClubRegistryFileSchema = z
+  .object({
+    version: z.literal(1).default(1),
+    clubs: z.array(ClubConfigSchema).max(50, "Danh sách hỗ trợ tối đa 50 CLB."),
+  })
+  .refine(
+    (val) => {
+      const ids = val.clubs.map((c) => c.clubId);
+      return new Set(ids).size === ids.length;
+    },
+    "Danh sách clubs.json chứa clubId trùng lặp.",
+  );
+export type ClubRegistryFile = z.infer<typeof ClubRegistryFileSchema>;

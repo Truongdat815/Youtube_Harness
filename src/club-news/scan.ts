@@ -1,9 +1,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isConfiguredSecret, loadConfig } from "../config.ts";
 import { readJsonFile, writeJsonAtomic } from "../utils/fs.ts";
 import { sha256Short } from "../utils/text.ts";
-import { collectCocSaiGonProjects } from "./coc-sai-gon.ts";
 import {
   ClubNewsSelectionInputSchema,
   ClubPostsSelectionArraySchema,
@@ -19,7 +19,9 @@ import {
   type ClubSourceKind,
   type ScanWindow,
 } from "./contracts.ts";
+import { loadClubRegistry, resolveClubsFilePath, selectClubsForScan } from "./registry.ts";
 import { deduplicateClubPosts, getClubPostDedupKey } from "./sources.ts";
+import { collectClubNewsViaTavily, type TavilyClubSearchConfig } from "./tavily-club.ts";
 
 const VIETNAM_OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -134,30 +136,82 @@ export function getOverlappingIsoWeekKeys(window: ScanWindow): string[] {
 
 export type ClubScanAdapterFn = (window: ScanWindow) => Promise<ClubScanResult>;
 
+export interface ClubScanExecutionOptions {
+  clubsFilePath?: string;
+  clubIds?: string[];
+  projectRoot?: string;
+  envFilePath?: string;
+  searchConfig?: TavilyClubSearchConfig;
+  fetchImpl?: typeof fetch;
+  now?: Date;
+}
+
+function resolveTavilySearchConfig(options: ClubScanExecutionOptions): TavilyClubSearchConfig {
+  const cfg = options.searchConfig
+    ? {
+        searchApiKey: options.searchConfig.searchApiKey,
+        searchBaseUrl: options.searchConfig.searchBaseUrl,
+        searchTimeoutMs: options.searchConfig.searchTimeoutMs,
+      }
+    : (() => {
+        const loaded = loadConfig({
+          mode: "live",
+          envFilePath:
+            options.envFilePath ??
+            (options.projectRoot ? path.join(options.projectRoot, ".env") : undefined),
+          preferFileEnv: true,
+        });
+        return {
+          searchApiKey: loaded.searchApiKey,
+          searchBaseUrl: loaded.searchBaseUrl,
+          searchTimeoutMs: loaded.searchTimeoutMs,
+        };
+      })();
+
+  if (!isConfiguredSecret(cfg.searchApiKey)) {
+    throw new Error(
+      "Thiếu SEARCH_API_KEY (Tavily API key) trong file .env để quét web các CLB. Hãy khai báo SEARCH_API_KEY trong file .env (hoặc mở Cài đặt trên Web Studio) rồi thử lại.",
+    );
+  }
+  return cfg;
+}
+
 export async function scanClubs(
   window: ScanWindow,
-  options: {
+  options: ClubScanExecutionOptions & {
     adapters?: Array<{
       clubId: string;
       clubName: string;
       sourceKind: ClubSourceKind;
       run: ClubScanAdapterFn;
     }>;
-    fetchImpl?: typeof fetch;
-    now?: Date;
   } = {},
 ): Promise<ClubScanBundle> {
   const now = options.now ?? new Date();
   const scannedAt = now.toISOString();
-  const adapters = options.adapters ?? [
-    {
-      clubId: "coc-sai-gon",
-      clubName: "Cóc Sài Gòn",
-      sourceKind: "club_website" as const,
-      run: (w: ScanWindow) =>
-        collectCocSaiGonProjects(w, { fetchImpl: options.fetchImpl, now }),
-    },
-  ];
+
+  const adapters =
+    options.adapters ??
+    (() => {
+      const searchConfig = resolveTavilySearchConfig(options);
+      const clubsPath = resolveClubsFilePath(
+        options.projectRoot ?? process.cwd(),
+        options.clubsFilePath,
+      );
+      const registry = loadClubRegistry(clubsPath);
+      const selectedClubs = selectClubsForScan(registry, options.clubIds);
+      return selectedClubs.map((club) => ({
+        clubId: club.clubId,
+        clubName: club.clubName,
+        sourceKind: "tavily_discovery" as const,
+        run: (w: ScanWindow) =>
+          collectClubNewsViaTavily(club, w, {
+            ...searchConfig,
+            fetchImpl: options.fetchImpl,
+            now,
+          }),
+      }));
+    })();
 
   const results: ClubScanResult[] = [];
   for (const adapter of adapters) {
@@ -187,10 +241,7 @@ export async function scanClubs(
 
 export async function scanLatestClubs(
   limit = 5,
-  options: {
-    fetchImpl?: typeof fetch;
-    now?: Date;
-  } = {},
+  options: ClubScanExecutionOptions = {},
 ): Promise<ClubScanBundle> {
   if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
     throw new Error("Số bài mới nhất (latest) phải là số nguyên từ 1 đến 20.");
@@ -198,16 +249,57 @@ export async function scanLatestClubs(
   const now = options.now ?? new Date();
   const scannedAt = now.toISOString();
   const fallbackWindow = getVietnamWeekWindow(now);
-  const result = await collectCocSaiGonProjects(fallbackWindow, {
-    fetchImpl: options.fetchImpl,
-    now,
-    latest: limit,
-  });
+  const searchConfig = resolveTavilySearchConfig(options);
+  const clubsPath = resolveClubsFilePath(
+    options.projectRoot ?? process.cwd(),
+    options.clubsFilePath,
+  );
+  const registry = loadClubRegistry(clubsPath);
+  const selectedClubs = selectClubsForScan(registry, options.clubIds);
+
+  const results: ClubScanResult[] = [];
+  for (const club of selectedClubs) {
+    try {
+      const res = await collectClubNewsViaTavily(club, fallbackWindow, {
+        ...searchConfig,
+        fetchImpl: options.fetchImpl,
+        now,
+        latest: limit,
+      });
+      results.push(res);
+    } catch (err) {
+      results.push({
+        clubId: club.clubId,
+        clubName: club.clubName,
+        sourceKind: "tavily_discovery",
+        window: fallbackWindow,
+        scannedAt,
+        status: "failed",
+        posts: [],
+        errors: [{ message: err instanceof Error ? err.message : String(err) }],
+      });
+    }
+  }
+
+  const allDates = results
+    .flatMap((r) => r.posts)
+    .map((p) => getPostFilterDate(p))
+    .filter((d): d is string => Boolean(d))
+    .sort((a, b) => a.localeCompare(b));
+
+  const combinedWindow =
+    allDates.length > 0
+      ? {
+          from: allDates[0],
+          to: allDates[allDates.length - 1],
+          timezone: "Asia/Ho_Chi_Minh",
+        }
+      : fallbackWindow;
 
   return {
     scannedAt,
-    window: result.window,
-    results: [result],
+    window: combinedWindow,
+    results,
   };
 }
 
@@ -494,32 +586,57 @@ export function resolveClubNewsSelection(
   return ClubPostsSelectionArraySchema.parse(selected);
 }
 
+function filterListingByClubIds(
+  listing: ClubNewsSelectionListing,
+  clubIds?: string[],
+): ClubNewsSelectionListing {
+  if (!clubIds || clubIds.length === 0) {
+    return listing;
+  }
+  const wanted = new Set(clubIds.map((id) => id.trim().toLowerCase()).filter(Boolean));
+  const clubs = listing.clubs.filter((c) => wanted.has(c.clubId.toLowerCase()));
+  const posts = listing.posts.filter((p) => wanted.has(p.clubId.toLowerCase()));
+  const allSucceeded = clubs.length > 0 && clubs.every((c) => c.status === "complete");
+  const archiveStatus: ClubNewsArchiveStatus =
+    clubs.length === 0
+      ? "missing_archive"
+      : !allSucceeded
+        ? "partial_or_failed"
+        : posts.length === 0
+          ? "empty"
+          : "ready";
+  return {
+    ...listing,
+    clubs,
+    posts,
+    allSucceeded,
+    archiveStatus,
+  };
+}
+
 /**
- * Live-scans club news (either a specific window or top N latest posts), saves the bundle atomically
- * under `clubNewsDir`, and returns selectable previews ready for `clubNewsSelection`.
+ * Live-scans club news across configured clubs via Tavily (either a specific window or top N latest posts),
+ * saves the bundle atomically under `clubNewsDir`, and returns selectable previews ready for `clubNewsSelection`.
  */
 export async function refreshAndListClubNews(
   clubNewsDir: string,
-  options: {
+  options: ClubScanExecutionOptions & {
     window?: ScanWindow;
     latest?: number;
     fallbackToLatestIfEmpty?: number;
-    fetchImpl?: typeof fetch;
-    now?: Date;
   } = {},
 ): Promise<ClubNewsRefreshListing> {
   const now = options.now ?? new Date();
 
   if (options.latest !== undefined) {
-    const bundle = await scanLatestClubs(options.latest, {
-      fetchImpl: options.fetchImpl,
-      now,
-    });
+    const bundle = await scanLatestClubs(options.latest, options);
     const savedPath = saveClubScanBundle(clubNewsDir, bundle);
-    const listing = listClubNewsForSelection(clubNewsDir, bundle.window);
+    const rawListing = listClubNewsForSelection(clubNewsDir, bundle.window);
+    const filtered = filterListingByClubIds(rawListing, options.clubIds);
+    const maxPosts = Math.min(30, options.latest * Math.max(1, bundle.results.length));
     return {
-      ...listing,
-      posts: listing.posts.slice(0, options.latest),
+      ...filtered,
+      posts: filtered.posts.slice(0, maxPosts),
       savedPath,
       refreshed: true,
     };
@@ -528,23 +645,27 @@ export async function refreshAndListClubNews(
   const targetWindow = options.window
     ? validateScanWindow(options.window.from, options.window.to)
     : getVietnamWeekWindow(now);
-  const bundle = await scanClubs(targetWindow, {
-    fetchImpl: options.fetchImpl,
-    now,
-  });
+  const bundle = await scanClubs(targetWindow, options);
   const savedPath = saveClubScanBundle(clubNewsDir, bundle);
-  const listing = listClubNewsForSelection(clubNewsDir, targetWindow);
+  const listing = filterListingByClubIds(
+    listClubNewsForSelection(clubNewsDir, targetWindow),
+    options.clubIds,
+  );
 
   if (options.fallbackToLatestIfEmpty !== undefined && listing.archiveStatus === "empty") {
-    const latestBundle = await scanLatestClubs(options.fallbackToLatestIfEmpty, {
-      fetchImpl: options.fetchImpl,
-      now,
-    });
+    const latestBundle = await scanLatestClubs(options.fallbackToLatestIfEmpty, options);
     const latestSavedPath = saveClubScanBundle(clubNewsDir, latestBundle);
-    const latestListing = listClubNewsForSelection(clubNewsDir, latestBundle.window);
+    const latestListing = filterListingByClubIds(
+      listClubNewsForSelection(clubNewsDir, latestBundle.window),
+      options.clubIds,
+    );
+    const maxPosts = Math.min(
+      30,
+      options.fallbackToLatestIfEmpty * Math.max(1, latestBundle.results.length),
+    );
     return {
       ...latestListing,
-      posts: latestListing.posts.slice(0, options.fallbackToLatestIfEmpty),
+      posts: latestListing.posts.slice(0, maxPosts),
       savedPath: latestSavedPath,
       refreshed: true,
       fallbackUsed: "latest",

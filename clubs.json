@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "clubs": [
+    {
+      "clubId": "coc-sai-gon",
+      "clubName": "Cóc Sài Gòn",
+      "enabled": true,
+      "queries": [
+        "CLB Truyền thông Cóc Sài Gòn FPTU sự kiện hoạt động mới nhất",
+        "Cóc Sài Gòn cocsaigon.club"
+      ],
+      "includeDomains": [
+        "cocsaigon.club",
+        "facebook.com"
+      ],
+      "excludeDomains": [],
+      "homepageUrl": "https://cocsaigon.club",
+      "maxResults": 5
+    }
+  ]
+}

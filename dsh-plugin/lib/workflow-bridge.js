@@ -36,6 +36,7 @@ async function loadHarnessModules(projectRoot) {
     load('src/adapters/search.ts'),
     load('src/adapters/gemini-image.ts'),
     load('src/club-news/contracts.ts'),
+    load('src/club-news/registry.ts'),
     load('src/club-news/scan.ts'),
     load('src/utils/fs.ts'),
     load('src/history.ts'),
@@ -49,6 +50,7 @@ async function loadHarnessModules(projectRoot) {
       searchMod,
       imageMod,
       clubContractsMod,
+      clubRegistryMod,
       clubScanMod,
       fsMod,
       historyMod,
@@ -61,6 +63,7 @@ async function loadHarnessModules(projectRoot) {
       searchMod,
       imageMod,
       clubContractsMod,
+      clubRegistryMod,
       clubScanMod,
       fsMod,
       historyMod,
@@ -158,11 +161,99 @@ async function createInProcessWorkflow({
   return { cfg, store, runsDir, workflow }
 }
 
+export async function runDshClubs({ projectRoot, args }) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const clubsFilePath = mods.clubRegistryMod.resolveClubsFilePath(projectRoot, args?.clubsFile)
+    const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : 'list'
+
+    if (!action || action === 'list') {
+      const registry = mods.clubRegistryMod.loadClubRegistry(clubsFilePath)
+      return { ok: true, exitCode: 0, data: { clubsFile: clubsFilePath, ...registry } }
+    }
+
+    if (action === 'upsert') {
+      const result = mods.clubRegistryMod.upsertClubConfig(clubsFilePath, {
+        clubId: typeof args?.clubId === 'string' ? args.clubId : undefined,
+        clubName: typeof args?.clubName === 'string' ? args.clubName : undefined,
+        queries: Array.isArray(args?.queries) ? args.queries.map(String) : undefined,
+        includeDomains: Array.isArray(args?.includeDomains)
+          ? args.includeDomains.map(String)
+          : undefined,
+        excludeDomains: Array.isArray(args?.excludeDomains)
+          ? args.excludeDomains.map(String)
+          : undefined,
+        homepageUrl: typeof args?.homepageUrl === 'string' ? args.homepageUrl : undefined,
+        enabled: typeof args?.enabled === 'boolean' ? args.enabled : undefined,
+        maxResults:
+          args?.maxResults !== undefined ? Number(args.maxResults) : undefined,
+        notes: typeof args?.notes === 'string' ? args.notes : undefined,
+      })
+      return {
+        ok: true,
+        exitCode: 0,
+        data: {
+          clubsFile: clubsFilePath,
+          created: result.created,
+          club: result.club,
+          clubs: result.registry.clubs,
+        },
+      }
+    }
+
+    if (action === 'remove') {
+      if (typeof args?.clubId !== 'string' || !args.clubId.trim()) {
+        throw new Error('Cần truyền clubId để xóa CLB.')
+      }
+      const result = mods.clubRegistryMod.removeClubConfig(clubsFilePath, args.clubId)
+      return {
+        ok: true,
+        exitCode: 0,
+        data: {
+          clubsFile: clubsFilePath,
+          removed: result.removed,
+          clubs: result.registry.clubs,
+        },
+      }
+    }
+
+    if (action === 'toggle') {
+      if (typeof args?.clubId !== 'string' || !args.clubId.trim()) {
+        throw new Error('Cần truyền clubId để bật/tắt CLB.')
+      }
+      const result = mods.clubRegistryMod.toggleClubConfig(
+        clubsFilePath,
+        args.clubId,
+        typeof args?.enabled === 'boolean' ? args.enabled : undefined,
+      )
+      return {
+        ok: true,
+        exitCode: 0,
+        data: {
+          clubsFile: clubsFilePath,
+          club: result.club,
+          clubs: result.registry.clubs,
+        },
+      }
+    }
+
+    throw new Error(
+      `Hành động action không hợp lệ: "${action}". Chỉ hỗ trợ "list", "upsert", "toggle", hoặc "remove".`,
+    )
+  } catch (err) {
+    return formatErrorResponse(err)
+  }
+}
+
 export async function runDshScanClubs({ projectRoot, args, pluginConfig }) {
   try {
     const mods = await loadHarnessModules(projectRoot)
     const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
     const clubNewsDir = path.join(runsDir, '_club-news')
+    const clubsFilePath = mods.clubRegistryMod.resolveClubsFilePath(projectRoot, args?.clubsFile)
+    const clubIds = Array.isArray(args?.clubIds)
+      ? args.clubIds.map((x) => String(x).trim()).filter(Boolean)
+      : undefined
 
     const fromFlag = typeof args?.from === 'string' && args.from.trim() ? args.from.trim() : undefined
     const toFlag = typeof args?.to === 'string' && args.to.trim() ? args.to.trim() : undefined
@@ -173,33 +264,55 @@ export async function runDshScanClubs({ projectRoot, args, pluginConfig }) {
       throw new Error('Không kết hợp tham số latest với from/to/week.')
     }
 
+    const cfg = mods.configMod.loadConfig({
+      mode: 'live',
+      runsDir,
+      envFilePath: path.join(projectRoot, '.env'),
+      preferFileEnv: true,
+    })
+    const searchConfig = pluginConfig?.searchConfig ?? {
+      searchApiKey: cfg.searchApiKey,
+      searchBaseUrl: cfg.searchBaseUrl,
+      searchTimeoutMs: cfg.searchTimeoutMs,
+    }
     const fetchImpl = pluginConfig?.fetchImpl
+    const commonOpts = {
+      clubsFilePath,
+      clubIds: clubIds && clubIds.length > 0 ? clubIds : undefined,
+      projectRoot,
+      searchConfig,
+      fetchImpl,
+    }
+
     let refreshOptions
     if (hasLatest) {
       const latestNum = Number(args.latest)
       if (!Number.isInteger(latestNum) || latestNum < 1 || latestNum > 20) {
         throw new Error('Tham số latest phải là số nguyên từ 1 đến 20.')
       }
-      refreshOptions = { latest: latestNum, fetchImpl }
+      refreshOptions = { ...commonOpts, latest: latestNum }
     } else if (fromFlag || toFlag) {
       if (!fromFlag || !toFlag) {
         throw new Error('Cần truyền đủ cả from và to (YYYY-MM-DD).')
       }
-      refreshOptions = { window: mods.clubScanMod.validateScanWindow(fromFlag, toFlag), fetchImpl }
+      refreshOptions = {
+        ...commonOpts,
+        window: mods.clubScanMod.validateScanWindow(fromFlag, toFlag),
+      }
     } else if (weekFlag === 'current') {
-      refreshOptions = { window: mods.clubScanMod.getVietnamWeekWindow(), fetchImpl }
+      refreshOptions = { ...commonOpts, window: mods.clubScanMod.getVietnamWeekWindow() }
     } else if (weekFlag === 'previous') {
       refreshOptions = {
+        ...commonOpts,
         window: mods.clubScanMod.getPreviousWeekWindow(mods.clubScanMod.getVietnamWeekWindow()),
-        fetchImpl,
       }
     } else if (weekFlag) {
       throw new Error(`Giá trị week không hợp lệ: "${weekFlag}". Chỉ hỗ trợ "current" hoặc "previous".`)
     } else {
       refreshOptions = {
+        ...commonOpts,
         window: mods.clubScanMod.getVietnamWeekWindow(),
         fallbackToLatestIfEmpty: 5,
-        fetchImpl,
       }
     }
 

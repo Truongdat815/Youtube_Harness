@@ -15,8 +15,17 @@ import { MockSearchAdapter, createSearchAdapter } from "../adapters/search.ts";
 import { DeepSeekBriefChatSession, sanitizeChatBriefPatch } from "../chat-brief.ts";
 import { ClubPostsSelectionArraySchema, type ClubPost } from "../club-news/contracts.ts";
 import {
+  loadClubRegistry,
+  removeClubConfig,
+  resolveClubsFilePath,
+  toggleClubConfig,
+  upsertClubConfig,
+} from "../club-news/registry.ts";
+import {
+  getPreviousWeekWindow,
   getVietnamWeekWindow,
   loadWeeklyClubNews,
+  refreshAndListClubNews,
   validateScanWindow,
 } from "../club-news/scan.ts";
 import { assertLiveEnvReady, loadConfig, loadDotEnvFile } from "../config.ts";
@@ -57,6 +66,8 @@ export interface WebServerOptions {
   outputBaseDir?: string;
   baseDir?: string;
   envFilePath?: string;
+  clubsFilePath?: string;
+  clubScanFetchImpl?: typeof fetch;
 }
 
 const MAX_JSON_BODY_BYTES = 1 * 1024 * 1024; // 1 MB
@@ -371,6 +382,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     options.outputBaseDir ?? path.join("output", "web-runs"),
   );
   const envFilePath = options.envFilePath ?? path.resolve(baseDir, ".env");
+  const clubsFilePath = resolveClubsFilePath(baseDir, options.clubsFilePath);
   const store = new RunStore(runsDir);
   const convStore = new WebConversationStore(runsDir);
   const checkpointStore = new TaskCheckpointStore(runsDir);
@@ -1150,8 +1162,148 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       }
 
       // =================================================================
-      // Club News Weekly Archive API
+      // Club Registry & Club News Tavily Scan API
       // =================================================================
+      if (method === "GET" && pathname === "/api/clubs") {
+        const registry = loadClubRegistry(clubsFilePath);
+        sendJson(res, 200, { clubsFile: clubsFilePath, ...registry });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/clubs") {
+        const body = await readJsonBody(req);
+        const result = await convStore.withLock(() =>
+          upsertClubConfig(clubsFilePath, {
+            clubId: typeof body.clubId === "string" ? body.clubId : undefined,
+            clubName: typeof body.clubName === "string" ? body.clubName : undefined,
+            queries: Array.isArray(body.queries) ? body.queries.map(String) : undefined,
+            includeDomains: Array.isArray(body.includeDomains)
+              ? body.includeDomains.map(String)
+              : undefined,
+            excludeDomains: Array.isArray(body.excludeDomains)
+              ? body.excludeDomains.map(String)
+              : undefined,
+            homepageUrl: typeof body.homepageUrl === "string" ? body.homepageUrl : undefined,
+            enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+            maxResults:
+              typeof body.maxResults === "number" ? body.maxResults : undefined,
+            notes: typeof body.notes === "string" ? body.notes : undefined,
+          }),
+        );
+        sendJson(res, 200, {
+          saved: true,
+          created: result.created,
+          club: result.club,
+          clubs: result.registry.clubs,
+        });
+        return;
+      }
+
+      const clubItemMatch = pathname.match(/^\/api\/clubs\/([^/]+)$/);
+      if (clubItemMatch) {
+        const targetClubId = decodeURIComponent(clubItemMatch[1]);
+        if (method === "PATCH") {
+          const body = await readJsonBody(req);
+          const isToggleOnly =
+            typeof body.enabled === "boolean" &&
+            body.clubName === undefined &&
+            body.queries === undefined &&
+            body.includeDomains === undefined &&
+            body.excludeDomains === undefined &&
+            body.homepageUrl === undefined &&
+            body.maxResults === undefined &&
+            body.notes === undefined;
+
+          const result = await convStore.withLock(() =>
+            isToggleOnly
+              ? toggleClubConfig(clubsFilePath, targetClubId, Boolean(body.enabled))
+              : upsertClubConfig(clubsFilePath, {
+                  clubId: targetClubId,
+                  clubName: typeof body.clubName === "string" ? body.clubName : undefined,
+                  queries: Array.isArray(body.queries) ? body.queries.map(String) : undefined,
+                  includeDomains: Array.isArray(body.includeDomains)
+                    ? body.includeDomains.map(String)
+                    : undefined,
+                  excludeDomains: Array.isArray(body.excludeDomains)
+                    ? body.excludeDomains.map(String)
+                    : undefined,
+                  homepageUrl:
+                    typeof body.homepageUrl === "string" ? body.homepageUrl : undefined,
+                  enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+                  maxResults:
+                    typeof body.maxResults === "number" ? body.maxResults : undefined,
+                  notes: typeof body.notes === "string" ? body.notes : undefined,
+                }),
+          );
+          sendJson(res, 200, {
+            saved: true,
+            club: result.club,
+            clubs: result.registry.clubs,
+          });
+          return;
+        }
+        if (method === "DELETE") {
+          const result = await convStore.withLock(() =>
+            removeClubConfig(clubsFilePath, targetClubId),
+          );
+          sendJson(res, 200, {
+            deleted: true,
+            removed: result.removed,
+            clubs: result.registry.clubs,
+          });
+          return;
+        }
+      }
+
+      if (method === "POST" && pathname === "/api/club-news/scan") {
+        const body = await readJsonBody(req);
+        const cfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
+        const clubIds = Array.isArray(body.clubIds)
+          ? body.clubIds.map((x) => String(x).trim()).filter(Boolean)
+          : undefined;
+        const fromFlag = typeof body.from === "string" && body.from.trim() ? body.from.trim() : undefined;
+        const toFlag = typeof body.to === "string" && body.to.trim() ? body.to.trim() : undefined;
+        const weekFlag = typeof body.week === "string" && body.week.trim() ? body.week.trim() : undefined;
+        const latestNum =
+          typeof body.latest === "number"
+            ? body.latest
+            : !fromFlag && !toFlag && !weekFlag
+              ? 5
+              : undefined;
+
+        const window =
+          fromFlag || toFlag
+            ? (() => {
+                if (!fromFlag || !toFlag) {
+                  throw new HttpError(400, "Cần truyền đủ cả from và to (YYYY-MM-DD).");
+                }
+                return validateScanWindow(fromFlag, toFlag);
+              })()
+            : weekFlag === "previous"
+              ? getPreviousWeekWindow(getVietnamWeekWindow())
+              : weekFlag === "current"
+                ? getVietnamWeekWindow()
+                : undefined;
+
+        const clubNewsDir = path.join(runsDir, "_club-news");
+        const result = await refreshAndListClubNews(clubNewsDir, {
+          window,
+          latest: latestNum,
+          clubsFilePath,
+          clubIds: clubIds && clubIds.length > 0 ? clubIds : undefined,
+          projectRoot: baseDir,
+          envFilePath,
+          searchConfig: {
+            searchApiKey: cfg.searchApiKey,
+            searchBaseUrl: cfg.searchBaseUrl,
+            searchTimeoutMs: cfg.searchTimeoutMs,
+          },
+          fetchImpl: options.clubScanFetchImpl,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/club-news") {
         const fromParam = parsedUrl.searchParams.get("from");
         const toParam = parsedUrl.searchParams.get("to");

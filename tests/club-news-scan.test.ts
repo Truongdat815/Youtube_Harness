@@ -5,7 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import { executeCli } from "../src/cli/commands.ts";
 import { collectCocSaiGonProjects } from "../src/club-news/coc-sai-gon.ts";
-import type { ClubPost } from "../src/club-news/contracts.ts";
+import type { ClubConfig, ClubPost } from "../src/club-news/contracts.ts";
+import {
+  getDefaultClubRegistry,
+  loadClubRegistry,
+  normalizeDomainEntry,
+  removeClubConfig,
+  selectClubsForScan,
+  slugifyClubId,
+  toggleClubConfig,
+  upsertClubConfig,
+} from "../src/club-news/registry.ts";
 import {
   computeClubPostSelectionId,
   getIsoWeekKey,
@@ -18,6 +28,7 @@ import {
   scanClubs,
   validateScanWindow,
 } from "../src/club-news/scan.ts";
+import { collectClubNewsViaTavily } from "../src/club-news/tavily-club.ts";
 import { writeJsonAtomic } from "../src/utils/fs.ts";
 import { MockModelAdapter } from "../src/adapters/model.ts";
 import { MockSearchAdapter } from "../src/adapters/search.ts";
@@ -517,61 +528,194 @@ test("collectCocSaiGonProjects with latest sorts newest-first and bounds window"
   assert.equal(result3.posts[2].dateStatus, "unconfirmed");
 });
 
-test("refreshAndListClubNews falls back to latest posts when current week is empty and resolves selections", async () => {
-  const tmpDir = makeTempDir("club-refresh-fallback-");
-  const archiveDir = path.join(tmpDir, "runs", "_club-news");
-  const currentWindow = validateScanWindow("2026-11-30", "2026-12-06");
+test("club registry helpers manage clubs.json cleanly (slugify, normalizeDomain, upsert, toggle, remove, select)", () => {
+  assert.equal(slugifyClubId("CLB Truyền thông Cóc Sài Gòn!"), "clb-truyen-thong-coc-sai-gon");
+  assert.equal(slugifyClubId("Đoàn Hội FPTU"), "doan-hoi-fptu");
+  assert.equal(normalizeDomainEntry("https://www.Facebook.com/cocsaigonfptu"), "facebook.com");
+  assert.equal(normalizeDomainEntry("cocsaigon.club/"), "cocsaigon.club");
 
-  // All projects are dated in earlier months (no undated project) -> current week yields 0 posts
-  const mockApiPayload = {
-    projects: [
-      {
-        id: "cat-1",
-        title: "Chuyên mục bỏ qua",
-        year: "Chuyên mục",
-        milestones: [],
-      },
-      {
-        id: "csg-oct-2026",
-        title: "CON ĐƯỜNG KHÁT VỌNG 2026",
-        subtitle: "Đêm Gala âm nhạc Cóc Sài Gòn",
-        description: "CLB Truyền thông Cóc Sài Gòn tổ chức Con Đường Khát Vọng 2026 ngày 08/10/2026.",
-        ongoing: false,
-        milestones: [{ date: "2026-10-08", label: "Ngày diễn ra" }],
-        links: [{ url: "https://facebook.com/cocsaigonfptu", label: "Fanpage" }],
-      },
-      {
-        id: "csg-sep-2026",
-        title: "Tuyển CTV Cóc Sài Gòn 2026",
-        subtitle: "Đợt tuyển thành viên mùa thu",
-        description: "CLB Truyền thông Cóc Sài Gòn mở đơn tuyển cộng tác viên từ 17/09/2026 đến 24/09/2026.",
-        ongoing: true,
-        milestones: [
-          { date: "2026-09-17", label: "Bắt đầu" },
-          { date: "2026-09-24", label: "Kết thúc" },
-        ],
-      },
-      {
-        id: "csg-jan-2026",
-        title: "Cóc Summit 2026",
-        subtitle: "Sự kiện đầu năm",
-        description: "CLB Truyền thông Cóc Sài Gòn tổ chức Cóc Summit 2026 vào ngày 17/01/2026.",
-        ongoing: false,
-        milestones: [{ date: "2026-01-17", label: "Ngày diễn ra" }],
-      },
-    ],
+  const tmpDir = makeTempDir("club-registry-");
+  const clubsFile = path.join(tmpDir, "clubs.json");
+
+  // Missing file falls back to default registry with Cóc Sài Gòn
+  const initial = loadClubRegistry(clubsFile);
+  assert.equal(initial.clubs.length, getDefaultClubRegistry().clubs.length);
+  assert.equal(initial.clubs[0].clubId, "coc-sai-gon");
+
+  // Create F-Code
+  const created = upsertClubConfig(clubsFile, {
+    clubName: "CLB Lập trình F-Code",
+    queries: ["F-Code FPTU tuyển CTV 2026"],
+    includeDomains: ["https://www.facebook.com/fcodefpt", "fpt.edu.vn"],
+    homepageUrl: "https://facebook.com/fcodefpt",
+    maxResults: 4,
+  });
+  assert.equal(created.created, true);
+  assert.equal(created.club.clubId, "clb-lap-trinh-f-code");
+  assert.deepEqual(created.club.includeDomains, ["facebook.com", "fpt.edu.vn"]);
+
+  // Update preserving existing queries & includeDomains
+  const updated = upsertClubConfig(clubsFile, {
+    clubId: "clb-lap-trinh-f-code",
+    clubName: "F-Code FPTU",
+  });
+  assert.equal(updated.created, false);
+  assert.deepEqual(updated.club.queries, ["F-Code FPTU tuyển CTV 2026"]);
+  assert.equal(updated.club.maxResults, 4);
+
+  // Toggle disabled and check selectClubsForScan skips disabled clubs unless requested
+  const toggled = toggleClubConfig(clubsFile, "clb-lap-trinh-f-code", false);
+  assert.equal(toggled.club.enabled, false);
+  const enabledOnly = selectClubsForScan(loadClubRegistry(clubsFile));
+  assert.equal(enabledOnly.length, 1);
+  assert.equal(enabledOnly[0].clubId, "coc-sai-gon");
+
+  // Remove
+  const removed = removeClubConfig(clubsFile, "clb-lap-trinh-f-code");
+  assert.equal(removed.removed.clubId, "clb-lap-trinh-f-code");
+  assert.throws(() => removeClubConfig(clubsFile, "missing-club"), /Không tìm thấy CLB/);
+});
+
+test("collectClubNewsViaTavily sends domains/bearer headers, maps tavily_discovery, deduplicates URLs, and redacts API key", async () => {
+  const club: ClubConfig = {
+    clubId: "f-code",
+    clubName: "F-Code",
+    enabled: true,
+    queries: ["F-Code sự kiện 2026", "F-Code tuyển CTV 2026"],
+    includeDomains: ["facebook.com"],
+    excludeDomains: ["spam.example"],
+    maxResults: 5,
   };
+  const window = validateScanWindow("2026-11-30", "2026-12-06");
+  const seenPayloads: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
 
-  const fakeFetch = (async () =>
-    new Response(JSON.stringify(mockApiPayload), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    })) as typeof fetch;
+  const res = await collectClubNewsViaTavily(club, window, {
+    searchApiKey: "tvly-secret-token-xyz",
+    searchBaseUrl: "https://api.tavily.com/search",
+    now: new Date("2026-12-02T03:00:00Z"),
+    fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seenPayloads.push({
+        url: String(url),
+        auth: headers.get("Authorization"),
+        body: JSON.parse(String(init?.body ?? "{}")),
+      });
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              title: "F-Code Recruiting 2026",
+              url: "https://www.facebook.com/fcodefpt/posts/101?fbclid=abc123",
+              content: "CLB Lập trình F-Code mở đơn tuyển cộng tác viên mùa đông 2026 đến ngày 05/12/2026.",
+              published_date: "2026-12-01",
+            },
+            {
+              title: "F-Code Short Snippet",
+              url: "https://facebook.com/fcodefpt/posts/short",
+              content: "Ngắn",
+            },
+            {
+              title: "Out of window old post",
+              url: "https://facebook.com/fcodefpt/posts/old",
+              content: "Bài viết năm ngoái từ tháng 01/2026 vẫn đủ dài nhưng ngoài tuần.",
+              published_date: "2026-01-10",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch,
+  });
 
+  assert.equal(seenPayloads.length, 2);
+  assert.equal(seenPayloads[0].auth, "Bearer tvly-secret-token-xyz");
+  assert.deepEqual(seenPayloads[0].body.include_domains, ["facebook.com"]);
+  assert.deepEqual(seenPayloads[0].body.exclude_domains, ["spam.example"]);
+
+  assert.equal(res.status, "complete");
+  assert.equal(res.sourceKind, "tavily_discovery");
+  // Query 1 and Query 2 returned the same normalized permalink (without fbclid) -> deduplicated to 1 + 1 undated = 2
+  assert.equal(res.posts.length, 2);
+  assert.equal(res.posts[0].url, "https://facebook.com/fcodefpt/posts/101");
+  assert.equal(res.posts[0].sourceKind, "tavily_discovery");
+  assert.equal(res.posts[0].originConfirmed, false);
+  assert.equal(res.posts[0].dateStatus, "published");
+  assert.equal(res.posts[1].dateStatus, "unconfirmed");
+  assert.equal(res.posts[1].needsReview, true);
+
+  // Error redaction check
+  const errRes = await collectClubNewsViaTavily(club, window, {
+    searchApiKey: "tvly-secret-token-xyz",
+    fetchImpl: (async () =>
+      new Response("Unauthorized token tvly-secret-token-xyz", { status: 401 })) as typeof fetch,
+  });
+  assert.equal(errRes.status, "failed");
+  assert.equal(errRes.errors[0].message.includes("tvly-secret-token-xyz"), false);
+});
+
+test("refreshAndListClubNews scans multiple clubs via Tavily, falls back to latest when empty, filters clubIds, and resolves selections", async () => {
+  const tmpDir = makeTempDir("club-refresh-multi-");
+  const archiveDir = path.join(tmpDir, "runs", "_club-news");
+  const clubsFile = path.join(tmpDir, "clubs.json");
+  upsertClubConfig(clubsFile, {
+    clubId: "coc-sai-gon",
+    clubName: "Cóc Sài Gòn",
+    queries: ["Cóc Sài Gòn 2026"],
+    includeDomains: ["cocsaigon.club", "facebook.com"],
+  });
+  upsertClubConfig(clubsFile, {
+    clubId: "f-code",
+    clubName: "F-Code",
+    queries: ["F-Code 2026"],
+    includeDomains: ["facebook.com"],
+  });
+
+  const currentWindow = validateScanWindow("2026-11-30", "2026-12-06");
+  const fakeTavilyFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { query?: string };
+    if (body.query?.includes("F-Code")) {
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              title: "F-Code Hackathon 2026",
+              url: "https://facebook.com/fcodefpt/posts/hack-2026",
+              content: "CLB Lập trình F-Code tổ chức cuộc thi lập trình Hackathon ngày 20/11/2026.",
+              published_date: "2026-11-18",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        results: [
+          {
+            title: "CON ĐƯỜNG KHÁT VỌNG 2026",
+            url: "https://cocsaigon.club/project/con_duong_khat_vong_2026",
+            content: "CLB Truyền thông Cóc Sài Gòn tổ chức Con Đường Khát Vọng 2026 ngày 08/10/2026.",
+            published_date: "2026-10-08",
+          },
+          {
+            title: "Tuyển CTV Cóc Sài Gòn 2026",
+            url: "https://cocsaigon.club/project/tuyen-ctv-2026",
+            content: "CLB Truyền thông Cóc Sài Gòn mở đơn tuyển CTV từ 17/09/2026 đến 24/09/2026.",
+            published_date: "2026-09-17",
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  // All results are dated before 2026-11-30 -> current week yields 0 posts -> triggers fallbackToLatestIfEmpty
   const listing = await refreshAndListClubNews(archiveDir, {
     window: currentWindow,
     fallbackToLatestIfEmpty: 2,
-    fetchImpl: fakeFetch,
+    clubsFilePath: clubsFile,
+    searchConfig: { searchApiKey: "tvly-test-key" },
+    fetchImpl: fakeTavilyFetch,
     now: new Date("2026-12-02T03:00:00Z"),
   });
 
@@ -580,21 +724,85 @@ test("refreshAndListClubNews falls back to latest posts when current week is emp
   assert.deepEqual(listing.requestedWindow, currentWindow);
   assert.equal(listing.archiveStatus, "ready");
   assert.ok(fs.existsSync(listing.savedPath));
-  assert.equal(listing.posts.length, 2);
-  assert.equal(listing.posts[0].title, "CON ĐƯỜNG KHÁT VỌNG 2026");
-  assert.equal(listing.posts[1].title, "Tuyển CTV Cóc Sài Gòn 2026");
+  assert.equal(listing.clubs.length, 2);
+  assert.equal(listing.posts.length, 3);
+  assert.equal(listing.posts[0].clubId, "f-code");
+  assert.equal(listing.posts[0].title, "F-Code Hackathon 2026");
+  assert.equal(listing.posts[1].clubId, "coc-sai-gon");
   assert.deepEqual(listing.window, {
     from: "2026-09-17",
-    to: "2026-10-08",
+    to: "2026-11-18",
     timezone: "Asia/Ho_Chi_Minh",
   });
 
+  // Filtering by clubIds scans and returns only F-Code
+  const fcodeOnly = await refreshAndListClubNews(archiveDir, {
+    latest: 2,
+    clubIds: ["f-code"],
+    clubsFilePath: clubsFile,
+    searchConfig: { searchApiKey: "tvly-test-key" },
+    fetchImpl: fakeTavilyFetch,
+    now: new Date("2026-12-02T03:00:00Z"),
+  });
+  assert.equal(fcodeOnly.clubs.length, 1);
+  assert.equal(fcodeOnly.clubs[0].clubId, "f-code");
+  assert.equal(fcodeOnly.posts.length, 1);
+
   const resolved = resolveClubNewsSelection(archiveDir, {
     window: listing.window,
-    postIds: [listing.posts[0].postId],
+    postIds: [listing.posts[0].postId, listing.posts[1].postId],
   });
-  assert.equal(resolved.length, 1);
-  assert.equal(resolved[0].providerPostId, "csg-oct-2026");
+  assert.equal(resolved.length, 2);
+  assert.equal(resolved[0].sourceKind, "tavily_discovery");
+});
+
+test("CLI clubs subcommand adds, lists, toggles, and removes clubs cleanly", async () => {
+  const tmpDir = makeTempDir("club-cli-reg-");
+  const clubsFile = path.join(tmpDir, "clubs.json");
+
+  const outAdd: string[] = [];
+  const codeAdd = await executeCli(
+    [
+      "clubs",
+      "add",
+      "--name",
+      "CLB F-Code",
+      "--id",
+      "f-code",
+      "--queries",
+      "F-Code FPTU,F-Code tuyển CTV",
+      "--domains",
+      "facebook.com",
+      "--clubs-file",
+      clubsFile,
+    ],
+    { stdout: (t) => outAdd.push(t), stderr: () => {} },
+  );
+  assert.equal(codeAdd, 0);
+  assert.ok(outAdd.join("\n").includes("f-code"));
+
+  const outList: string[] = [];
+  const codeList = await executeCli(
+    ["clubs", "list", "--clubs-file", clubsFile, "--json"],
+    { stdout: (t) => outList.push(t), stderr: () => {} },
+  );
+  assert.equal(codeList, 0);
+  const parsed = JSON.parse(outList.join("\n"));
+  assert.equal(parsed.clubs.length, 2);
+
+  const codeDis = await executeCli(
+    ["clubs", "disable", "f-code", "--clubs-file", clubsFile],
+    { stdout: () => {}, stderr: () => {} },
+  );
+  assert.equal(codeDis, 0);
+  assert.equal(loadClubRegistry(clubsFile).clubs.find((c) => c.clubId === "f-code")?.enabled, false);
+
+  const codeRem = await executeCli(
+    ["clubs", "remove", "f-code", "--clubs-file", clubsFile],
+    { stdout: () => {}, stderr: () => {} },
+  );
+  assert.equal(codeRem, 0);
+  assert.equal(loadClubRegistry(clubsFile).clubs.length, 1);
 });
 
 test("CLI scan-clubs validates --latest bounds and mutually exclusive flags", async () => {

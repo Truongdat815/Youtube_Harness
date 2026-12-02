@@ -572,3 +572,98 @@ test("Local Web Studio supports club-news selection via /api/runs, /api/conversa
     server.close();
   }
 });
+
+test("Local Web Studio manages club registry (/api/clubs) and scans via Tavily (/api/club-news/scan)", async () => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-clubs-reg-runs-"));
+  const outputBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-clubs-reg-out-"));
+  const tempEnvPath = path.join(runsDir, ".env.tavily");
+  const clubsFilePath = path.join(runsDir, "clubs.json");
+  fs.writeFileSync(tempEnvPath, "MODEL_API_KEY=dummy-key\nSEARCH_API_KEY=tvly-web-test\n", "utf8");
+
+  const { server, url } = await startHarnessWebServer({
+    port: 0,
+    runsDir,
+    outputBaseDir,
+    envFilePath: tempEnvPath,
+    clubsFilePath,
+    baseDir: process.cwd(),
+    clubScanFetchImpl: (async (_u: string | URL | Request, init?: RequestInit) => {
+      const reqBody = JSON.parse(String(init?.body ?? "{}")) as { query?: string };
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              title: reqBody.query?.includes("F-Code") ? "F-Code AI Workshop 2026" : "Cóc Sài Gòn Event 2026",
+              url: reqBody.query?.includes("F-Code")
+                ? "https://facebook.com/fcodefpt/posts/ai-2026"
+                : "https://cocsaigon.club/project/demo-2026",
+              content: "Thông báo sự kiện CLB năm 2026 với thông tin thời gian và link đăng ký đầy đủ.",
+              published_date: "2026-12-01",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch,
+  });
+
+  try {
+    const html = await (await fetch(`${url}/`)).text();
+    assert.ok(html.includes("Quản lý CLB"));
+    assert.ok(html.includes("Quét ngay bằng Tavily"));
+
+    const getRes = await fetch(`${url}/api/clubs`);
+    assert.equal(getRes.status, 200);
+    const getBody = (await getRes.json()) as { clubs: Array<{ clubId: string }> };
+    assert.equal(getBody.clubs.length, 1);
+
+    const postRes = await fetch(`${url}/api/clubs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        clubId: "f-code",
+        clubName: "F-Code",
+        queries: ["F-Code AI Workshop 2026"],
+        includeDomains: ["facebook.com"],
+      }),
+    });
+    assert.equal(postRes.status, 200);
+    const postBody = (await postRes.json()) as { created: boolean; clubs: Array<{ clubId: string }> };
+    assert.equal(postBody.created, true);
+    assert.equal(postBody.clubs.length, 2);
+
+    const patchRes = await fetch(`${url}/api/clubs/coc-sai-gon`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patchBody = (await patchRes.json()) as { club: { enabled: boolean } };
+    assert.equal(patchBody.club.enabled, false);
+
+    // Only F-Code is enabled -> scan hits F-Code only
+    const scanRes = await fetch(`${url}/api/club-news/scan`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ latest: 3 }),
+    });
+    assert.equal(scanRes.status, 200);
+    const scanBody = (await scanRes.json()) as {
+      refreshed: boolean;
+      clubs: Array<{ clubId: string }>;
+      posts: Array<{ clubId: string; title: string }>;
+    };
+    assert.equal(scanBody.refreshed, true);
+    assert.equal(scanBody.clubs.length, 1);
+    assert.equal(scanBody.clubs[0].clubId, "f-code");
+    assert.equal(scanBody.posts[0].title, "F-Code AI Workshop 2026");
+
+    const delRes = await fetch(`${url}/api/clubs/f-code`, { method: "DELETE" });
+    assert.equal(delRes.status, 200);
+    const delBody = (await delRes.json()) as { deleted: boolean; clubs: Array<{ clubId: string }> };
+    assert.equal(delBody.deleted, true);
+    assert.equal(delBody.clubs.length, 1);
+  } finally {
+    server.close();
+  }
+});

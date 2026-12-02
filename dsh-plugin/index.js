@@ -2,7 +2,7 @@
  * YouTube Script Harness — DSH-native Cordis Host Plugin (`@local/dsh-youtube-script-harness`).
  *
  * Exposes the full YouTube Script Harness workflow inside DeepSeek Harness Desktop (`dsh`):
- * - 11 native tools (`ysh_scan_clubs`, `ysh_club_news`, `ysh_start`, `ysh_answer`,
+ * - 12 native tools (`ysh_clubs`, `ysh_scan_clubs`, `ysh_club_news`, `ysh_start`, `ysh_answer`,
  *   `ysh_approve_outline`, `ysh_revise`, `ysh_recheck`, `ysh_approve_final`,
  *   `ysh_export`, `ysh_show`, `ysh_list`)
  * - Bundled `youtube-script-harness` skill registered on `ctx.skills`
@@ -20,6 +20,7 @@ import {
   runDshApproveFinal,
   runDshApproveOutline,
   runDshClubNews,
+  runDshClubs,
   runDshExport,
   runDshRecheck,
   runDshRevise,
@@ -84,9 +85,57 @@ function createTools(ctx, pluginConfig) {
 
   return [
     {
+      name: 'ysh_clubs',
+      description:
+        'Quản lý danh sách CLB trong clubs.json (xem, thêm, sửa từ khóa/domain Tavily, bật/tắt hoặc xóa CLB) trực tiếp từ chat.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['list', 'upsert', 'toggle', 'remove'],
+            description: 'Hành động: list (xem danh sách), upsert (thêm/sửa), toggle (bật/tắt), remove (xóa).',
+          },
+          clubId: { type: 'string', description: 'Mã slug CLB (ví dụ: f-code, coc-sai-gon).' },
+          clubName: { type: 'string', description: 'Tên hiển thị của CLB (bắt buộc khi tạo mới).' },
+          queries: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Danh sách 1–5 từ khóa tìm kiếm Tavily cho CLB.',
+          },
+          includeDomains: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Giới hạn domain tìm kiếm (ví dụ ["facebook.com", "fpt.edu.vn"]). Bỏ trống để tìm toàn web.',
+          },
+          excludeDomains: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Danh sách domain loại trừ.',
+          },
+          homepageUrl: { type: 'string', description: 'Link trang chủ/fanpage CLB (tùy chọn).' },
+          enabled: { type: 'boolean', description: 'Bật/tắt khi tạo, cập nhật hoặc toggle.' },
+          maxResults: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 10,
+            description: 'Số bài tối đa lấy cho mỗi CLB khi quét (1–10).',
+          },
+          notes: { type: 'string', description: 'Ghi chú tùy chọn cho CLB.' },
+          clubsFile: { type: 'string', description: 'Đường dẫn file clubs.json tùy chỉnh (nếu không dùng mặc định).' },
+        },
+      },
+      output: STANDARD_OUTPUT,
+      isConcurrencySafe: () => false,
+      async execute(args, exec) {
+        return runDshClubs({ projectRoot: rootFor(exec), args })
+      },
+    },
+    {
       name: 'ysh_scan_clubs',
       description:
-        'Quét trực tiếp bài đăng mới nhất từ website CLB (Cóc Sài Gòn — https://cocsaigon.club/api/data), tự động lưu vào kho runs/_club-news và trả về danh sách mã bài (postId), link gốc, ngày sự kiện cùng window sẵn sàng cho ysh_start. Nếu không truyền tham số và tuần hiện tại chưa có bài, tự động lấy 5 bài mới nhất.',
+        'Quét web tự động qua Tavily (cần SEARCH_API_KEY trong .env) cho tất cả CLB đang bật hoặc các clubIds trong clubs.json, tự động lưu vào runs/_club-news và trả về mã bài (postId), link gốc cùng window sẵn sàng cho ysh_start.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -96,7 +145,12 @@ function createTools(ctx, pluginConfig) {
             minimum: 1,
             maximum: 20,
             description:
-              'Lấy trực tiếp N bài mới nhất từ website CLB (khuyên dùng khi người dùng hỏi "bài mới nhất" hoặc tuần hiện tại chưa có bài).',
+              'Lấy trực tiếp N bài mới nhất cho mỗi CLB qua Tavily (khuyên dùng khi người dùng hỏi "bài mới nhất" hoặc tuần hiện tại chưa có bài).',
+          },
+          clubIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Chỉ quét các mã CLB cụ thể (bỏ trống để quét tất cả CLB đang bật trong clubs.json).',
           },
           week: {
             type: 'string',
@@ -105,6 +159,7 @@ function createTools(ctx, pluginConfig) {
           },
           from: { type: 'string', description: 'Ngày bắt đầu YYYY-MM-DD (dùng cùng to).' },
           to: { type: 'string', description: 'Ngày kết thúc YYYY-MM-DD (dùng cùng from).' },
+          clubsFile: { type: 'string' },
           runsDir: { type: 'string' },
         },
       },
@@ -117,7 +172,7 @@ function createTools(ctx, pluginConfig) {
     {
       name: 'ysh_club_news',
       description:
-        'Đọc kho tin CLB theo tuần (thứ Hai–Chủ nhật Asia/Ho_Chi_Minh) từ runs/_club-news để người dùng xem mã bài (postId), tên CLB, link, ngày đăng/sự kiện và trạng thái nguồn trước khi chọn cho ysh_start. Hỗ trợ refresh: true hoặc latest để quét trực tiếp khi cần.',
+        'Đọc kho tin CLB theo tuần (thứ Hai–Chủ nhật Asia/Ho_Chi_Minh) từ runs/_club-news để người dùng xem mã bài (postId), tên CLB, link, ngày đăng và trạng thái nguồn trước khi chọn cho ysh_start. Hỗ trợ refresh: true hoặc latest để quét Tavily trực tiếp khi cần.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -131,14 +186,20 @@ function createTools(ctx, pluginConfig) {
           to: { type: 'string', description: 'Ngày kết thúc YYYY-MM-DD (dùng cùng from).' },
           refresh: {
             type: 'boolean',
-            description: 'Đặt true để tự động quét trực tiếp từ website CLB rồi lưu vào kho trước khi liệt kê.',
+            description: 'Đặt true để tự động quét trực tiếp qua Tavily rồi lưu vào kho trước khi liệt kê.',
           },
           latest: {
             type: 'integer',
             minimum: 1,
             maximum: 20,
-            description: 'Khi kết hợp quét trực tiếp, lấy N bài mới nhất từ website CLB.',
+            description: 'Khi kết hợp quét trực tiếp, lấy N bài mới nhất cho mỗi CLB qua Tavily.',
           },
+          clubIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Khi quét trực tiếp, lọc theo danh sách clubId.',
+          },
+          clubsFile: { type: 'string' },
           runsDir: { type: 'string' },
         },
       },
@@ -445,7 +506,7 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  // 2. Register all 11 YouTube Script Harness tools
+  // 2. Register all 12 YouTube Script Harness tools
   for (const tool of createTools(ctx, pluginConfig)) {
     try {
       ctx.tools.register(tool)
@@ -484,8 +545,8 @@ export function apply(ctx, config = {}) {
     const text = [
       'YouTube Script Harness (DSH Bundle active):',
       `- Project root: ${projectRoot}`,
-      '- Available tools: ysh_scan_clubs, ysh_club_news, ysh_start, ysh_answer, ysh_approve_outline, ysh_revise, ysh_recheck, ysh_approve_final, ysh_export, ysh_show, ysh_list.',
-      '- Live club scanning works directly from chat via ysh_scan_clubs (or ysh_club_news with refresh: true / latest) without requiring terminal commands.',
+      '- Available tools: ysh_clubs, ysh_scan_clubs, ysh_club_news, ysh_start, ysh_answer, ysh_approve_outline, ysh_revise, ysh_recheck, ysh_approve_final, ysh_export, ysh_show, ysh_list.',
+      '- Club registry & Tavily web scanning: manage clubs in clubs.json via ysh_clubs and scan enabled/selected clubs live from chat via ysh_scan_clubs (requires SEARCH_API_KEY in .env) without terminal commands.',
       '- Live mode in DSH uses the active session model via ctx.llm (MODEL_API_KEY in .env is not required inside DSH).',
       '- Mandatory gates: always pause for creator approval at AWAITING_OUTLINE_APPROVAL and AWAITING_FINAL_APPROVAL; never forge decisions or edit runs/*.json or runs/_club-news/** directly.',
     ].join('\n')
