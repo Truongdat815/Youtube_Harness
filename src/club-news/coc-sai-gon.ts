@@ -136,8 +136,16 @@ export async function collectCocSaiGonProjects(
     apiUrl?: string;
     timeoutMs?: number;
     now?: Date;
+    latest?: number;
   } = {},
 ): Promise<ClubScanResult> {
+  const latestLimit = options.latest;
+  if (
+    latestLimit !== undefined &&
+    (!Number.isInteger(latestLimit) || latestLimit < 1 || latestLimit > 20)
+  ) {
+    throw new Error("Số bài mới nhất (latest) phải là số nguyên từ 1 đến 20.");
+  }
   const fetchImpl = options.fetchImpl ?? fetch;
   const apiUrl = options.apiUrl ?? COC_SAI_GON_API_URL;
   const timeoutMs = options.timeoutMs ?? 15_000;
@@ -228,7 +236,7 @@ export async function collectCocSaiGonProjects(
 
     const detailUrl = `${COC_SAI_GON_PROJECT_BASE_URL}/${encodeURIComponent(id)}`;
     const milestoneInfo = extractMilestoneDates(raw.milestones);
-    if (!matchesScanWindow(milestoneInfo, window)) {
+    if (latestLimit === undefined && !matchesScanWindow(milestoneInfo, window)) {
       continue;
     }
 
@@ -268,17 +276,50 @@ export async function collectCocSaiGonProjects(
     });
   }
 
+  let finalPosts = posts;
+  let effectiveWindow = window;
+
+  if (latestLimit !== undefined) {
+    finalPosts = [...posts]
+      .sort((a, b) => {
+        if (a.eventDate && !b.eventDate) return -1;
+        if (!a.eventDate && b.eventDate) return 1;
+        if (a.eventDate && b.eventDate) {
+          const dateCmp = b.eventDate.localeCompare(a.eventDate);
+          if (dateCmp !== 0) return dateCmp;
+          const deadlineCmp = (b.registrationDeadline ?? "").localeCompare(
+            a.registrationDeadline ?? "",
+          );
+          if (deadlineCmp !== 0) return deadlineCmp;
+        }
+        return (a.providerPostId ?? a.url).localeCompare(b.providerPostId ?? b.url);
+      })
+      .slice(0, latestLimit);
+
+    const datedValues = finalPosts
+      .map((p) => p.eventDate)
+      .filter((d): d is string => typeof d === "string" && ISO_DATE_ONLY_REGEX.test(d))
+      .sort((a, b) => a.localeCompare(b));
+    if (datedValues.length > 0) {
+      effectiveWindow = {
+        from: datedValues[0],
+        to: datedValues[datedValues.length - 1],
+        timezone: "Asia/Ho_Chi_Minh",
+      };
+    }
+  }
+
   const status =
-    errors.length === 0 ? "complete" : posts.length > 0 ? "partial" : "failed";
+    errors.length === 0 ? "complete" : finalPosts.length > 0 ? "partial" : "failed";
 
   return {
     clubId: "coc-sai-gon",
     clubName: "Cóc Sài Gòn",
     sourceKind: "club_website",
-    window,
+    window: effectiveWindow,
     scannedAt,
     status,
-    posts,
+    posts: finalPosts,
     errors,
   };
 }

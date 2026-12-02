@@ -158,7 +158,62 @@ async function createInProcessWorkflow({
   return { cfg, store, runsDir, workflow }
 }
 
-export async function runDshClubNews({ projectRoot, args }) {
+export async function runDshScanClubs({ projectRoot, args, pluginConfig }) {
+  try {
+    const mods = await loadHarnessModules(projectRoot)
+    const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
+    const clubNewsDir = path.join(runsDir, '_club-news')
+
+    const fromFlag = typeof args?.from === 'string' && args.from.trim() ? args.from.trim() : undefined
+    const toFlag = typeof args?.to === 'string' && args.to.trim() ? args.to.trim() : undefined
+    const weekFlag = typeof args?.week === 'string' && args.week.trim() ? args.week.trim() : undefined
+    const hasLatest = args?.latest !== undefined
+
+    if (hasLatest && (fromFlag || toFlag || weekFlag)) {
+      throw new Error('Không kết hợp tham số latest với from/to/week.')
+    }
+
+    const fetchImpl = pluginConfig?.fetchImpl
+    let refreshOptions
+    if (hasLatest) {
+      const latestNum = Number(args.latest)
+      if (!Number.isInteger(latestNum) || latestNum < 1 || latestNum > 20) {
+        throw new Error('Tham số latest phải là số nguyên từ 1 đến 20.')
+      }
+      refreshOptions = { latest: latestNum, fetchImpl }
+    } else if (fromFlag || toFlag) {
+      if (!fromFlag || !toFlag) {
+        throw new Error('Cần truyền đủ cả from và to (YYYY-MM-DD).')
+      }
+      refreshOptions = { window: mods.clubScanMod.validateScanWindow(fromFlag, toFlag), fetchImpl }
+    } else if (weekFlag === 'current') {
+      refreshOptions = { window: mods.clubScanMod.getVietnamWeekWindow(), fetchImpl }
+    } else if (weekFlag === 'previous') {
+      refreshOptions = {
+        window: mods.clubScanMod.getPreviousWeekWindow(mods.clubScanMod.getVietnamWeekWindow()),
+        fetchImpl,
+      }
+    } else if (weekFlag) {
+      throw new Error(`Giá trị week không hợp lệ: "${weekFlag}". Chỉ hỗ trợ "current" hoặc "previous".`)
+    } else {
+      refreshOptions = {
+        window: mods.clubScanMod.getVietnamWeekWindow(),
+        fallbackToLatestIfEmpty: 5,
+        fetchImpl,
+      }
+    }
+
+    const listing = await mods.clubScanMod.refreshAndListClubNews(clubNewsDir, refreshOptions)
+    return { ok: true, exitCode: 0, data: listing }
+  } catch (err) {
+    return formatErrorResponse(err)
+  }
+}
+
+export async function runDshClubNews({ projectRoot, args, pluginConfig }) {
+  if (args?.refresh === true || args?.latest !== undefined) {
+    return runDshScanClubs({ projectRoot, args, pluginConfig })
+  }
   try {
     const mods = await loadHarnessModules(projectRoot)
     const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)

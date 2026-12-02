@@ -2,11 +2,12 @@
  * YouTube Script Harness — DSH-native Cordis Host Plugin (`@local/dsh-youtube-script-harness`).
  *
  * Exposes the full YouTube Script Harness workflow inside DeepSeek Harness Desktop (`dsh`):
- * - 9 native tools (`ysh_start`, `ysh_answer`, `ysh_approve_outline`, `ysh_revise`,
- *   `ysh_recheck`, `ysh_approve_final`, `ysh_export`, `ysh_show`, `ysh_list`)
+ * - 11 native tools (`ysh_scan_clubs`, `ysh_club_news`, `ysh_start`, `ysh_answer`,
+ *   `ysh_approve_outline`, `ysh_revise`, `ysh_recheck`, `ysh_approve_final`,
+ *   `ysh_export`, `ysh_show`, `ysh_list`)
  * - Bundled `youtube-script-harness` skill registered on `ctx.skills`
  * - Per-agent prompt context on `agent/created` (survives `/compact`)
- * - Pre-execute guardrails on `tools/pre-execute` protecting `.env` and `runs/*.json`
+ * - Pre-execute guardrails on `tools/pre-execute` protecting `.env`, `runs/*.json`, and `runs/_club-news/**`
  */
 
 import fs from 'node:fs'
@@ -22,6 +23,7 @@ import {
   runDshExport,
   runDshRecheck,
   runDshRevise,
+  runDshScanClubs,
   runDshStart,
 } from './lib/workflow-bridge.js'
 
@@ -82,9 +84,40 @@ function createTools(ctx, pluginConfig) {
 
   return [
     {
+      name: 'ysh_scan_clubs',
+      description:
+        'Quét trực tiếp bài đăng mới nhất từ website CLB (Cóc Sài Gòn — https://cocsaigon.club/api/data), tự động lưu vào kho runs/_club-news và trả về danh sách mã bài (postId), link gốc, ngày sự kiện cùng window sẵn sàng cho ysh_start. Nếu không truyền tham số và tuần hiện tại chưa có bài, tự động lấy 5 bài mới nhất.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          latest: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 20,
+            description:
+              'Lấy trực tiếp N bài mới nhất từ website CLB (khuyên dùng khi người dùng hỏi "bài mới nhất" hoặc tuần hiện tại chưa có bài).',
+          },
+          week: {
+            type: 'string',
+            enum: ['current', 'previous'],
+            description: 'Quét theo tuần hiện tại hoặc tuần trước (Asia/Ho_Chi_Minh).',
+          },
+          from: { type: 'string', description: 'Ngày bắt đầu YYYY-MM-DD (dùng cùng to).' },
+          to: { type: 'string', description: 'Ngày kết thúc YYYY-MM-DD (dùng cùng from).' },
+          runsDir: { type: 'string' },
+        },
+      },
+      output: STANDARD_OUTPUT,
+      isConcurrencySafe: () => false,
+      async execute(args, exec) {
+        return runDshScanClubs({ projectRoot: rootFor(exec), args, pluginConfig })
+      },
+    },
+    {
       name: 'ysh_club_news',
       description:
-        'Đọc kho tin CLB theo tuần (thứ Hai–Chủ nhật Asia/Ho_Chi_Minh) từ runs/_club-news để người dùng xem mã bài (postId), tên CLB, link, ngày đăng/sự kiện và trạng thái nguồn trước khi chọn cho ysh_start.',
+        'Đọc kho tin CLB theo tuần (thứ Hai–Chủ nhật Asia/Ho_Chi_Minh) từ runs/_club-news để người dùng xem mã bài (postId), tên CLB, link, ngày đăng/sự kiện và trạng thái nguồn trước khi chọn cho ysh_start. Hỗ trợ refresh: true hoặc latest để quét trực tiếp khi cần.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -96,13 +129,23 @@ function createTools(ctx, pluginConfig) {
           },
           from: { type: 'string', description: 'Ngày bắt đầu YYYY-MM-DD (dùng cùng to).' },
           to: { type: 'string', description: 'Ngày kết thúc YYYY-MM-DD (dùng cùng from).' },
+          refresh: {
+            type: 'boolean',
+            description: 'Đặt true để tự động quét trực tiếp từ website CLB rồi lưu vào kho trước khi liệt kê.',
+          },
+          latest: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 20,
+            description: 'Khi kết hợp quét trực tiếp, lấy N bài mới nhất từ website CLB.',
+          },
           runsDir: { type: 'string' },
         },
       },
       output: STANDARD_OUTPUT,
-      isConcurrencySafe: () => true,
+      isConcurrencySafe: () => false,
       async execute(args, exec) {
-        return runDshClubNews({ projectRoot: rootFor(exec), args })
+        return runDshClubNews({ projectRoot: rootFor(exec), args, pluginConfig })
       },
     },
     {
@@ -402,7 +445,7 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  // 2. Register all 9 YouTube Script Harness tools
+  // 2. Register all 11 YouTube Script Harness tools
   for (const tool of createTools(ctx, pluginConfig)) {
     try {
       ctx.tools.register(tool)
@@ -441,7 +484,8 @@ export function apply(ctx, config = {}) {
     const text = [
       'YouTube Script Harness (DSH Bundle active):',
       `- Project root: ${projectRoot}`,
-      '- Available tools: ysh_club_news, ysh_start, ysh_answer, ysh_approve_outline, ysh_revise, ysh_recheck, ysh_approve_final, ysh_export, ysh_show, ysh_list.',
+      '- Available tools: ysh_scan_clubs, ysh_club_news, ysh_start, ysh_answer, ysh_approve_outline, ysh_revise, ysh_recheck, ysh_approve_final, ysh_export, ysh_show, ysh_list.',
+      '- Live club scanning works directly from chat via ysh_scan_clubs (or ysh_club_news with refresh: true / latest) without requiring terminal commands.',
       '- Live mode in DSH uses the active session model via ctx.llm (MODEL_API_KEY in .env is not required inside DSH).',
       '- Mandatory gates: always pause for creator approval at AWAITING_OUTLINE_APPROVAL and AWAITING_FINAL_APPROVAL; never forge decisions or edit runs/*.json or runs/_club-news/** directly.',
     ].join('\n')

@@ -4,8 +4,9 @@ Gói plugin native theo chuẩn **Cordis Bundle** của **DeepSeek Harness Deskt
 
 ## Thành phần đóng gói
 - **1 Agent Preset riêng:** `YouTube Script Harness` (hiện ngay trong menu chọn mode của DeepSeek Harness Desktop; cấu hình đọc-chỉ trên file hệ thống để mọi thao tác buộc phải đi qua máy trạng thái của Harness, mặc định chạy `live` bằng chính model đang chọn trong phiên DSH qua `ctx.llm`).
-- **10 Native DSH Tools:**
-  - `ysh_club_news` — Đọc kho tin CLB theo tuần (`current` / `previous` hoặc `from`–`to`) kèm mã bài `postId`, link gốc và trạng thái ngày.
+- **11 Native DSH Tools:**
+  - `ysh_scan_clubs` — Quét trực tiếp bài mới nhất từ website CLB (`https://cocsaigon.club/api/data`) ngay trong chat (`latest`, `week`, hoặc `from`–`to`), tự lưu vào `runs/_club-news/` và tự fallback lấy 5 bài mới nhất nếu tuần hiện tại trống.
+  - `ysh_club_news` — Đọc kho tin CLB theo tuần (`current` / `previous` hoặc `from`–`to`) kèm mã bài `postId`, link gốc và trạng thái ngày (hỗ trợ `refresh: true` / `latest` để quét trực tiếp khi cần).
   - `ysh_start` — Khởi tạo phiên từ `brief` / `briefFile` và tùy chọn `clubNewsSelection` / `clubPosts` / `clubNewsFile` (`live` mặc định dùng model phiên DSH, hoặc `mock`).
   - `ysh_answer` — Bổ sung `creatorAngle` khi phiên dừng ở Cổng 0 (`AWAITING_BRIEF_ANGLE`).
   - `ysh_approve_outline` — Duyệt dàn ý (Cổng 1) để gọi Writer + Verifier.

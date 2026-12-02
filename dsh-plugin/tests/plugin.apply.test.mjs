@@ -2,9 +2,10 @@
  * Apply-time, Guardrail, & E2E tests for `@local/dsh-youtube-script-harness`.
  *
  * Covers:
- * - Cordis registration (10 tools including `ysh_club_news`, `inject` with `llm`, skill, agent context)
+ * - Cordis registration (11 tools including `ysh_scan_clubs` and `ysh_club_news`, `inject` with `llm`, skill, agent context)
  * - `tools/pre-execute` guardrails (`.env`, `runs/*.json`, `runs/_club-news/**`, plus Gate 1 & Gate 2 approvals)
  * - Mock mode execution (`ysh_start` -> `ysh_approve_outline` -> `ysh_show` -> `ysh_list`)
+ * - DSH chat live-scan (`ysh_scan_clubs` + `ysh_club_news({ refresh: true, latest })`) feeding `ysh_start`
  * - DSH Live mode (`MODEL_API_KEY=""`, simulated `ctx.llm.stream` + `agent.model.current()`)
  *   running the full Cóc Sài Gòn Club News workflow (`ysh_club_news` -> `ysh_start` ->
  *   `ysh_approve_outline` -> `ysh_approve_final` -> `ysh_export` with original URL in `evidence.md`)
@@ -43,7 +44,7 @@ function createMockContext({ approvalPolicy = 'never', llmStreamImpl = null } = 
   return { ctx, skills, tools, contexts, handlers, effects }
 }
 
-test('DSH plugin registers skill, 10 ysh_* tools, agent context, and enforces guardrails & approval gates', async () => {
+test('DSH plugin registers skill, 11 ysh_* tools, agent context, and enforces guardrails & approval gates', async () => {
   const { ctx, skills, tools, contexts, handlers, effects } = createMockContext({
     approvalPolicy: 'never',
   })
@@ -55,10 +56,11 @@ test('DSH plugin registers skill, 10 ysh_* tools, agent context, and enforces gu
 
   assert.equal(skills.length, 1)
   assert.equal(skills[0].name, 'youtube-script-harness')
-  assert.equal(tools.length, 10)
+  assert.equal(tools.length, 11)
   assert.deepEqual(
     tools.map((t) => t.name),
     [
+      'ysh_scan_clubs',
       'ysh_club_news',
       'ysh_start',
       'ysh_answer',
@@ -80,6 +82,7 @@ test('DSH plugin registers skill, 10 ysh_* tools, agent context, and enforces gu
   }
   for (const h of handlers.get('agent/created')) h({ agent })
   assert.equal(contexts.length, 1)
+  assert.match(contexts[0].text, /ysh_scan_clubs/)
   assert.match(contexts[0].text, /ysh_club_news/)
   assert.match(contexts[0].text, /ysh_start/)
 
@@ -558,4 +561,174 @@ test('DSH Live surfaces missing model, aborted signal, and invalid JSON -> NEEDS
   assert.equal(badRes.data.status, 'NEEDS_REPAIR')
   assert.match(badRes.data.repairState.reason, /JSON/i)
   setupBadJson.effects[0].cleanup()
+})
+
+test('DSH ysh_scan_clubs live-scans from chat, auto-falls back to latest when empty, and feeds ysh_start Live mode', async () => {
+  const prevModelKey = process.env.MODEL_API_KEY
+  process.env.MODEL_API_KEY = ''
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-live-scan-'))
+  const runsDir = path.join(tmpDir, 'runs')
+
+  try {
+    const apiPayload = {
+      projects: [
+        {
+          id: 'cat-skip',
+          title: 'Chuyên mục',
+          year: 'Chuyên mục',
+          milestones: [],
+        },
+        {
+          id: 'con_duong_khat_vong_2026',
+          title: 'CON ĐƯỜNG KHÁT VỌNG 2026',
+          subtitle: 'Đêm nhạc truyền thống Cóc Sài Gòn',
+          description:
+            'CLB Truyền thông Cóc Sài Gòn tổ chức Con Đường Khát Vọng 2026 vào ngày 08/10/2026 tại FPTU HCM.',
+          ongoing: false,
+          milestones: [{ date: '2026-10-08', label: 'Ngày diễn ra' }],
+          links: [{ url: 'https://facebook.com/cocsaigonfptu', label: 'Fanpage' }],
+        },
+        {
+          id: 'tuyen-ctv-2026',
+          title: 'TUYỂN CTV CÓC SÀI GÒN 2026',
+          subtitle: 'Mở đơn gia nhập CLB Truyền thông Cóc Sài Gòn',
+          description:
+            'CLB Truyền thông Cóc Sài Gòn mở đơn tuyển cộng tác viên từ 17/09/2026 đến 24/09/2026.',
+          ongoing: true,
+          milestones: [
+            { date: '2026-09-17', label: 'Bắt đầu' },
+            { date: '2026-09-24', label: 'Kết thúc' },
+          ],
+        },
+        {
+          id: 'coc-summit-2026',
+          title: 'CÓC SUMMIT 2026',
+          subtitle: 'Hội thảo mở đầu năm',
+          description: 'CLB Truyền thông Cóc Sài Gòn tổ chức Cóc Summit 2026 ngày 17/01/2026.',
+          ongoing: false,
+          milestones: [{ date: '2026-01-17', label: 'Ngày diễn ra' }],
+        },
+      ],
+    }
+
+    let fetchCount = 0
+    const mockFetch = async () => {
+      fetchCount += 1
+      return new Response(JSON.stringify(apiPayload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+
+    async function* mockOutlineStream() {
+      const jsonStr = JSON.stringify({
+        version: 1,
+        estimatedMinutes: 3,
+        scenes: [
+          {
+            sceneId: 'S01',
+            purpose: 'Giới thiệu sự kiện Con Đường Khát Vọng 2026',
+            keyPoints: ['CLB Truyền thông Cóc Sài Gòn ngày 08/10/2026'],
+            seconds: 60,
+            passageIds: ['CP01'],
+          },
+          {
+            sceneId: 'S02',
+            purpose: 'Chi tiết chuẩn bị và góc nhìn hậu trường',
+            keyPoints: ['Kế hoạch truyền thông sự kiện'],
+            seconds: 60,
+            passageIds: ['CP01'],
+          },
+          {
+            sceneId: 'S03',
+            purpose: 'Tổng kết và dẫn link gốc',
+            keyPoints: ['Xem chi tiết tại cocsaigon.club'],
+            seconds: 60,
+            passageIds: ['CP01'],
+          },
+        ],
+      })
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text: jsonStr }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: jsonStr } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }
+
+    const { ctx, tools, effects } = createMockContext({
+      approvalPolicy: 'ask',
+      llmStreamImpl: mockOutlineStream,
+    })
+    plugin.apply(ctx, { retryBaseDelayMs: 0, fetchImpl: mockFetch })
+
+    const toolByName = new Map(tools.map((t) => [t.name, t]))
+    const agent = {
+      id: 'agent-scan-1',
+      session: { id: 'sess-scan-1' },
+      model: {
+        current: () => ({
+          provider: 'deeplol',
+          model: 'deepseek/deepseek-v4.1-flash-1017-free',
+        }),
+      },
+      ctx: { systemPrompt: { context: () => () => {} } },
+    }
+    const execCtx = { agent, signal: new AbortController().signal }
+
+    // 1. Default ysh_scan_clubs({}) checks current week (0 posts in mock) -> auto-falls back to latest posts
+    const autoScan = await toolByName.get('ysh_scan_clubs').execute({ runsDir }, execCtx)
+    assert.equal(autoScan.ok, true, autoScan.error)
+    assert.equal(autoScan.data.refreshed, true)
+    assert.equal(autoScan.data.fallbackUsed, 'latest')
+    assert.equal(autoScan.data.archiveStatus, 'ready')
+    assert.equal(autoScan.data.posts.length, 3)
+    assert.equal(autoScan.data.posts[0].title, 'CON ĐƯỜNG KHÁT VỌNG 2026')
+    assert.ok(fetchCount >= 2)
+
+    // 2. ysh_club_news({ refresh: true, latest: 2 }) delegates cleanly to live scan and returns top 2
+    const refreshedTwo = await toolByName.get('ysh_club_news').execute(
+      { refresh: true, latest: 2, runsDir },
+      execCtx,
+    )
+    assert.equal(refreshedTwo.ok, true, refreshedTwo.error)
+    assert.equal(refreshedTwo.data.refreshed, true)
+    assert.equal(refreshedTwo.data.posts.length, 2)
+    assert.equal(refreshedTwo.data.posts[0].title, 'CON ĐƯỜNG KHÁT VỌNG 2026')
+    assert.equal(refreshedTwo.data.posts[1].title, 'TUYỂN CTV CÓC SÀI GÒN 2026')
+    assert.deepEqual(refreshedTwo.data.window, {
+      from: '2026-09-17',
+      to: '2026-10-08',
+      timezone: 'Asia/Ho_Chi_Minh',
+    })
+
+    // 3. Feed refreshed postId straight into ysh_start (Live mode via DSH ctx.llm)
+    const started = await toolByName.get('ysh_start').execute(
+      {
+        brief: {
+          topic: 'Điểm tin Con Đường Khát Vọng 2026',
+          audience: 'Sinh viên FPTU',
+          targetMinutes: 3,
+          creatorAngle: 'Tóm tắt nhanh thông tin sự kiện kèm link gốc cocsaigon.club',
+        },
+        clubNewsSelection: {
+          window: refreshedTwo.data.window,
+          postIds: [refreshedTwo.data.posts[0].postId],
+        },
+        runsDir,
+      },
+      execCtx,
+    )
+    assert.equal(started.ok, true, started.error)
+    assert.equal(started.data.mode, 'live')
+    assert.equal(started.data.status, 'AWAITING_OUTLINE_APPROVAL')
+    assert.equal(
+      started.data.clubPosts[0].url,
+      'https://cocsaigon.club/project/con_duong_khat_vong_2026',
+    )
+
+    effects[0].cleanup()
+  } finally {
+    if (prevModelKey === undefined) delete process.env.MODEL_API_KEY
+    else process.env.MODEL_API_KEY = prevModelKey
+  }
 })

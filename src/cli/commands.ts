@@ -24,6 +24,7 @@ import {
   resolveClubNewsSelection,
   saveClubScanBundle,
   scanClubs,
+  scanLatestClubs,
   validateScanWindow,
 } from "../club-news/scan.ts";
 import { loadSourcesInputFile } from "../ingestion.ts";
@@ -103,7 +104,7 @@ export function getHelpText(): string {
     "Các lệnh hỗ trợ:",
     "  start --brief <file.json> [--club-news <selected-posts.json> | --club-news-selection <selection.json>] [--mode mock|live] [--runs-dir runs]",
     "  club-news [--week current|previous | --from YYYY-MM-DD --to YYYY-MM-DD] [--runs-dir runs] [--json]",
-    "  scan-clubs [--from YYYY-MM-DD --to YYYY-MM-DD | --week current] [--out <file> | --out-dir <dir>]",
+    "  scan-clubs [--latest <1-20> | --from YYYY-MM-DD --to YYYY-MM-DD | --week current|previous] [--out <file> | --out-dir <dir>]",
     "  show <run-id> [--runs-dir runs]",
     '  answer <run-id> --angle "<góc nhìn creator>" [--runs-dir runs]',
     "  approve <run-id> outline --version <n> [--by creator]",
@@ -238,24 +239,45 @@ export async function executeCli(
         const fromFlag = getStringFlag(parsed.flags, "from");
         const toFlag = getStringFlag(parsed.flags, "to");
         const weekFlag = getStringFlag(parsed.flags, "week");
+        const latestRaw = parsed.flags.latest;
         const outFile = getStringFlag(parsed.flags, "out");
         const outDirFlag = getStringFlag(parsed.flags, "out-dir");
 
-        const window =
-          fromFlag || toFlag
-            ? (() => {
-                if (!fromFlag || !toFlag) {
-                  throw new Error("Cần truyền đủ cả --from <YYYY-MM-DD> và --to <YYYY-MM-DD>.");
-                }
-                return validateScanWindow(fromFlag, toFlag);
-              })()
-            : !weekFlag || weekFlag === "current"
-              ? getVietnamWeekWindow()
-              : (() => {
-                  throw new Error(`Giá trị --week không hợp lệ: "${weekFlag}". Chỉ hỗ trợ "current".`);
-                })();
+        if (latestRaw !== undefined && (fromFlag || toFlag || weekFlag)) {
+          throw new Error("Không kết hợp --latest với --from/--to/--week.");
+        }
 
-        const bundle = await scanClubs(window);
+        let bundle;
+        if (latestRaw !== undefined) {
+          const parsedLatest =
+            typeof latestRaw === "string" && latestRaw.trim() !== ""
+              ? Number(latestRaw.trim())
+              : NaN;
+          if (!Number.isInteger(parsedLatest) || parsedLatest < 1 || parsedLatest > 20) {
+            throw new Error("Giá trị --latest phải là số nguyên từ 1 đến 20.");
+          }
+          bundle = await scanLatestClubs(parsedLatest);
+        } else {
+          const window =
+            fromFlag || toFlag
+              ? (() => {
+                  if (!fromFlag || !toFlag) {
+                    throw new Error("Cần truyền đủ cả --from <YYYY-MM-DD> và --to <YYYY-MM-DD>.");
+                  }
+                  return validateScanWindow(fromFlag, toFlag);
+                })()
+              : !weekFlag || weekFlag === "current"
+                ? getVietnamWeekWindow()
+                : weekFlag === "previous"
+                  ? getPreviousWeekWindow(getVietnamWeekWindow())
+                  : (() => {
+                      throw new Error(
+                        `Giá trị --week không hợp lệ: "${weekFlag}". Chỉ hỗ trợ "current" hoặc "previous".`,
+                      );
+                    })();
+          bundle = await scanClubs(window);
+        }
+
         const cfg = loadConfig({ runsDir, envFilePath });
         let savedPath: string;
         if (outFile) {
@@ -269,7 +291,11 @@ export async function executeCli(
         if (jsonOutput) {
           io.stdout(JSON.stringify({ savedPath, bundle }, null, 2));
         } else {
-          io.stdout(`Đã quét tuần ${bundle.window.from} .. ${bundle.window.to} (${bundle.window.timezone})`);
+          io.stdout(
+            latestRaw !== undefined
+              ? `Đã quét ${latestRaw} bài mới nhất (khung ${bundle.window.from} .. ${bundle.window.to}, ${bundle.window.timezone})`
+              : `Đã quét tuần ${bundle.window.from} .. ${bundle.window.to} (${bundle.window.timezone})`,
+          );
           for (const res of bundle.results) {
             io.stdout(
               `  - ${res.clubName} (${res.clubId}): status=${res.status}, posts=${res.posts.length}, errors=${res.errors.length}`,

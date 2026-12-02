@@ -12,6 +12,7 @@ import {
   getVietnamWeekWindow,
   listClubNewsForSelection,
   loadWeeklyClubNews,
+  refreshAndListClubNews,
   resolveClubNewsSelection,
   saveClubScanBundle,
   scanClubs,
@@ -473,4 +474,143 @@ test("CLI club-news --json and start --club-news-selection work end-to-end", asy
   assert.equal(snap.status, "AWAITING_OUTLINE_APPROVAL");
   assert.equal(snap.clubPosts.length, 1);
   assert.equal(snap.clubPosts[0].url, post.url);
+});
+
+test("collectCocSaiGonProjects with latest sorts newest-first and bounds window", async () => {
+  const samplePayload = readJsonFile(
+    path.resolve("fixtures/club-news/coc-sai-gon-api-sample.json"),
+  );
+  const fallbackWindow = validateScanWindow("2026-11-30", "2026-12-06");
+
+  const result = await collectCocSaiGonProjects(fallbackWindow, {
+    now: new Date("2026-12-02T03:00:00Z"),
+    latest: 2,
+    fetchImpl: (async () =>
+      new Response(JSON.stringify(samplePayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch,
+  });
+
+  assert.equal(result.status, "partial");
+  assert.equal(result.posts.length, 2);
+  assert.equal(result.posts[0].providerPostId, "coc-workshop-tuan-nay");
+  assert.equal(result.posts[1].providerPostId, "ended-despite-ongoing-flag");
+  assert.deepEqual(result.window, {
+    from: "2026-09-17",
+    to: "2026-12-05",
+    timezone: "Asia/Ho_Chi_Minh",
+  });
+
+  // With latest: 3, undated item comes after both dated items
+  const result3 = await collectCocSaiGonProjects(fallbackWindow, {
+    now: new Date("2026-12-02T03:00:00Z"),
+    latest: 3,
+    fetchImpl: (async () =>
+      new Response(JSON.stringify(samplePayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch,
+  });
+  assert.equal(result3.posts.length, 3);
+  assert.equal(result3.posts[2].providerPostId, "du-an-thieu-ngay");
+  assert.equal(result3.posts[2].dateStatus, "unconfirmed");
+});
+
+test("refreshAndListClubNews falls back to latest posts when current week is empty and resolves selections", async () => {
+  const tmpDir = makeTempDir("club-refresh-fallback-");
+  const archiveDir = path.join(tmpDir, "runs", "_club-news");
+  const currentWindow = validateScanWindow("2026-11-30", "2026-12-06");
+
+  // All projects are dated in earlier months (no undated project) -> current week yields 0 posts
+  const mockApiPayload = {
+    projects: [
+      {
+        id: "cat-1",
+        title: "Chuyên mục bỏ qua",
+        year: "Chuyên mục",
+        milestones: [],
+      },
+      {
+        id: "csg-oct-2026",
+        title: "CON ĐƯỜNG KHÁT VỌNG 2026",
+        subtitle: "Đêm Gala âm nhạc Cóc Sài Gòn",
+        description: "CLB Truyền thông Cóc Sài Gòn tổ chức Con Đường Khát Vọng 2026 ngày 08/10/2026.",
+        ongoing: false,
+        milestones: [{ date: "2026-10-08", label: "Ngày diễn ra" }],
+        links: [{ url: "https://facebook.com/cocsaigonfptu", label: "Fanpage" }],
+      },
+      {
+        id: "csg-sep-2026",
+        title: "Tuyển CTV Cóc Sài Gòn 2026",
+        subtitle: "Đợt tuyển thành viên mùa thu",
+        description: "CLB Truyền thông Cóc Sài Gòn mở đơn tuyển cộng tác viên từ 17/09/2026 đến 24/09/2026.",
+        ongoing: true,
+        milestones: [
+          { date: "2026-09-17", label: "Bắt đầu" },
+          { date: "2026-09-24", label: "Kết thúc" },
+        ],
+      },
+      {
+        id: "csg-jan-2026",
+        title: "Cóc Summit 2026",
+        subtitle: "Sự kiện đầu năm",
+        description: "CLB Truyền thông Cóc Sài Gòn tổ chức Cóc Summit 2026 vào ngày 17/01/2026.",
+        ongoing: false,
+        milestones: [{ date: "2026-01-17", label: "Ngày diễn ra" }],
+      },
+    ],
+  };
+
+  const fakeFetch = (async () =>
+    new Response(JSON.stringify(mockApiPayload), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    })) as typeof fetch;
+
+  const listing = await refreshAndListClubNews(archiveDir, {
+    window: currentWindow,
+    fallbackToLatestIfEmpty: 2,
+    fetchImpl: fakeFetch,
+    now: new Date("2026-12-02T03:00:00Z"),
+  });
+
+  assert.equal(listing.refreshed, true);
+  assert.equal(listing.fallbackUsed, "latest");
+  assert.deepEqual(listing.requestedWindow, currentWindow);
+  assert.equal(listing.archiveStatus, "ready");
+  assert.ok(fs.existsSync(listing.savedPath));
+  assert.equal(listing.posts.length, 2);
+  assert.equal(listing.posts[0].title, "CON ĐƯỜNG KHÁT VỌNG 2026");
+  assert.equal(listing.posts[1].title, "Tuyển CTV Cóc Sài Gòn 2026");
+  assert.deepEqual(listing.window, {
+    from: "2026-09-17",
+    to: "2026-10-08",
+    timezone: "Asia/Ho_Chi_Minh",
+  });
+
+  const resolved = resolveClubNewsSelection(archiveDir, {
+    window: listing.window,
+    postIds: [listing.posts[0].postId],
+  });
+  assert.equal(resolved.length, 1);
+  assert.equal(resolved[0].providerPostId, "csg-oct-2026");
+});
+
+test("CLI scan-clubs validates --latest bounds and mutually exclusive flags", async () => {
+  const err1: string[] = [];
+  const code1 = await executeCli(["scan-clubs", "--latest", "0"], {
+    stdout: () => {},
+    stderr: (t) => err1.push(t),
+  });
+  assert.equal(code1, 1);
+  assert.ok(err1.join("\n").includes("1 đến 20"));
+
+  const err2: string[] = [];
+  const code2 = await executeCli(["scan-clubs", "--latest", "5", "--week", "current"], {
+    stdout: () => {},
+    stderr: (t) => err2.push(t),
+  });
+  assert.equal(code2, 1);
+  assert.ok(err2.join("\n").includes("Không kết hợp --latest"));
 });

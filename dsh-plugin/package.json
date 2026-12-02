@@ -2,7 +2,7 @@
   "name": "@local/dsh-youtube-script-harness",
   "version": "1.0.0",
   "private": true,
-  "description": "DSH-native plugin bundle for YouTube Script Harness: Vietnamese fact-checked YouTube script workflow with 10 tools (including club news), 2 mandatory human gates, guardrails, and dedicated YouTube Script Harness mode.",
+  "description": "DSH-native plugin bundle for YouTube Script Harness: Vietnamese fact-checked YouTube script workflow with 11 tools (including live club news scanning), 2 mandatory human gates, guardrails, and dedicated YouTube Script Harness mode.",
   "type": "module",
   "scripts": {
     "test": "node --test tests/plugin.apply.test.mjs"

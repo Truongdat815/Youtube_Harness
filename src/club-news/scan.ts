@@ -185,6 +185,32 @@ export async function scanClubs(
   };
 }
 
+export async function scanLatestClubs(
+  limit = 5,
+  options: {
+    fetchImpl?: typeof fetch;
+    now?: Date;
+  } = {},
+): Promise<ClubScanBundle> {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+    throw new Error("Số bài mới nhất (latest) phải là số nguyên từ 1 đến 20.");
+  }
+  const now = options.now ?? new Date();
+  const scannedAt = now.toISOString();
+  const fallbackWindow = getVietnamWeekWindow(now);
+  const result = await collectCocSaiGonProjects(fallbackWindow, {
+    fetchImpl: options.fetchImpl,
+    now,
+    latest: limit,
+  });
+
+  return {
+    scannedAt,
+    window: result.window,
+    results: [result],
+  };
+}
+
 /**
  * Persists a scan bundle atomically under <outDir>/<YYYY-Www>/<timestamp>-<rand>.json.
  */
@@ -224,6 +250,18 @@ function getPostFilterDate(post: ClubPost): string | undefined {
     return post.eventDate;
   }
   return undefined;
+}
+
+function comparePostsNewestFirst(a: ClubPost, b: ClubPost): number {
+  const aDate = getPostFilterDate(a);
+  const bDate = getPostFilterDate(b);
+  if (aDate && !bDate) return -1;
+  if (!aDate && bDate) return 1;
+  if (aDate && bDate) {
+    const dateCmp = bDate.localeCompare(aDate);
+    if (dateCmp !== 0) return dateCmp;
+  }
+  return (a.providerPostId ?? a.url).localeCompare(b.providerPostId ?? b.url);
 }
 
 /**
@@ -273,12 +311,14 @@ export function loadWeeklyClubNews(clubNewsDir: string, window: ScanWindow): Wee
     }
   }
 
-  const deduped = deduplicateClubPosts(collectedPosts).filter((p) => {
-    if (p.dateStatus === "unconfirmed") return true;
-    const d = getPostFilterDate(p);
-    if (!d) return true;
-    return d >= window.from && d <= window.to;
-  });
+  const deduped = deduplicateClubPosts(collectedPosts)
+    .filter((p) => {
+      if (p.dateStatus === "unconfirmed") return true;
+      const d = getPostFilterDate(p);
+      if (!d) return true;
+      return d >= window.from && d <= window.to;
+    })
+    .sort(comparePostsNewestFirst);
 
   const countByClub = new Map<string, number>();
   for (const p of deduped) {
@@ -327,6 +367,13 @@ export interface ClubNewsSelectionListing {
   allSucceeded: boolean;
   clubs: ClubStatusSummary[];
   posts: ClubNewsSelectionPreview[];
+}
+
+export interface ClubNewsRefreshListing extends ClubNewsSelectionListing {
+  savedPath: string;
+  refreshed: true;
+  fallbackUsed?: "latest";
+  requestedWindow?: ScanWindow;
 }
 
 /**
@@ -445,4 +492,69 @@ export function resolveClubNewsSelection(
   }
 
   return ClubPostsSelectionArraySchema.parse(selected);
+}
+
+/**
+ * Live-scans club news (either a specific window or top N latest posts), saves the bundle atomically
+ * under `clubNewsDir`, and returns selectable previews ready for `clubNewsSelection`.
+ */
+export async function refreshAndListClubNews(
+  clubNewsDir: string,
+  options: {
+    window?: ScanWindow;
+    latest?: number;
+    fallbackToLatestIfEmpty?: number;
+    fetchImpl?: typeof fetch;
+    now?: Date;
+  } = {},
+): Promise<ClubNewsRefreshListing> {
+  const now = options.now ?? new Date();
+
+  if (options.latest !== undefined) {
+    const bundle = await scanLatestClubs(options.latest, {
+      fetchImpl: options.fetchImpl,
+      now,
+    });
+    const savedPath = saveClubScanBundle(clubNewsDir, bundle);
+    const listing = listClubNewsForSelection(clubNewsDir, bundle.window);
+    return {
+      ...listing,
+      posts: listing.posts.slice(0, options.latest),
+      savedPath,
+      refreshed: true,
+    };
+  }
+
+  const targetWindow = options.window
+    ? validateScanWindow(options.window.from, options.window.to)
+    : getVietnamWeekWindow(now);
+  const bundle = await scanClubs(targetWindow, {
+    fetchImpl: options.fetchImpl,
+    now,
+  });
+  const savedPath = saveClubScanBundle(clubNewsDir, bundle);
+  const listing = listClubNewsForSelection(clubNewsDir, targetWindow);
+
+  if (options.fallbackToLatestIfEmpty !== undefined && listing.archiveStatus === "empty") {
+    const latestBundle = await scanLatestClubs(options.fallbackToLatestIfEmpty, {
+      fetchImpl: options.fetchImpl,
+      now,
+    });
+    const latestSavedPath = saveClubScanBundle(clubNewsDir, latestBundle);
+    const latestListing = listClubNewsForSelection(clubNewsDir, latestBundle.window);
+    return {
+      ...latestListing,
+      posts: latestListing.posts.slice(0, options.fallbackToLatestIfEmpty),
+      savedPath: latestSavedPath,
+      refreshed: true,
+      fallbackUsed: "latest",
+      requestedWindow: targetWindow,
+    };
+  }
+
+  return {
+    ...listing,
+    savedPath,
+    refreshed: true,
+  };
 }
