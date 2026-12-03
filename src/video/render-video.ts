@@ -6,7 +6,7 @@ import { createSpeechAdapter, type SpeechAdapter } from "../adapters/nine-router
 import { assertLiveEnvReady, loadConfig } from "../config.ts";
 import type { RunMode, RunSnapshot } from "../contracts.ts";
 import { RunStore } from "../run-store.ts";
-import { ensureDir, readJsonFile, writeFileAtomic, writeJsonAtomic } from "../utils/fs.ts";
+import { assertPathWithinBaseDir, ensureDir, readJsonFile, writeFileAtomic, writeJsonAtomic } from "../utils/fs.ts";
 import { sha256Short } from "../utils/text.ts";
 import { assertExportEligible } from "../workflow/guards.ts";
 import {
@@ -18,6 +18,7 @@ import {
 } from "./contracts.ts";
 import {
   createSimpleStoryboardPng,
+  defaultExecRunner,
   probeMedia,
   renderScenesWithFfmpeg,
   type ProcessExecRunner,
@@ -62,6 +63,7 @@ export interface RenderVideoOptions {
   outputBaseDir?: string;
   mode?: RunMode;
   envFilePath?: string;
+  preferFileEnv?: boolean;
   forceRegenerateMedia?: boolean;
   ffmpegBin?: string;
   ffprobeBin?: string;
@@ -121,6 +123,43 @@ function isUsableAudioFile(filePath: string): boolean {
   }
 }
 
+const STALE_LOCK_MAX_AGE_MS = 30 * 60 * 1000;
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    // EPERM means process exists but owned by another user; ESRCH means dead
+    return code === "EPERM";
+  }
+}
+
+function isStaleLockFile(lockPath: string): boolean {
+  try {
+    const raw = fs.readFileSync(lockPath, "utf8");
+    const parsed = JSON.parse(raw) as { pid?: unknown; startedAt?: unknown };
+    const pid = typeof parsed.pid === "number" ? parsed.pid : -1;
+    const startedMs = typeof parsed.startedAt === "string" ? Date.parse(parsed.startedAt) : NaN;
+    if (pid > 0 && !isProcessAlive(pid)) {
+      return true;
+    }
+    if (Number.isFinite(startedMs) && Date.now() - startedMs > STALE_LOCK_MAX_AGE_MS) {
+      return true;
+    }
+    return false;
+  } catch {
+    try {
+      const stat = fs.statSync(lockPath);
+      return Date.now() - stat.mtimeMs > STALE_LOCK_MAX_AGE_MS;
+    } catch {
+      return true;
+    }
+  }
+}
+
 function acquireRenderLock(versionDir: string, lockKey: string): () => void {
   if (ACTIVE_RENDER_KEYS.has(lockKey)) {
     throw new Error(
@@ -129,26 +168,58 @@ function acquireRenderLock(versionDir: string, lockKey: string): () => void {
   }
   ensureDir(versionDir);
   const lockPath = path.join(versionDir, ".render.lock");
-  let fd: number;
-  try {
-    fd = fs.openSync(lockPath, "wx");
-  } catch (err) {
-    const e = err as NodeJS.ErrnoException;
-    if (e.code === "EEXIST") {
-      throw new Error(
-        `Phiên bản video ${lockKey} đang được dựng bởi một tiến trình khác (.render.lock).`,
-      );
+
+  const openExclusive = (): number => {
+    try {
+      return fs.openSync(lockPath, "wx");
+    } catch (err) {
+      const e = err as NodeJS.ErrnoException;
+      if (e.code === "EEXIST") {
+        if (isStaleLockFile(lockPath)) {
+          try {
+            fs.rmSync(lockPath, { force: true });
+          } catch {
+            // ignore race
+          }
+          try {
+            return fs.openSync(lockPath, "wx");
+          } catch (retryErr) {
+            const re = retryErr as NodeJS.ErrnoException;
+            if (re.code === "EEXIST") {
+              throw new Error(
+                `Phiên bản video ${lockKey} đang được dựng bởi một tiến trình khác (.render.lock).`,
+              );
+            }
+            throw retryErr;
+          }
+        }
+        throw new Error(
+          `Phiên bản video ${lockKey} đang được dựng bởi một tiến trình khác (.render.lock).`,
+        );
+      }
+      throw err;
     }
-    throw err;
+  };
+
+  const fd = openExclusive();
+  try {
+    fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), "utf8");
+    fs.closeSync(fd);
+  } catch (writeErr) {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      // already closed
+    }
+    try {
+      fs.rmSync(lockPath, { force: true });
+    } catch {
+      // ignore cleanup error
+    }
+    throw writeErr;
   }
 
   ACTIVE_RENDER_KEYS.add(lockKey);
-  try {
-    fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), "utf8");
-  } finally {
-    fs.closeSync(fd);
-  }
-
   let released = false;
   return () => {
     if (released) return;
@@ -201,6 +272,7 @@ export async function renderApprovedVideo(
     mode: options.mode ?? "mock",
     runsDir: options.runsDir,
     envFilePath: options.envFilePath,
+    preferFileEnv: options.preferFileEnv,
   });
   const store = new RunStore(baseCfg.runsDir);
   const initialSnapshot = store.load(runId);
@@ -217,6 +289,7 @@ export async function renderApprovedVideo(
     mode: effectiveMode,
     runsDir: options.runsDir,
     envFilePath: options.envFilePath,
+    preferFileEnv: options.preferFileEnv,
   });
 
   if (effectiveMode === "live") {
@@ -226,6 +299,14 @@ export async function renderApprovedVideo(
       requireImage: !options.imageAdapter,
       requireTts: !options.speechAdapter,
     });
+  }
+
+  const ffmpegBin = options.ffmpegBin?.trim() || config.ffmpegBin;
+  const ffprobeBin = options.ffprobeBin?.trim() || config.ffprobeBin;
+  // Preflight FFmpeg & FFprobe BEFORE spending paid image/TTS API calls
+  if (!options.execRunner) {
+    await defaultExecRunner(ffmpegBin, ["-version"], { timeoutMs: 10_000 });
+    await defaultExecRunner(ffprobeBin, ["-version"], { timeoutMs: 10_000 });
   }
 
   const outputBaseDir = path.resolve(options.outputBaseDir ?? "output");
@@ -248,8 +329,6 @@ export async function renderApprovedVideo(
       options.imageAdapter ??
       (effectiveMode === "live" ? createImageAdapter(config) : undefined);
     const speechAdapter = options.speechAdapter ?? createSpeechAdapter(config);
-    const ffmpegBin = options.ffmpegBin?.trim() || config.ffmpegBin;
-    const ffprobeBin = options.ffprobeBin?.trim() || config.ffprobeBin;
     const forceRegen = Boolean(options.forceRegenerateMedia);
 
     const scenes = initialSnapshot.draft!.scenes;
@@ -283,6 +362,15 @@ export async function renderApprovedVideo(
         | { filePath: string; provider: string; model: string; mimeType: string }
         | undefined;
 
+      const isSafeCachedPath = (p: string, base: string): boolean => {
+        try {
+          assertPathWithinBaseDir(p, base);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
       if (
         !forceRegen &&
         cachedImg &&
@@ -290,7 +378,8 @@ export async function renderApprovedVideo(
         cachedImg.visualCueHash === visualCueHash &&
         cachedImg.provider === expectedImageProvider &&
         cachedImg.model === expectedImageModel &&
-        cachedImg.mimeType !== "image/svg+xml"
+        cachedImg.mimeType !== "image/svg+xml" &&
+        isSafeCachedPath(cachedImg.filePath, mediaDir)
       ) {
         const probeRaster = isUsableRasterFile(cachedImg.filePath);
         if (probeRaster.ok) {
@@ -304,34 +393,41 @@ export async function renderApprovedVideo(
       }
 
       if (!imgEntry && !forceRegen) {
-        const snapVisual = initialSnapshot.generatedVisuals.find((v) => v.sceneId === scene.sceneId);
+        const snapVisual = [...initialSnapshot.generatedVisuals]
+          .reverse()
+          .find((v) => v.sceneId === scene.sceneId && !v.error && Boolean(v.filePath));
         if (
           snapVisual &&
-          !snapVisual.error &&
           snapVisual.filePath &&
+          snapVisual.provider === expectedImageProvider &&
           (!snapVisual.draftVersion || snapVisual.draftVersion === expectedDraftVersion) &&
           (!snapVisual.visualCueHash || snapVisual.visualCueHash === visualCueHash)
         ) {
           if (snapVisual.mimeType !== "image/svg+xml") {
             const snapRaster = isUsableRasterFile(snapVisual.filePath);
             if (snapRaster.ok) {
-              const cachedCopyPath = path.join(
-                mediaDir,
-                "images",
-                `${scene.sceneId}${snapRaster.ext ?? ".png"}`,
-              );
-              writeFileAtomic(cachedCopyPath, fs.readFileSync(snapVisual.filePath));
-              imgEntry = {
-                filePath: cachedCopyPath,
-                provider: snapVisual.provider,
-                model: snapVisual.model,
-                mimeType: snapRaster.mimeType ?? snapVisual.mimeType,
-              };
+              try {
+                const cachedCopyPath = path.join(
+                  mediaDir,
+                  "images",
+                  `${scene.sceneId}${snapRaster.ext ?? ".png"}`,
+                );
+                writeFileAtomic(cachedCopyPath, fs.readFileSync(snapVisual.filePath));
+                imgEntry = {
+                  filePath: cachedCopyPath,
+                  provider: snapVisual.provider,
+                  model: snapVisual.model,
+                  mimeType: snapRaster.mimeType ?? snapVisual.mimeType,
+                };
+              } catch {
+                // Fall back to regenerating image if cached snapshot visual cannot be copied
+              }
             }
           }
         }
       }
 
+      let fatalLiveSvgError: string | undefined;
       if (!imgEntry) {
         try {
           if (imageAdapter) {
@@ -352,9 +448,13 @@ export async function renderApprovedVideo(
                   mimeType: "image/png",
                 };
               } else {
-                throw new Error(
-                  `Ảnh cảnh ${scene.sceneId} hiện là SVG từ ${generated.model}; chế độ live yêu cầu ảnh raster PNG/JPEG/WebP để dựng MP4.`,
-                );
+                try {
+                  fs.rmSync(generated.filePath, { force: true });
+                } catch {
+                  // ignore cleanup
+                }
+                fatalLiveSvgError = `Ảnh cảnh ${scene.sceneId} hiện là SVG từ ${generated.model}; chế độ live yêu cầu ảnh raster PNG/JPEG/WebP để dựng MP4.`;
+                throw new Error(fatalLiveSvgError);
               }
             } else {
               const rasterCheck = isUsableRasterFile(generated.filePath);
@@ -412,9 +512,15 @@ export async function renderApprovedVideo(
 
       const narrationHash = sha256Short(scene.narration, 12);
       const cachedAudio = mediaCache.audio[scene.sceneId];
+      if (fatalLiveSvgError) {
+        // Fail fast so subsequent scenes don't burn paid TTS/image calls when live SVG fallback is active
+        break;
+      }
+
       let audioMeta:
-        | { filePath: string; provider: string; model: string; voice: string }
+        | { filePath: string; provider: string; model: string; voice: string; mimeType: string }
         | undefined;
+      let audioFromCache = false;
 
       if (
         !forceRegen &&
@@ -424,6 +530,7 @@ export async function renderApprovedVideo(
         cachedAudio.provider === speechAdapter.providerName &&
         cachedAudio.model === speechAdapter.modelName &&
         cachedAudio.voice === speechAdapter.voiceName &&
+        isSafeCachedPath(cachedAudio.filePath, mediaDir) &&
         isUsableAudioFile(cachedAudio.filePath)
       ) {
         audioMeta = {
@@ -431,7 +538,9 @@ export async function renderApprovedVideo(
           provider: cachedAudio.provider,
           model: cachedAudio.model,
           voice: cachedAudio.voice,
+          mimeType: cachedAudio.mimeType,
         };
+        audioFromCache = true;
       }
 
       if (!audioMeta) {
@@ -445,17 +554,8 @@ export async function renderApprovedVideo(
             provider: generatedAudio.provider,
             model: generatedAudio.model,
             voice: generatedAudio.voice,
-          };
-          mediaCache.audio[scene.sceneId] = {
-            draftVersion: expectedDraftVersion,
-            narrationHash,
-            provider: generatedAudio.provider,
-            model: generatedAudio.model,
-            voice: generatedAudio.voice,
-            filePath: generatedAudio.filePath,
             mimeType: generatedAudio.mimeType,
           };
-          writeJsonAtomic(cacheMetaPath, mediaCache);
         } catch (err) {
           sceneErrors.push({
             sceneId: scene.sceneId,
@@ -476,11 +576,38 @@ export async function renderApprovedVideo(
               `File audio cảnh ${scene.sceneId} không có track âm thanh hợp lệ (duration=${audioProbe.durationSec}s).`,
             );
           }
+          // Only persist to mediaCache AFTER FFprobe verifies valid audio track & positive duration
+          if (!audioFromCache) {
+            mediaCache.audio[scene.sceneId] = {
+              draftVersion: expectedDraftVersion,
+              narrationHash,
+              provider: audioMeta.provider,
+              model: audioMeta.model,
+              voice: audioMeta.voice,
+              filePath: audioMeta.filePath,
+              mimeType: audioMeta.mimeType,
+            };
+            writeJsonAtomic(cacheMetaPath, mediaCache);
+          }
           resolvedAudio.set(scene.sceneId, {
-            ...audioMeta,
+            filePath: audioMeta.filePath,
+            provider: audioMeta.provider,
+            model: audioMeta.model,
+            voice: audioMeta.voice,
             durationSec: audioProbe.durationSec,
           });
         } catch (err) {
+          // Remove invalid/corrupt newly generated audio file so retries regenerate cleanly
+          if (!audioFromCache) {
+            try {
+              fs.rmSync(audioMeta.filePath, { force: true });
+            } catch {
+              // ignore cleanup
+            }
+          } else {
+            delete mediaCache.audio[scene.sceneId];
+            writeJsonAtomic(cacheMetaPath, mediaCache);
+          }
           sceneErrors.push({
             sceneId: scene.sceneId,
             stage: "probe",
@@ -509,7 +636,7 @@ export async function renderApprovedVideo(
     for (const scene of scenes) {
       const img = resolvedImages.get(scene.sceneId)!;
       const aud = resolvedAudio.get(scene.sceneId)!;
-      const actualDurationSec = Number(aud.durationSec.toFixed(3));
+      const actualDurationSec = Number(Math.max(0.25, aud.durationSec).toFixed(3));
       const startSec = Number(cursorSec.toFixed(3));
       const endSec = Number((cursorSec + actualDurationSec).toFixed(3));
       cursorSec = endSec;
@@ -546,8 +673,6 @@ export async function renderApprovedVideo(
 
     ensureDir(tempDir);
     const srtContent = renderSrt(buildSceneSubtitleCues(subtitleInputs));
-    const tempSrtPath = path.join(tempDir, "subtitles.srt");
-    writeFileAtomic(tempSrtPath, srtContent);
 
     const tempVideoPath = path.join(tempDir, "video.mp4");
     const outputProbe = await renderScenesWithFfmpeg({
@@ -558,11 +683,15 @@ export async function renderApprovedVideo(
       ffprobeBin,
       execRunner: options.execRunner,
       onSceneProgress: (sceneId, idx, total) => {
-        void options.onProgress?.({
-          stage: `Đang mã hóa video cảnh ${sceneId} (${idx}/${total})...`,
-          sceneId,
-          stepIndex: idx,
-          totalSteps: total,
+        void Promise.resolve(
+          options.onProgress?.({
+            stage: `Đang mã hóa video cảnh ${sceneId} (${idx}/${total})...`,
+            sceneId,
+            stepIndex: idx,
+            totalSteps: total,
+          }),
+        ).catch(() => {
+          // Swallow async progress listener failures so Node 24 never sees unhandledRejection
         });
       },
     });
@@ -586,9 +715,7 @@ export async function renderApprovedVideo(
     const finalSrtPath = path.join(versionDir, "subtitles.srt");
     const finalManifestPath = path.join(versionDir, "video-manifest.json");
 
-    fs.renameSync(tempVideoPath, finalVideoPath);
-    writeFileAtomic(finalSrtPath, srtContent);
-
+    // Validate VideoManifestSchema BEFORE overwriting previously published video.mp4 / subtitles.srt!
     const totalActualDurationSec = Number(outputProbe.durationSec.toFixed(3));
     const manifest: VideoManifest = VideoManifestSchema.parse({
       runId,
@@ -615,6 +742,8 @@ export async function renderApprovedVideo(
       scenes: sceneManifestEntries,
     });
 
+    fs.renameSync(tempVideoPath, finalVideoPath);
+    writeFileAtomic(finalSrtPath, srtContent);
     writeJsonAtomic(finalManifestPath, manifest);
 
     store.appendEvent(

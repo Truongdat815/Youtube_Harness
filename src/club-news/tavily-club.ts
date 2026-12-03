@@ -113,7 +113,12 @@ async function runSingleTavilySearchQuery(options: {
         payloadBody.exclude_domains = options.excludeDomains;
       }
       if (includeDates && options.window) {
-        payloadBody.start_date = options.window.from;
+        // Pad UTC start_date by -1 day so posts published 00:00..06:59 +07:00 aren't dropped before VN date filtering
+        const fromMs = Date.parse(`${options.window.from}T00:00:00Z`);
+        const paddedStart = Number.isFinite(fromMs)
+          ? new Date(fromMs - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+          : options.window.from;
+        payloadBody.start_date = paddedStart;
         payloadBody.end_date = options.window.to;
       }
 
@@ -239,7 +244,14 @@ export async function collectClubNewsViaTavily(
         const cleanUrl = normalizeHttpUrl(typeof item.url === "string" ? item.url : undefined);
         if (!cleanUrl) continue;
 
-        if (!matchesSourceUrlScope(cleanUrl, source.includeDomains, source.includePathPrefixes)) {
+        if (
+          !matchesSourceUrlScope(
+            cleanUrl,
+            source.includeDomains,
+            source.includePathPrefixes,
+            source.excludeDomains,
+          )
+        ) {
           continue;
         }
 

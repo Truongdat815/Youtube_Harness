@@ -1,4 +1,5 @@
 import { DEFAULT_API_SETTINGS } from "../constants.ts";
+import { redactSecret } from "../utils/text.ts";
 import { normalizeHttpUrl } from "../utils/url.ts";
 import type {
   ClubPost,
@@ -103,7 +104,8 @@ export async function collectGitHubReleases(
 
     const resp = await fetchImpl(endpoint, { headers, signal: controller.signal });
     if (!resp.ok) {
-      const errBody = await resp.text().catch(() => "");
+      const rawErrBody = await resp.text().catch(() => "");
+      const errBody = options.githubToken ? redactSecret(rawErrBody, options.githubToken) : rawErrBody;
       return {
         clubId: source.id,
         clubName: source.name,
@@ -135,12 +137,13 @@ export async function collectGitHubReleases(
     }
     rawReleases = parsed as RawGitHubRelease[];
   } catch (err) {
-    const msg =
+    const rawMsg =
       controller.signal.aborted || (err instanceof Error && err.name === "AbortError")
         ? `GitHub Releases vượt quá thời gian chờ (${timeoutMs}ms) cho ${source.repository}.`
         : err instanceof Error
           ? err.message
           : String(err);
+    const msg = options.githubToken ? redactSecret(rawMsg, options.githubToken) : rawMsg;
     return {
       clubId: source.id,
       clubName: source.name,

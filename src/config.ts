@@ -56,11 +56,25 @@ export function parseDotEnv(content: string): Record<string, string> {
     let value = line.slice(eqIndex + 1).trim();
     if (value.startsWith('"') || value.startsWith("'")) {
       const quote = value[0];
-      const closingIdx = value.indexOf(quote, 1);
-      if (closingIdx !== -1) {
-        value = value.slice(1, closingIdx);
+      if (quote === '"') {
+        // Parse escaped double-quoted value so Windows paths with spaces don't double backslashes on round-trip
+        let parsed = "";
+        let i = 1;
+        while (i < value.length) {
+          const ch = value[i];
+          if (ch === "\\" && i + 1 < value.length && (value[i + 1] === "\\" || value[i + 1] === '"')) {
+            parsed += value[i + 1];
+            i += 2;
+            continue;
+          }
+          if (ch === '"') break;
+          parsed += ch;
+          i += 1;
+        }
+        value = parsed;
       } else {
-        value = value.slice(1);
+        const closingIdx = value.indexOf(quote, 1);
+        value = closingIdx !== -1 ? value.slice(1, closingIdx) : value.slice(1);
       }
     } else {
       value = value.replace(/\s+#.*$/, "").trim();

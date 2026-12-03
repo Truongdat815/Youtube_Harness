@@ -39,7 +39,9 @@ export const defaultExecRunner: ProcessExecRunner = async (command, args, option
         `Không tìm thấy binary "${command}" trên PATH (cài đặt FFmpeg/FFprobe hoặc cấu hình biến FFMPEG_BIN/FFPROBE_BIN).`,
       );
     }
-    const detail = (e.stderr || e.stdout || e.message || String(err)).trim().slice(0, 400);
+    const rawDetail = (e.stderr || e.stdout || e.message || String(err)).trim();
+    // FFmpeg puts version/build banner at the start of stderr and the real error at the tail
+    const detail = rawDetail.length > 600 ? rawDetail.slice(-600) : rawDetail;
     throw new Error(`Lệnh "${command}" thất bại: ${detail}`);
   }
 };
@@ -191,7 +193,12 @@ export interface RenderSceneInput {
   durationSec: number;
 }
 
+const SAFE_SCENE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
 function formatFfmpegConcatLine(filePath: string): string {
+  if (/[\r\n]/.test(filePath)) {
+    throw new Error(`Đường dẫn clip không được chứa ký tự xuống dòng: ${filePath}`);
+  }
   const normalized = path.resolve(filePath).replace(/\\/g, "/").replace(/'/g, "'\\''");
   return `file '${normalized}'`;
 }
@@ -205,6 +212,9 @@ export async function renderScenesWithFfmpeg(input: {
   execRunner?: ProcessExecRunner;
   onSceneProgress?: (sceneId: string, index: number, total: number) => void;
 }): Promise<VideoProbeResult> {
+  if (!Array.isArray(input.scenes) || input.scenes.length === 0) {
+    throw new Error("Cần ít nhất 1 cảnh để dựng video bằng FFmpeg.");
+  }
   const ffmpegBin = input.ffmpegBin?.trim() || "ffmpeg";
   const ffprobeBin = input.ffprobeBin?.trim() || "ffprobe";
   const execRunner = input.execRunner ?? defaultExecRunner;
@@ -216,6 +226,9 @@ export async function renderScenesWithFfmpeg(input: {
   const clipPaths: string[] = [];
   for (let i = 0; i < input.scenes.length; i += 1) {
     const scene = input.scenes[i];
+    if (!SAFE_SCENE_ID_RE.test(scene.sceneId)) {
+      throw new Error(`sceneId không hợp lệ cho clip FFmpeg: ${scene.sceneId}`);
+    }
     input.onSceneProgress?.(scene.sceneId, i + 1, input.scenes.length);
     const clipPath = path.join(clipsDir, `${String(i + 1).padStart(3, "0")}-${scene.sceneId}.mp4`);
     const dur = Math.max(0.25, scene.durationSec);
@@ -228,6 +241,9 @@ export async function renderScenesWithFfmpeg(input: {
     ].join(",");
 
     await execRunner(ffmpegBin, [
+      "-hide_banner",
+      "-loglevel",
+      "error",
       "-y",
       "-framerate",
       "30",
@@ -245,6 +261,8 @@ export async function renderScenesWithFfmpeg(input: {
       "[v]",
       "-map",
       "1:a:0",
+      "-af",
+      "apad",
       "-c:v",
       "libx264",
       "-preset",
@@ -274,6 +292,9 @@ export async function renderScenesWithFfmpeg(input: {
   writeFileAtomic(concatListPath, clipPaths.map(formatFfmpegConcatLine).join("\n") + "\n");
 
   await execRunner(ffmpegBin, [
+    "-hide_banner",
+    "-loglevel",
+    "error",
     "-y",
     "-f",
     "concat",

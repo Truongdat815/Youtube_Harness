@@ -8,21 +8,45 @@
 
 import path from 'node:path'
 
-const GUARDED_READ_TOOLS = new Set(['read', 'write', 'edit', 'apply_patch', 'bash', 'pwsh'])
-const MUTATING_FILE_TOOLS = new Set(['write', 'edit', 'apply_patch'])
+const GUARDED_READ_TOOLS = new Set([
+  'read',
+  'read_file',
+  'write',
+  'write_file',
+  'edit',
+  'edit_file',
+  'apply_patch',
+  'bash',
+  'pwsh',
+  'grep',
+  'glob',
+  'search',
+  'find',
+  'ls',
+])
+const MUTATING_FILE_TOOLS = new Set(['write', 'write_file', 'edit', 'edit_file', 'apply_patch'])
+const SHELL_TOOLS = new Set(['bash', 'pwsh'])
 const SAFE_TEMPLATE_FILES = [/\.example$/i, /\.sample$/i, /\.template$/i]
 const SECRET_FILE_PATTERNS = [/(?:^|\/)\.env(?:\.[^/]+)?$/i, /credentials/i, /\.(?:pem|key|p12|pfx)$/i]
 const RUN_SNAPSHOT_PATTERN = /(?:^|\/)runs\/[^/]+\.json$/i
 const CLUB_NEWS_ARCHIVE_PATTERN = /(?:^|\/)runs\/_club-news(?:\/|$)/i
+const SHELL_RUN_MUTATION_PATTERN = /(?:^|[\s'"`/\\;|(&<>])runs[\\/](?:_club-news(?:[\\/]|$)|[^/\s'"`|;&<>]+\.json)/i
+const SHELL_APPROVE_CLI_PATTERN = /\bapprove(?:\s+\S+)?\s+(?:outline|final)\b|\bapprove-(?:outline|final)\b/i
 
 function normalizePath(raw) {
-  let text = String(raw ?? '').replace(/\\/g, '/')
+  let text = String(raw ?? '').replace(/\\/g, '/').trim()
   try {
     text = decodeURIComponent(text)
   } catch {
     // keep raw
   }
-  return text
+  if (!text) return ''
+  // Normalize `.` and `..` segments while keeping Windows drive prefixes intact
+  const driveMatch = text.match(/^([a-zA-Z]:)(\/.*)?$/)
+  if (driveMatch) {
+    return `${driveMatch[1]}${path.posix.normalize(driveMatch[2] || '/')}`
+  }
+  return path.posix.normalize(text)
 }
 
 function isSafeTemplate(filePath) {
@@ -40,6 +64,59 @@ function isRunSnapshotPath(filePath) {
   if (!filePath) return false
   const norm = normalizePath(filePath)
   return RUN_SNAPSHOT_PATTERN.test(norm) || CLUB_NEWS_ARCHIVE_PATTERN.test(norm)
+}
+
+function extractPatchPaths(patchText) {
+  if (typeof patchText !== 'string' || !patchText) return []
+  const found = []
+  const headerRe = /^\*{3}\s+(?:Add|Update|Delete)\s+File:\s*(.+)$|^\*{3}\s+Move\s+to:\s*(.+)$/gim
+  let match
+  while ((match = headerRe.exec(patchText)) !== null) {
+    const raw = (match[1] ?? match[2] ?? '').trim()
+    if (raw) found.push(raw)
+  }
+  return found
+}
+
+function extractToolPaths(toolName, toolInput) {
+  const paths = []
+  for (const key of ['file_path', 'path', 'filePath', 'target_path', 'directory', 'dir', 'glob', 'pattern']) {
+    if (typeof toolInput[key] === 'string' && toolInput[key].trim()) {
+      paths.push(toolInput[key].trim())
+    }
+  }
+  if (toolName === 'apply_patch') {
+    for (const key of ['patch', 'input', 'diff', 'content']) {
+      if (typeof toolInput[key] === 'string') {
+        paths.push(...extractPatchPaths(toolInput[key]))
+      }
+    }
+  }
+  return paths
+}
+
+function commandTouchesSecret(command) {
+  if (typeof command !== 'string' || !command.trim()) return false
+  // Inspect each token individually so mentioning `.env.example` never disables guarding `.env`
+  const tokens = command.split(/[\s'"`|;&()<>]+/).filter(Boolean)
+  for (const tok of tokens) {
+    const cleaned = tok.replace(/^[^a-zA-Z0-9._/\\:-]+|[^a-zA-Z0-9._/\\:-]+$/g, '')
+    if (!cleaned) continue
+    if (isSecretPath(cleaned)) return true
+  }
+  return false
+}
+
+function commandTouchesRunSnapshotsOrGates(command) {
+  if (typeof command !== 'string' || !command.trim()) return false
+  const normCmd = command.replace(/\\/g, '/')
+  if (SHELL_APPROVE_CLI_PATTERN.test(normCmd)) return true
+  if (SHELL_RUN_MUTATION_PATTERN.test(normCmd)) return true
+  const tokens = command.split(/[\s'"`|;&()<>]+/).filter(Boolean)
+  for (const tok of tokens) {
+    if (isRunSnapshotPath(tok)) return true
+  }
+  return false
 }
 
 function buildDecision({ approvalPolicy, configApproval, reason, en, vi, code = 'YSH_GUARDRAIL_DENIED' }) {
@@ -94,15 +171,12 @@ export function evaluateYshGuard({ toolName, toolInput, config, approvalPolicy }
   if (!GUARDED_READ_TOOLS.has(toolName) || !toolInput || typeof toolInput !== 'object') {
     return null
   }
-  const filePath = typeof toolInput.file_path === 'string' ? toolInput.file_path : ''
+  const candidatePaths = extractToolPaths(toolName, toolInput)
   const command = typeof toolInput.command === 'string' ? toolInput.command : ''
 
   if (guardCfg.protectEnv !== false) {
-    const hitsSecretFile = isSecretPath(filePath)
-    const hitsSecretCmd =
-      (toolName === 'bash' || toolName === 'pwsh') &&
-      /(?:^|[\s'"`/\\])\.env(?=$|[\s'"`])/.test(command) &&
-      !/\.env\.example/.test(command)
+    const hitsSecretFile = candidatePaths.some((p) => isSecretPath(p))
+    const hitsSecretCmd = SHELL_TOOLS.has(toolName) && commandTouchesSecret(command)
     if (hitsSecretFile || hitsSecretCmd) {
       return buildDecision({
         approvalPolicy,
@@ -115,15 +189,18 @@ export function evaluateYshGuard({ toolName, toolInput, config, approvalPolicy }
     }
   }
 
-  if (guardCfg.protectRunSnapshots !== false && MUTATING_FILE_TOOLS.has(toolName)) {
-    if (isRunSnapshotPath(filePath)) {
+  if (guardCfg.protectRunSnapshots !== false) {
+    const hitsMutatingSnapshot =
+      MUTATING_FILE_TOOLS.has(toolName) && candidatePaths.some((p) => isRunSnapshotPath(p))
+    const hitsShellSnapshot = SHELL_TOOLS.has(toolName) && commandTouchesRunSnapshotsOrGates(command)
+    if (hitsMutatingSnapshot || hitsShellSnapshot) {
       return buildDecision({
         approvalPolicy,
         configApproval,
         reason:
-          'YouTube Script Harness guard: Không được sửa trực tiếp snapshot trong runs/*.json. Hãy dùng các tool ysh_* để bảo toàn 15 bất biến và 2 cổng duyệt.',
-        en: 'Direct edits to runs/*.json bypass the YouTube Script Harness state machine. Use ysh_* tools instead.',
-        vi: 'Sửa trực tiếp runs/*.json sẽ bỏ qua máy trạng thái và 2 cổng duyệt của YouTube Script Harness. Hãy dùng các tool ysh_*.',
+          'YouTube Script Harness guard: Không được sửa trực tiếp snapshot trong runs/*.json hoặc bỏ qua cổng duyệt qua shell. Hãy dùng các tool ysh_* để bảo toàn 15 bất biến và 2 cổng duyệt.',
+        en: 'Direct edits to runs/*.json or shell approval commands bypass the YouTube Script Harness state machine. Use ysh_* tools instead.',
+        vi: 'Sửa trực tiếp runs/*.json hoặc gọi duyệt qua shell sẽ bỏ qua máy trạng thái và 2 cổng duyệt của YouTube Script Harness. Hãy dùng các tool ysh_*.',
       })
     }
   }

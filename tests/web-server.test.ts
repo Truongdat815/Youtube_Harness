@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseDotEnv } from "../src/config.ts";
+import { runDoctorDiagnostics } from "../src/doctor.ts";
 import { startHarnessWebServer } from "../src/web/server.ts";
 
 test("Local Web Studio serves 2026 UI, doctor, chat, and full mock workflow API", async () => {
@@ -892,6 +894,59 @@ test("Local Web Studio saves masked 9Router settings and renders video for appro
       videoManifest: { resolution: string } | null;
     };
     assert.equal(getRun.videoManifest?.resolution, "1920x1080");
+  } finally {
+    server.close();
+  }
+});
+
+test("Web Studio & config audit regressions: SSRF host-change guards for Search/Gemini, IPv6/userinfo rejection, parseDotEnv Windows paths, and doctor invalid provider resilience", async () => {
+  // 1. parseDotEnv unescapes Windows backslashes in double-quoted values
+  const parsedEnv = parseDotEnv('FFMPEG_PATH="C:\\\\Program Files\\\\ffmpeg\\\\bin\\\\ffmpeg.exe"\n');
+  assert.equal(parsedEnv.FFMPEG_PATH, "C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe");
+
+  // 2. runDoctorDiagnostics degrades gracefully on invalid IMAGE_PROVIDER in .env
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-sec-audit-"));
+  const badEnv = path.join(tmpDir, ".env.bad");
+  fs.writeFileSync(badEnv, "IMAGE_PROVIDER=invalid_provider\n", "utf8");
+  const badDoc = runDoctorDiagnostics({ baseDir: process.cwd(), envFilePath: badEnv, preferFileEnv: true });
+  assert.equal(badDoc.liveReadyCore, false);
+  assert.ok(badDoc.checks.some((c) => c.name === "config:error" && !c.ok));
+
+  // 3. Web Studio SSRF guards: block SEARCH_BASE_URL/GEMINI_BASE_URL host switch without key, block IPv4-mapped IPv6 & userinfo
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-ssrf-runs-"));
+  const outputBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-ssrf-out-"));
+  const envFilePath = path.join(runsDir, ".env.ssrf");
+  fs.writeFileSync(
+    envFilePath,
+    [
+      "MODEL_API_KEY=sk-model-123456",
+      "SEARCH_API_KEY=tvly-search-123456",
+      "GEMINI_API_KEY=AIza-gemini-123456",
+    ].join("\n") + "\n",
+    "utf8",
+  );
+  const { server, url } = await startHarnessWebServer({
+    port: 0,
+    runsDir,
+    outputBaseDir,
+    envFilePath,
+    baseDir: process.cwd(),
+  });
+  try {
+    for (const badBody of [
+      { SEARCH_BASE_URL: "https://evil.example.com" },
+      { GEMINI_BASE_URL: "https://evil.example.com" },
+      { MODEL_BASE_URL: "https://[::ffff:127.0.0.1]/v1", MODEL_API_KEY: "sk-new" },
+      { MODEL_BASE_URL: "https://user:pass@api.deepseek.com/v1", MODEL_API_KEY: "sk-new" },
+      { NINEROUTER_URL: "http://user:pass@localhost:20128/v1" },
+    ]) {
+      const res = await fetch(`${url}/api/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(badBody),
+      });
+      assert.equal(res.status, 400, `Expected 400 for ${JSON.stringify(badBody)}`);
+    }
   } finally {
     server.close();
   }

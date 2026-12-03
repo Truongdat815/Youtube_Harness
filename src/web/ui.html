@@ -1356,7 +1356,7 @@
           <span style="font-size:12px;color:var(--muted);">Nguồn GitHub không cần API key; nguồn Tavily cần SEARCH_API_KEY</span>
         </div>
         <div id="cnClubsRegistryList" style="margin-bottom:10px;max-height:190px;overflow-y:auto;"></div>
-        <div style="border-top:1px solid var(--line);padding-top:10px;">
+        <div style="border-top:1px solid var(--border);padding-top:10px;">
           <div class="row between" style="margin-bottom:6px;">
             <strong style="font-size:12.5px;" id="cnRegFormTitle">Thêm / Cập nhật Nguồn tin</strong>
             <button type="button" class="btn-pill sm" id="btnCnRegReset">Làm mới</button>
@@ -1665,7 +1665,15 @@
         }
       } else if (getActiveRunningJob() || runningNow.length === 0) {
         renderChat();
-        renderCanvas();
+        const activeEl = document.activeElement;
+        const editingCanvas = Boolean(
+          activeEl &&
+          $("canvasBody")?.contains(activeEl) &&
+          /^(INPUT|TEXTAREA|SELECT)$/i.test(activeEl.tagName),
+        );
+        if (!editingCanvas) {
+          renderCanvas();
+        }
       }
     }
 
@@ -1678,6 +1686,15 @@
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
+    }
+
+    function isSafeHttpUrl(raw) {
+      try {
+        const u = new URL(String(raw ?? "").trim());
+        return u.protocol === "http:" || u.protocol === "https:";
+      } catch {
+        return false;
+      }
     }
 
     function md(s) {
@@ -1907,6 +1924,8 @@
     }
 
     function applyPayload(data) {
+      const prevConvId = app.activeConvId;
+      const prevStatus = app.snapshot?.status || null;
       app.activeConv = data.conversation;
       app.activeConvId = data.conversation.id;
       app.snapshot = data.snapshot || null;
@@ -1918,7 +1937,7 @@
         applyMode(data.conversation.mode);
       }
 
-      if (app.snapshot) {
+      if (app.snapshot && (prevConvId !== app.activeConvId || prevStatus !== app.snapshot.status)) {
         if (app.snapshot.status === "AWAITING_FINAL_APPROVAL" && app.snapshot.report?.warnings?.length) {
           app.canvasTab = "evidence";
         } else if (app.snapshot.status === "EXPORTED" || app.snapshot.status === "FINAL_APPROVED") {
@@ -2551,6 +2570,8 @@
       });
       on("cBtnGenImages", async () => {
         if (isActiveBusy()) return;
+        app.busy = true;
+        renderCanvas();
         try {
           const res = await api(`/api/runs/${encodeURIComponent(snap.runId)}/generate-images`, {
             method: "POST",
@@ -2567,10 +2588,15 @@
           toast(`Đã tạo xong ${okCount}/${visuals.length} ảnh minh họa`);
         } catch (e) {
           toast(e.message, "err");
+        } finally {
+          app.busy = false;
+          renderCanvas();
         }
       });
       on("cBtnRenderVideo", async () => {
         if (isActiveBusy()) return;
+        app.busy = true;
+        renderCanvas();
         try {
           const res = await api(`/api/runs/${encodeURIComponent(snap.runId)}/render-video`, {
             method: "POST",
@@ -2585,10 +2611,15 @@
           toast("Đã dựng xong video MP4 và phụ đề SRT");
         } catch (e) {
           toast(e.message, "err");
+        } finally {
+          app.busy = false;
+          renderCanvas();
         }
       });
       on("cBtnExport", async () => {
         if (isActiveBusy()) return;
+        app.busy = true;
+        renderCanvas();
         try {
           const res = await api(`/api/runs/${encodeURIComponent(snap.runId)}/export`, {
             method: "POST",
@@ -2603,6 +2634,9 @@
           toast("Đã xuất đủ 4 file bàn giao");
         } catch (e) {
           toast(e.message, "err");
+        } finally {
+          app.busy = false;
+          renderCanvas();
         }
       });
       on("cBtnCopy", async () => {
@@ -3232,8 +3266,10 @@
                     ${reviewBadge}
                   </div>
                   <div style="font-size:12px;margin-bottom:4px;">
-                    <a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);word-break:break-all;">${esc(p.url)}</a>
-                    ${p.trendingListUrl ? ` · <a href="${esc(p.trendingListUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--muted);">Danh sách Trending</a>` : ""}
+                    ${isSafeHttpUrl(p.url)
+                      ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);word-break:break-all;">${esc(p.url)}</a>`
+                      : `<span style="color:var(--muted);word-break:break-all;">${esc(p.url)}</span>`}
+                    ${p.trendingListUrl && isSafeHttpUrl(p.trendingListUrl) ? ` · <a href="${esc(p.trendingListUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--muted);">Danh sách Trending</a>` : ""}
                   </div>
                   <div style="font-size:12.5px;color:var(--text-2);white-space:pre-wrap;">${esc(bodyPreview.slice(0, 320))}${bodyPreview.length > 320 ? "..." : ""}</div>
                 </div>
@@ -3280,6 +3316,12 @@
         }
       }
       clubNewsState.posts = merged;
+      const validKeys = new Set(merged.map(clubPostKey));
+      for (const k of Array.from(clubNewsState.selectedKeys)) {
+        if (!validKeys.has(k)) {
+          clubNewsState.selectedKeys.delete(k);
+        }
+      }
       renderClubNewsModal();
     }
 
@@ -3402,14 +3444,20 @@
           clubNewsState.allSucceeded = importedResults.every((r) => r.status === "complete");
         }
         const seen = new Set(clubNewsState.posts.map(clubPostKey));
+        let addedCount = 0;
         for (const p of importedPosts) {
-          if (p && p.url && p.title && !seen.has(clubPostKey(p))) {
-            clubNewsState.posts.push(p);
-            seen.add(clubPostKey(p));
+          if (p && isSafeHttpUrl(p.url) && p.title && !seen.has(clubPostKey(p))) {
+            const sanitized = { ...p };
+            if (sanitized.trendingListUrl && !isSafeHttpUrl(sanitized.trendingListUrl)) {
+              delete sanitized.trendingListUrl;
+            }
+            clubNewsState.posts.push(sanitized);
+            seen.add(clubPostKey(sanitized));
+            addedCount += 1;
           }
         }
         renderClubNewsModal();
-        toast(`Đã nạp ${importedPosts.length} bài từ file JSON`);
+        toast(`Đã nạp ${addedCount} bài hợp lệ từ file JSON`);
       } catch (err) {
         toast("File JSON kết quả quét không hợp lệ: " + err.message, "err");
       }
@@ -3426,7 +3474,7 @@
       const eventDate = $("cnInEvent").value.trim() || undefined;
       const registrationDeadline = $("cnInDeadline").value.trim() || undefined;
       if (!url) { toast("Vui lòng nhập link bài viết.", "err"); return; }
-      try { new URL(url); } catch { toast("Link bài viết không hợp lệ.", "err"); return; }
+      if (!isSafeHttpUrl(url)) { toast("Link bài viết phải bắt đầu bằng http:// hoặc https://.", "err"); return; }
       updateManualPostWarning();
       const missingText = text.length < 10;
       const post = {

@@ -104,15 +104,27 @@ export async function extractTavilyArticles(
 ): Promise<TavilyExtractBatchResult> {
   const cap = Math.min(20, Math.max(1, Math.trunc(options.maxUrls ?? 5)));
   const requestedByNorm = new Map<string, string>();
+  const requestedByCanonical = new Map<string, string>();
+  const toCanonicalKey = (u: string): string => u.replace(/^http:\/\//i, "https://");
   const uniqueUrls: string[] = [];
 
   for (const raw of urls) {
     const norm = normalizeHttpUrl(raw);
     if (!norm || requestedByNorm.has(norm)) continue;
     requestedByNorm.set(norm, norm);
+    const canon = toCanonicalKey(norm);
+    if (!requestedByCanonical.has(canon)) {
+      requestedByCanonical.set(canon, norm);
+    }
     uniqueUrls.push(norm);
     if (uniqueUrls.length >= cap) break;
   }
+
+  const resolveRequestedUrl = (rawUrl: unknown): string | undefined => {
+    const norm = normalizeHttpUrl(typeof rawUrl === "string" ? rawUrl : undefined);
+    if (!norm) return undefined;
+    return requestedByNorm.get(norm) ?? requestedByCanonical.get(toCanonicalKey(norm));
+  };
 
   const outcomes = new Map<string, ExtractedArticleOutcome>();
   const errors: ClubScanItemError[] = [];
@@ -183,8 +195,8 @@ export async function extractTavilyArticles(
       : [];
     for (const failed of failedList) {
       if (!failed || typeof failed !== "object") continue;
-      const norm = normalizeHttpUrl(typeof failed.url === "string" ? failed.url : undefined);
-      if (!norm || !requestedByNorm.has(norm)) continue;
+      const norm = resolveRequestedUrl(failed.url);
+      if (!norm) continue;
       const reason = redactSecret(
         typeof failed.error === "string" && failed.error.trim()
           ? failed.error.trim()
@@ -205,9 +217,9 @@ export async function extractTavilyArticles(
       : [];
     for (const item of resultList) {
       if (!item || typeof item !== "object") continue;
-      const norm = normalizeHttpUrl(typeof item.url === "string" ? item.url : undefined);
+      const norm = resolveRequestedUrl(item.url);
       // Ignore any out-of-scope URL not present in our requested batch
-      if (!norm || !requestedByNorm.has(norm)) continue;
+      if (!norm) continue;
 
       const rawBody =
         (typeof item.raw_content === "string" ? item.raw_content : "") ||

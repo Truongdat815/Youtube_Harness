@@ -100,21 +100,61 @@ export function runDoctorDiagnostics(options: {
   env?: NodeJS.ProcessEnv;
   envFilePath?: string;
   baseDir?: string;
+  preferFileEnv?: boolean;
   checkBinary?: (bin: string) => { ok: boolean; detail: string };
 } = {}): DoctorReport {
   const baseDir = options.baseDir ?? process.cwd();
   const envFilePath = options.envFilePath ?? path.resolve(baseDir, ".env");
   const envFileExists = fs.existsSync(envFilePath);
-  const config: HarnessConfig = loadConfig({
-    mode: "live",
-    env: options.env,
-    envFilePath,
-  });
-
   const majorNode = Number.parseInt(process.versions.node.split(".")[0] ?? "0", 10);
+
+  let config: HarnessConfig;
+  try {
+    config = loadConfig({
+      mode: "live",
+      env: options.env,
+      envFilePath,
+      preferFileEnv: options.preferFileEnv,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      nodeVersion: process.versions.node,
+      envFileExists,
+      imageProvider: "gemini",
+      liveReadyCore: false,
+      liveReadyGeminiImages: false,
+      liveReadyImages: false,
+      liveReadyTts: false,
+      liveReadyVideo: false,
+      checks: [
+        {
+          name: "runtime:node",
+          ok: majorNode >= 24,
+          detail: `Node.js v${process.versions.node} (yêu cầu >= 24)`,
+        },
+        {
+          name: "env:file",
+          ok: envFileExists,
+          detail: envFileExists ? `Tìm thấy ${envFilePath}` : `Chưa có file .env (copy từ .env.example)`,
+        },
+        {
+          name: "config:error",
+          ok: false,
+          detail: msg,
+        },
+        ...checkFixtureIntegrity(baseDir),
+      ],
+    };
+  }
+
   const modelReady = isConfiguredSecret(config.modelApiKey) && config.modelName.trim().length > 0;
   const searchReady = isConfiguredSecret(config.searchApiKey);
   const geminiReady = isConfiguredSecret(config.geminiApiKey);
+  const geminiRasterCapable =
+    geminiReady &&
+    (config.geminiImageModel.toLowerCase().startsWith("imagen") ||
+      config.geminiImageModel.toLowerCase().includes("image"));
   const nineRouterReady =
     isConfiguredSecret(config.nineRouterApiKey) &&
     config.nineRouterUrl.trim().length > 0;
@@ -124,6 +164,8 @@ export function runDoctorDiagnostics(options: {
     nineRouterReady && config.nineRouterTtsModel.trim().length > 0;
   const activeImagesReady =
     config.imageProvider === "9router" ? nineRouterImageReady : geminiReady;
+  const activeRasterImagesReady =
+    config.imageProvider === "9router" ? nineRouterImageReady : geminiRasterCapable;
 
   const checkBin = options.checkBinary ?? defaultCheckBinary;
   const ffmpegStatus = checkBin(config.ffmpegBin);
@@ -185,7 +227,8 @@ export function runDoctorDiagnostics(options: {
 
   const liveReadyImages = majorNode >= 24 && activeImagesReady;
   const liveReadyTts = majorNode >= 24 && nineRouterTtsReady;
-  const liveReadyVideo = liveReadyImages && liveReadyTts && ffmpegStatus.ok && ffprobeStatus.ok;
+  const liveReadyVideo =
+    majorNode >= 24 && activeRasterImagesReady && liveReadyTts && ffmpegStatus.ok && ffprobeStatus.ok;
 
   return {
     nodeVersion: process.versions.node,

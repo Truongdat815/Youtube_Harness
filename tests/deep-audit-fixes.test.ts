@@ -602,7 +602,12 @@ test("Deep Audit [P1-19..22]: JSON extraction (<think>/fences/backticks), Tavily
       hitEndpoint = String(u);
       return new Response(
         JSON.stringify({
-          predictions: [{ bytesBase64Encoded: Buffer.from("jpegbytes").toString("base64"), mimeType: "IMAGE/JPEG" }],
+          predictions: [
+            {
+              bytesBase64Encoded: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString("base64"),
+              mimeType: "IMAGE/JPEG",
+            },
+          ],
         }),
         { status: 200 },
       );

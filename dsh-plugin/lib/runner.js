@@ -13,8 +13,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url))
-const BUNDLED_PROJECT_ROOT = path.resolve(PLUGIN_DIR, '..')
+const PLUGIN_LIB_DIR = path.dirname(fileURLToPath(import.meta.url))
+const PLUGIN_ROOT_DIR = path.resolve(PLUGIN_LIB_DIR, '..')
+const BUNDLED_PROJECT_ROOT = fs.existsSync(path.join(PLUGIN_ROOT_DIR, 'src', 'cli.ts'))
+  ? PLUGIN_ROOT_DIR
+  : path.resolve(PLUGIN_ROOT_DIR, '..')
 
 export function resolveProjectRoot(configProjectDir, sessionCwd) {
   const candidates = [

@@ -463,7 +463,7 @@ function createTools(ctx, pluginConfig) {
               type: 'object',
               properties: {
                 warningId: { type: 'string' },
-                action: { type: 'string', enum: ['keep', 'acknowledge', 'defer'] },
+                action: { type: 'string', enum: ['keep', 'acknowledge'] },
                 reason: { type: 'string' },
               },
               required: ['warningId', 'action', 'reason'],

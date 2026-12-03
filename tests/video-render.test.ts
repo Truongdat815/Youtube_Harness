@@ -470,3 +470,109 @@ test("renderApprovedVideo rejects concurrent duplicate jobs and FFmpeg/FFprobe f
   assert.equal(code, 1);
   assert.match(cliErr.join("\n"), /chưa có lần duyệt cuối/);
 });
+
+test("Video audit regressions: stale dead-PID lock reclaim, uncached corrupt audio retry, and ultra-short subtitle monotonicity", async () => {
+  // 1. Subtitles remain monotonic when sceneDurationMs < sentences.length
+  const shortCues = buildSceneSubtitleCues([
+    {
+      sceneId: "S01",
+      narration: "Câu một rất ngắn. Câu hai cũng ngắn. Câu ba nữa. Câu bốn nữa.",
+      startSec: 1,
+      durationSec: 0.002,
+    },
+  ]);
+  assert.equal(shortCues.length, 1);
+  assert.equal(shortCues[0].startSec, 1);
+  assert.equal(shortCues[0].endSec, 1.002);
+
+  // 2. Stale dead-PID .render.lock is reclaimed automatically
+  const { runsDir, runId } = await createThreeSceneRun();
+  const outBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "vid-stale-lock-"));
+  const lockDir = path.join(outBaseDir, runId, "video");
+  ensureDir(lockDir);
+  const lockPath = path.join(lockDir, ".render.lock");
+  fs.writeFileSync(
+    lockPath,
+    JSON.stringify({ runId, pid: 99999999, startedAt: new Date(Date.now() - 60_000).toISOString() }),
+    "utf8",
+  );
+
+  // 3. Corrupt audio failing probeMedia is NOT cached and is deleted so retry succeeds
+  let failProbeOnce = true;
+  let speechAttempts = 0;
+  const corruptThenGoodSpeech: SpeechAdapter = {
+    providerName: "9router",
+    modelName: "edge-tts/vi-VN-HoaiMyNeural",
+    voiceName: "vi-VN-HoaiMyNeural",
+    async synthesizeSceneSpeech(req: SceneSpeechRequest): Promise<GeneratedAudio> {
+      speechAttempts += 1;
+      const p = path.join(req.outputDir, "audio", `${req.scene.sceneId}.mp3`);
+      writeFileAtomic(p, Buffer.alloc(128, 7));
+      return {
+        sceneId: req.scene.sceneId,
+        provider: "9router",
+        model: "edge-tts/vi-VN-HoaiMyNeural",
+        voice: "vi-VN-HoaiMyNeural",
+        filePath: p,
+        mimeType: "audio/mpeg",
+        narrationHash: sha256Short(req.scene.narration, 12),
+        createdAt: new Date().toISOString(),
+      };
+    },
+  };
+  const baseFake = createFakeFfmpegRunner().execRunner;
+  const flakyProbeRunner: ProcessExecRunner = async (command, args) => {
+    const target = args[args.length - 1] ?? "";
+    if (path.basename(command).toLowerCase().includes("ffprobe") && target.endsWith("S02.mp3") && failProbeOnce) {
+      failProbeOnce = false;
+      return {
+        stdout: JSON.stringify({ streams: [], format: { duration: "0" } }),
+        stderr: "",
+      };
+    }
+    return baseFake(command, args);
+  };
+  const simpleImg: ImageAdapter = {
+    providerName: "9router",
+    modelName: "gemini-3.1-flash-image",
+    async generateSceneImage(req: SceneVisualRequest) {
+      const p = path.join(req.outputDir, "images", `${req.scene.sceneId}.png`);
+      writeFileAtomic(p, createSimpleStoryboardPng(0));
+      return {
+        sceneId: req.scene.sceneId,
+        prompt: req.scene.visualCue,
+        provider: "9router",
+        model: "gemini-3.1-flash-image",
+        filePath: p,
+        mimeType: "image/png",
+        createdAt: new Date().toISOString(),
+      };
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      renderApprovedVideo(runId, {
+        runsDir,
+        outputBaseDir: outBaseDir,
+        mode: "live",
+        imageAdapter: simpleImg,
+        speechAdapter: corruptThenGoodSpeech,
+        execRunner: flakyProbeRunner,
+      }),
+    /không có track âm thanh hợp lệ/,
+  );
+  // Corrupt S02 audio file must have been deleted and not cached
+  assert.equal(fs.existsSync(path.join(outBaseDir, runId, "video", "audio", "S02.mp3")), false);
+
+  const manifest = await renderApprovedVideo(runId, {
+    runsDir,
+    outputBaseDir: outBaseDir,
+    mode: "live",
+    imageAdapter: simpleImg,
+    speechAdapter: corruptThenGoodSpeech,
+    execRunner: flakyProbeRunner,
+  });
+  assert.equal(manifest.scenes.length, 3);
+  assert.equal(speechAttempts, 4); // 3 initial + 1 retry for S02
+});

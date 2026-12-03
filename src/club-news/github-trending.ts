@@ -1,4 +1,6 @@
 import { DEFAULT_API_SETTINGS } from "../constants.ts";
+import { redactSecret } from "../utils/text.ts";
+import { normalizeHttpUrl } from "../utils/url.ts";
 import type {
   ClubPost,
   ClubScanItemError,
@@ -77,6 +79,17 @@ export function parseGitHubTrendingHtml(html: string): ParsedTrendingRepo[] {
     );
     if (!h2Match) continue;
     const repoSlug = h2Match[1].trim();
+    const [slugOwner, slugRepo] = repoSlug.split("/");
+    if (
+      !slugOwner ||
+      !slugRepo ||
+      slugOwner === "." ||
+      slugOwner === ".." ||
+      slugRepo === "." ||
+      slugRepo === ".."
+    ) {
+      continue;
+    }
     const key = repoSlug.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -144,7 +157,7 @@ async function fetchRepoReadme(
     let htmlUrl: string | undefined;
     if (ct.includes("application/json")) {
       const data = (await resp.json()) as RawGitHubReadme;
-      htmlUrl = typeof data.html_url === "string" ? data.html_url : undefined;
+      htmlUrl = normalizeHttpUrl(typeof data.html_url === "string" ? data.html_url : undefined);
       if (typeof data.content === "string") {
         rawText =
           data.encoding === "base64"
@@ -161,12 +174,13 @@ async function fetchRepoReadme(
     }
     return { ok: true, text: cleaned.slice(0, 3200), htmlUrl };
   } catch (err) {
-    const msg =
+    const rawMsg =
       controller.signal.aborted || (err instanceof Error && err.name === "AbortError")
         ? `GitHub README vượt quá thời gian chờ (${options.timeoutMs}ms) cho ${repoSlug}`
         : err instanceof Error
           ? err.message
           : String(err);
+    const msg = options.githubToken ? redactSecret(rawMsg, options.githubToken) : rawMsg;
     return { ok: false, error: msg };
   } finally {
     clearTimeout(timer);
@@ -207,9 +221,20 @@ export async function collectGitHubTrending(
       : DEFAULT_API_SETTINGS.searchTimeoutMs;
 
   const period: GitHubTrendingPeriod = source.trendingPeriod ?? "weekly";
-  const langSegment = source.trendingLanguage
-    ? `/${encodeURIComponent(source.trendingLanguage.trim().toLowerCase())}`
-    : "";
+  const rawLang = source.trendingLanguage?.trim().toLowerCase() ?? "";
+  if (rawLang && (rawLang === "." || rawLang === ".." || !/^[a-z0-9+#._-]{1,40}$/.test(rawLang))) {
+    return {
+      clubId: source.id,
+      clubName: source.name,
+      sourceKind: "github_trending",
+      window,
+      scannedAt: observedAt,
+      status: "failed",
+      posts: [],
+      errors: [{ message: `Ngôn ngữ GitHub Trending không hợp lệ: "${source.trendingLanguage}"` }],
+    };
+  }
+  const langSegment = rawLang ? `/${encodeURIComponent(rawLang)}` : "";
   const trendingUrl = `${trendingBase}/trending${langSegment}?since=${period}`;
 
   // Observed-time semantics: live Trending only belongs to the window containing observation day

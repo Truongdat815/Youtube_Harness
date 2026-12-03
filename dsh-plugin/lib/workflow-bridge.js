@@ -6,23 +6,30 @@
  * same RunStore, Zod contracts, prompts, state machine, and 15 Hard Invariants as CLI & Web Studio.
  */
 
+import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createDshModelAdapter } from './dsh-model-adapter.js'
 
 const moduleCache = new Map()
+const PROTECTED_REGISTRY_PATH_PATTERNS = [
+  /(?:^|\/)\.env(?:\.[^/]+)?$/i,
+  /(?:^|\/)runs\/[^/]+\.json$/i,
+  /(?:^|\/)runs\/_club-news(?:\/|$)/i,
+]
 
 async function loadHarnessModules(projectRoot) {
-  const cached = moduleCache.get(projectRoot)
+  const cacheKey = path.resolve(projectRoot)
+  const cached = moduleCache.get(cacheKey)
   if (cached) return cached
 
   const load = async (relPath) => {
     try {
-      return await import(pathToFileURL(path.join(projectRoot, relPath)).href)
+      return await import(pathToFileURL(path.join(cacheKey, relPath)).href)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       throw new Error(
-        `Không thể nạp module TypeScript "${relPath}" trong ${projectRoot} (yêu cầu Node.js >= 24): ${msg}`,
+        `Không thể nạp module TypeScript "${relPath}" trong ${cacheKey} (yêu cầu Node.js >= 24): ${msg}`,
       )
     }
   }
@@ -41,55 +48,83 @@ async function loadHarnessModules(projectRoot) {
     load('src/utils/fs.ts'),
     load('src/history.ts'),
     load('src/video/render-video.ts'),
-  ]).then(
-    ([
-      configMod,
-      contractsMod,
-      runStoreMod,
-      workflowMod,
-      modelMod,
-      searchMod,
-      imageMod,
-      clubContractsMod,
-      clubRegistryMod,
-      clubScanMod,
-      fsMod,
-      historyMod,
-      videoRenderMod,
-    ]) => ({
-      configMod,
-      contractsMod,
-      runStoreMod,
-      workflowMod,
-      modelMod,
-      searchMod,
-      imageMod,
-      clubContractsMod,
-      clubRegistryMod,
-      clubScanMod,
-      fsMod,
-      historyMod,
-      videoRenderMod,
-    }),
-  )
+  ])
+    .then(
+      ([
+        configMod,
+        contractsMod,
+        runStoreMod,
+        workflowMod,
+        modelMod,
+        searchMod,
+        imageMod,
+        clubContractsMod,
+        clubRegistryMod,
+        clubScanMod,
+        fsMod,
+        historyMod,
+        videoRenderMod,
+      ]) => ({
+        configMod,
+        contractsMod,
+        runStoreMod,
+        workflowMod,
+        modelMod,
+        searchMod,
+        imageMod,
+        clubContractsMod,
+        clubRegistryMod,
+        clubScanMod,
+        fsMod,
+        historyMod,
+        videoRenderMod,
+      }),
+    )
+    .catch((err) => {
+      moduleCache.delete(cacheKey)
+      throw err
+    })
 
-  moduleCache.set(projectRoot, promise)
+  moduleCache.set(cacheKey, promise)
   return promise
 }
 
-function resolveFromProject(projectRoot, rawPath) {
-  return path.isAbsolute(rawPath) ? rawPath : path.resolve(projectRoot, rawPath)
+function isWithinDir(targetPath, baseDir) {
+  const resolvedBase = path.resolve(baseDir)
+  const resolvedTarget = path.resolve(targetPath)
+  const rel = path.relative(resolvedBase, resolvedTarget)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+function resolveFromProject(projectRoot, rawPath, options = {}) {
+  const { allowTmpDir = true, forbidProtectedTargets = false } = options
+  const resolved = path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(projectRoot, rawPath)
+  const inProject = isWithinDir(resolved, projectRoot)
+  const inTmp = allowTmpDir && isWithinDir(resolved, os.tmpdir())
+  if (!inProject && !inTmp) {
+    throw new Error(`Đường dẫn vượt ra ngoài thư mục dự án cho phép: ${rawPath}`)
+  }
+  if (forbidProtectedTargets) {
+    const norm = resolved.replace(/\\/g, '/')
+    if (PROTECTED_REGISTRY_PATH_PATTERNS.some((re) => re.test(norm))) {
+      throw new Error(
+        `Không được ghi/đọc cấu hình nguồn tin tại đường dẫn được bảo vệ (${rawPath}).`,
+      )
+    }
+  }
+  return resolved
 }
 
 function resolveRunsDir(projectRoot, mods, runsDirArg) {
   if (typeof runsDirArg === 'string' && runsDirArg.trim()) {
-    return resolveFromProject(projectRoot, runsDirArg.trim())
+    return resolveFromProject(projectRoot, runsDirArg.trim(), { allowTmpDir: true })
   }
   const cfg = mods.configMod.loadConfig({
     mode: 'mock',
     envFilePath: path.join(projectRoot, '.env'),
+    preferFileEnv: true,
   })
-  return resolveFromProject(projectRoot, cfg.runsDir)
+  return resolveFromProject(projectRoot, cfg.runsDir, { allowTmpDir: true })
 }
 
 function formatErrorResponse(err) {
@@ -122,6 +157,7 @@ async function createInProcessWorkflow({
     mode,
     runsDir,
     envFilePath: path.join(projectRoot, '.env'),
+    preferFileEnv: true,
   })
 
   // DSH owns model configuration and credentials for Live mode (`MODEL_API_KEY` may be empty!).
@@ -168,12 +204,18 @@ async function createInProcessWorkflow({
 export async function runDshNewsSources({ projectRoot, args }) {
   try {
     const mods = await loadHarnessModules(projectRoot)
-    const customPath =
+    const rawCustomPath =
       typeof args?.sourcesFile === 'string' && args.sourcesFile.trim()
         ? args.sourcesFile.trim()
         : typeof args?.clubsFile === 'string' && args.clubsFile.trim()
           ? args.clubsFile.trim()
           : undefined
+    const customPath = rawCustomPath
+      ? resolveFromProject(projectRoot, rawCustomPath, {
+          allowTmpDir: true,
+          forbidProtectedTargets: true,
+        })
+      : undefined
     const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : 'list'
     const toClubViews = (sources) => sources.map(mods.clubRegistryMod.newsSourceToClubConfig)
 
@@ -311,12 +353,18 @@ export async function runDshScanNews({ projectRoot, args, pluginConfig }) {
     const mods = await loadHarnessModules(projectRoot)
     const runsDir = resolveRunsDir(projectRoot, mods, args?.runsDir)
     const clubNewsDir = path.join(runsDir, '_club-news')
-    const customPath =
+    const rawCustomPath =
       typeof args?.sourcesFile === 'string' && args.sourcesFile.trim()
         ? args.sourcesFile.trim()
         : typeof args?.clubsFile === 'string' && args.clubsFile.trim()
           ? args.clubsFile.trim()
           : undefined
+    const customPath = rawCustomPath
+      ? resolveFromProject(projectRoot, rawCustomPath, {
+          allowTmpDir: true,
+          forbidProtectedTargets: true,
+        })
+      : undefined
     const rawIds = Array.isArray(args?.sourceIds)
       ? args.sourceIds
       : Array.isArray(args?.clubIds)
@@ -418,6 +466,31 @@ export async function runDshNewsList({ projectRoot, args, pluginConfig }) {
     }
 
     const listing = mods.clubScanMod.listClubNewsForSelection(clubNewsDir, window)
+    const rawFilterIds = Array.isArray(args?.sourceIds)
+      ? args.sourceIds
+      : Array.isArray(args?.clubIds)
+        ? args.clubIds
+        : undefined
+    const filterIds = rawFilterIds
+      ? new Set(rawFilterIds.map((x) => String(x).trim().toLowerCase()).filter(Boolean))
+      : null
+    if (filterIds && filterIds.size > 0) {
+      const filteredClubs = (listing.clubs ?? []).filter((c) =>
+        filterIds.has(String(c.clubId ?? '').toLowerCase()),
+      )
+      const filteredPosts = (listing.posts ?? []).filter((p) =>
+        filterIds.has(String(p.clubId ?? '').toLowerCase()),
+      )
+      return {
+        ok: true,
+        exitCode: 0,
+        data: {
+          ...listing,
+          clubs: filteredClubs,
+          posts: filteredPosts,
+        },
+      }
+    }
     return { ok: true, exitCode: 0, data: listing }
   } catch (err) {
     return formatErrorResponse(err)
@@ -694,6 +767,7 @@ export async function runDshRenderVideo({ projectRoot, args, pluginConfig }) {
       outputBaseDir: outBaseDir,
       mode,
       envFilePath: path.join(projectRoot, '.env'),
+      preferFileEnv: true,
       forceRegenerateMedia: Boolean(args?.forceRegenerate),
       imageAdapter: pluginConfig?.videoRenderOverrides?.imageAdapter,
       speechAdapter: pluginConfig?.videoRenderOverrides?.speechAdapter,

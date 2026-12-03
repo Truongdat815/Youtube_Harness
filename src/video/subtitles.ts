@@ -71,31 +71,33 @@ export function buildSceneSubtitleCues(scenes: SceneSubtitleInput[]): SubtitleCu
       continue;
     }
 
-    const weights = sentences.map((s) => Math.max(1, s.replace(/\s+/g, "").length));
+    // If duration in milliseconds is shorter than sentence count, collapse to 1 valid cue to keep monotonic timestamps
+    const effectiveSentences =
+      sceneDurationMs < sentences.length ? [sentences.join(" ")] : sentences;
+
+    const weights = effectiveSentences.map((s) => Math.max(1, s.replace(/\s+/g, "").length));
     const totalWeight = weights.reduce((acc, w) => acc + w, 0);
 
     let cursorMs = sceneStartMs;
-    for (let i = 0; i < sentences.length; i += 1) {
-      const isLast = i === sentences.length - 1;
+    for (let i = 0; i < effectiveSentences.length; i += 1) {
+      const isLast = i === effectiveSentences.length - 1;
       let nextEndMs = isLast
         ? sceneEndMs
         : cursorMs + Math.max(1, Math.round((sceneDurationMs * weights[i]) / totalWeight));
 
-      const remainingSlices = sentences.length - 1 - i;
-      const maxAllowedEnd = sceneEndMs - remainingSlices;
+      const remainingSlices = effectiveSentences.length - 1 - i;
+      const maxAllowedEnd = Math.max(cursorMs + 1, sceneEndMs - remainingSlices);
       if (nextEndMs > maxAllowedEnd) {
-        nextEndMs = Math.max(cursorMs + 1, maxAllowedEnd);
+        nextEndMs = maxAllowedEnd;
       }
-      if (nextEndMs <= cursorMs) {
-        nextEndMs = Math.min(sceneEndMs, cursorMs + 1);
-      }
+      nextEndMs = Math.min(sceneEndMs, Math.max(cursorMs + 1, nextEndMs));
 
       cues.push({
         index: cueIndex,
         sceneId: scene.sceneId,
         startSec: cursorMs / 1000,
         endSec: nextEndMs / 1000,
-        text: sentences[i],
+        text: effectiveSentences[i],
       });
       cueIndex += 1;
       cursorMs = nextEndMs;

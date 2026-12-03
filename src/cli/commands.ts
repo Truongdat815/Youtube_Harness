@@ -27,6 +27,7 @@ import {
   upsertNewsSource,
 } from "../club-news/registry.ts";
 import {
+  formatVietnamDate,
   getPreviousWeekWindow,
   getVietnamWeekWindow,
   listClubNewsForSelection,
@@ -247,11 +248,13 @@ export async function executeCli(
             }
           }
           for (const p of listing.posts) {
+            const observedVn = p.observedAt ? formatVietnamDate(new Date(p.observedAt)) : "";
+            const publishedVn = p.publishedAt ? formatVietnamDate(new Date(p.publishedAt)) : "";
             const dateLabel =
-              p.dateStatus === "observed" && p.observedAt
-                ? `Nổi bật trong kỳ (${p.trendingPeriod ?? "weekly"}, quan sát ${p.observedAt.slice(0, 10)})`
-                : p.publishedAt
-                  ? `ngày đăng ${p.publishedAt.slice(0, 10)}`
+              p.dateStatus === "observed" && observedVn
+                ? `Nổi bật trong kỳ (${p.trendingPeriod ?? "weekly"}, quan sát ${observedVn})`
+                : publishedVn
+                  ? `ngày đăng ${publishedVn}`
                   : p.eventDate
                     ? `ngày sự kiện ${p.eventDate}`
                     : "Chưa xác nhận ngày đăng";

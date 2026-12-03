@@ -960,3 +960,50 @@ test('DSH ysh_export checks active IMAGE_PROVIDER and ysh_render_video renders a
     else process.env.NINEROUTER_IMAGE_MODEL = prevNrImg
   }
 })
+
+test('DSH plugin audit regressions: guards cover apply_patch, grep, dot-segments, bash secret/gate bypass, protected sourcesFile, and repo root', async () => {
+  const { evaluateYshGuard } = await import('../lib/guards.js')
+  const { resolveProjectRoot } = await import('../lib/runner.js')
+  const guard = (toolName, toolInput) =>
+    evaluateYshGuard({ toolName, toolInput, config: {}, approvalPolicy: 'always' })
+
+  // 1. resolveProjectRoot falls back to repo root containing src/cli.ts even when sessionCwd is outside repo
+  const resolvedRoot = resolveProjectRoot(undefined, os.tmpdir())
+  assert.equal(fs.existsSync(path.join(resolvedRoot, 'src', 'cli.ts')), true)
+
+  // 2. Normalized path catches runs/./run-1.json
+  assert.ok(guard('write_file', { file_path: 'runs/./run-1.json' }))
+
+  // 3. apply_patch targeting .env or runs/*.json is blocked
+  assert.ok(
+    guard('apply_patch', { patch: '*** Begin Patch\n*** Update File: .env\n@@\n-A=1\n+A=2\n*** End Patch' }),
+  )
+  assert.ok(
+    guard('apply_patch', { patch: '*** Begin Patch\n*** Update File: runs/run-1.json\n@@\n*** End Patch' }),
+  )
+
+  // 4. grep/glob targeting .env is blocked
+  assert.ok(guard('grep', { path: '.env', pattern: 'KEY' }))
+
+  // 5. bash token-level secret check blocks `.env.example .env` bypass and blocks snapshot/gate shell commands
+  assert.ok(guard('bash', { command: 'cat .env.example .env' }))
+  assert.equal(guard('bash', { command: 'cat .env.example' }), null)
+  assert.ok(guard('bash', { command: 'node -e "fs.writeFileSync(\'runs/r1.json\', \'{}\')"' }))
+  assert.ok(guard('bash', { command: 'node src/cli.ts approve final run-1' }))
+
+  // 6. ysh_news_sources rejects protected target paths like runs/hack.json or .env
+  const { ctx, tools, effects } = createMockContext({ approvalPolicy: 'always' })
+  plugin.apply(ctx, { defaultMode: 'mock', retryBaseDelayMs: 0 })
+  const toolByName = new Map(tools.map((t) => [t.name, t]))
+  const execCtx = { agent: { id: 'a-sec', session: { id: 's-sec' } } }
+
+  const badSrc = await toolByName.get('ysh_news_sources').execute({ action: 'list', sourcesFile: 'runs/hack.json' }, execCtx)
+  assert.equal(badSrc.ok, false)
+  assert.match(badSrc.error, /bảo vệ/)
+
+  const badEnv = await toolByName.get('ysh_news_sources').execute({ action: 'list', sourcesFile: '.env' }, execCtx)
+  assert.equal(badEnv.ok, false)
+  assert.match(badEnv.error, /bảo vệ/)
+
+  effects[0].cleanup()
+})

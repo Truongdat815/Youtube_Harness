@@ -161,6 +161,7 @@ export class NineRouterSpeechAdapter implements SpeechAdapter {
     try {
       const response = await this.fetchImpl(endpoint, {
         method: "POST",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.apiKey}`,
@@ -183,7 +184,12 @@ export class NineRouterSpeechAdapter implements SpeechAdapter {
 
       const contentType = response.headers.get("content-type");
       const lowerCt = (contentType ?? "").toLowerCase();
-      if (lowerCt.startsWith("application/json") || lowerCt.startsWith("text/")) {
+      if (
+        lowerCt.includes("json") ||
+        lowerCt.includes("xml") ||
+        lowerCt.includes("html") ||
+        lowerCt.startsWith("text/")
+      ) {
         const bodyText = redactSecret(await response.text().catch(() => ""), this.apiKey);
         throw new Error(
           `9Router TTS API trả về nội dung ${lowerCt} thay vì audio tại cảnh ${request.scene.sceneId}: ${bodyText.slice(0, 200)}`,

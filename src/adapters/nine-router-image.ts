@@ -14,6 +14,15 @@ const DEFAULT_IMAGE_SIZE = "1792x1024";
 
 export function resolveNineRouterEndpoint(baseUrl: string, endpointPath: string): string {
   const cleaned = baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/i, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    throw new Error(`NINEROUTER_URL không hợp lệ: "${baseUrl}"`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`NINEROUTER_URL chỉ hỗ trợ http:// hoặc https://: "${baseUrl}"`);
+  }
   const cleanPath = endpointPath.trim().replace(/^\/+/, "").replace(/^v1\//i, "");
   return `${cleaned}/v1/${cleanPath}`;
 }
@@ -103,6 +112,7 @@ export class NineRouterImageAdapter implements ImageAdapter {
     try {
       const response = await this.fetchImpl(endpoint, {
         method: "POST",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.apiKey}`,
@@ -126,7 +136,11 @@ export class NineRouterImageAdapter implements ImageAdapter {
 
       let payload: NineRouterImageResponse;
       try {
-        payload = (await response.json()) as NineRouterImageResponse;
+        const rawJson = (await response.json()) as unknown;
+        if (!rawJson || typeof rawJson !== "object") {
+          throw new Error("JSON payload rỗng hoặc không phải object");
+        }
+        payload = rawJson as NineRouterImageResponse;
       } catch (parseErr) {
         throw new Error(
           `9Router Image API trả về JSON không hợp lệ tại cảnh ${request.scene.sceneId}: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,

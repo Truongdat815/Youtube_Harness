@@ -600,7 +600,7 @@ export class MockModelAdapter implements ModelAdapter {
         continue;
       }
 
-      const quotedMatch = scene.narration.match(/Theo thông báo gốc:\s*"([^"]+)"/);
+      const quotedMatch = scene.narration.match(/Theo thông báo gốc:\s*"([\s\S]+)"\./);
       if (quotedMatch && quotedMatch[1]) {
         const quoted = quotedMatch[1];
         const cid = `C${String(claimIdx++).padStart(2, "0")}`;

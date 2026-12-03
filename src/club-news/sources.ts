@@ -137,15 +137,31 @@ export function getClubPostDedupKey(post: ClubPost): string {
   return `url:${normUrl}`;
 }
 
+function hasUsableBody(post: ClubPost): boolean {
+  return post.contentStatus !== "unavailable" && post.text.trim().length >= 10;
+}
+
 function mergeClubPostVersions(existing: ClubPost, incoming: ClubPost): ClubPost {
   const existingTime = Date.parse(existing.retrievedAt);
   const incomingTime = Date.parse(incoming.retrievedAt);
-  const preferIncoming =
-    (Number.isFinite(incomingTime) && Number.isFinite(existingTime) && incomingTime >= existingTime) ||
-    (!existing.text && Boolean(incoming.text));
+  const existingUsable = hasUsableBody(existing);
+  const incomingUsable = hasUsableBody(incoming);
+
+  // Never allow a transient failed/unavailable rescan to wipe previously extracted article_text
+  let preferIncoming: boolean;
+  if (existingUsable && !incomingUsable) {
+    preferIncoming = false;
+  } else if (!existingUsable && incomingUsable) {
+    preferIncoming = true;
+  } else {
+    preferIncoming =
+      (Number.isFinite(incomingTime) && Number.isFinite(existingTime) && incomingTime >= existingTime) ||
+      (!existing.text && Boolean(incoming.text));
+  }
 
   const primary = preferIncoming ? incoming : existing;
   const secondary = preferIncoming ? existing : incoming;
+  const needsReview = primary.needsReview ?? false;
 
   return {
     ...secondary,
@@ -153,6 +169,7 @@ function mergeClubPostVersions(existing: ClubPost, incoming: ClubPost): ClubPost
     clubName: primary.clubName ?? secondary.clubName,
     publishedAt: primary.publishedAt ?? secondary.publishedAt,
     eventDate: primary.eventDate ?? secondary.eventDate,
+    eventEndDate: primary.eventEndDate ?? secondary.eventEndDate,
     registrationDeadline: primary.registrationDeadline ?? secondary.registrationDeadline,
     organizer: primary.organizer ?? secondary.organizer,
     providerPostId: primary.providerPostId ?? secondary.providerPostId,
@@ -163,6 +180,8 @@ function mergeClubPostVersions(existing: ClubPost, incoming: ClubPost): ClubPost
     originId: primary.originId !== undefined ? primary.originId : secondary.originId,
     originConfirmed:
       primary.originConfirmed !== undefined ? primary.originConfirmed : secondary.originConfirmed,
+    needsReview: primary.needsReview,
+    reviewReason: needsReview ? (primary.reviewReason ?? secondary.reviewReason) : undefined,
   };
 }
 

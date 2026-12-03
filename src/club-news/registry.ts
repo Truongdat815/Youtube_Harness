@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { readJsonFile, writeJsonAtomic } from "../utils/fs.ts";
 import {
@@ -128,17 +129,35 @@ function domainMatches(hostname: string, domain: string): boolean {
 }
 
 function pathMatches(pathname: string, prefixPath: string): boolean {
-  if (prefixPath === "/") return true;
-  return pathname === prefixPath || pathname.startsWith(`${prefixPath}/`);
+  const cleanPrefix = prefixPath.length > 1 ? prefixPath.replace(/\/+$/, "") : prefixPath;
+  if (cleanPrefix === "/") return true;
+  return pathname === cleanPrefix || pathname.startsWith(`${cleanPrefix}/`);
+}
+
+function normalizeScopeDomain(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return "";
+  try {
+    const u = /^https?:\/\//i.test(trimmed) ? new URL(trimmed) : new URL(`https://${trimmed}`);
+    return u.hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return trimmed
+      .replace(/^https?:\/\//i, "")
+      .replace(/^www\./i, "")
+      .split("/")[0]
+      .replace(/:\d+$/, "");
+  }
 }
 
 /**
- * Verifies a URL matches `includeDomains` and `includePathPrefixes` (all comparisons lowercase, `www.` stripped).
+ * Verifies a URL matches `includeDomains`, `includePathPrefixes`, and is not blocked by `excludeDomains`
+ * (all comparisons lowercase, `www.` stripped, trailing slashes normalized).
  */
 export function matchesSourceUrlScope(
   rawUrl: string,
   includeDomains: string[] = [],
   includePathPrefixes: string[] = [],
+  excludeDomains: string[] = [],
 ): boolean {
   let parsed: URL;
   try {
@@ -146,21 +165,46 @@ export function matchesSourceUrlScope(
   } catch {
     return false;
   }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
   const hostname = parsed.hostname.replace(/^www\./i, "").toLowerCase();
   const pathname = parsed.pathname.toLowerCase();
 
+  if (excludeDomains.length > 0) {
+    const blocked = excludeDomains.some((d) => {
+      const clean = normalizeScopeDomain(d);
+      return clean ? domainMatches(hostname, clean) : false;
+    });
+    if (blocked) return false;
+  }
+
   if (includeDomains.length > 0) {
-    const allowedDomain = includeDomains.some((d) => domainMatches(hostname, d.toLowerCase()));
+    const allowedDomain = includeDomains.some((d) => {
+      const clean = normalizeScopeDomain(d);
+      return clean ? domainMatches(hostname, clean) : false;
+    });
     if (!allowedDomain) return false;
   }
 
   if (includePathPrefixes.length > 0) {
     const allowedPrefix = includePathPrefixes.some((rawPrefix) => {
-      const entry = rawPrefix.trim().toLowerCase();
+      let entry = rawPrefix.trim().toLowerCase();
       if (!entry) return false;
+      if (/^https?:\/\//i.test(entry)) {
+        try {
+          const parsedPrefix = new URL(entry);
+          const hostPart = parsedPrefix.hostname.replace(/^www\./i, "").toLowerCase();
+          const pathPart = parsedPrefix.pathname.toLowerCase() || "/";
+          return domainMatches(hostname, hostPart) && pathMatches(pathname, pathPart);
+        } catch {
+          return false;
+        }
+      }
       if (entry.startsWith("/")) {
         return pathMatches(pathname, entry);
       }
+      entry = entry.replace(/^www\./i, "");
       const slashIdx = entry.indexOf("/");
       if (slashIdx < 0) {
         return domainMatches(hostname, entry);
@@ -266,14 +310,40 @@ export interface ResolvedNewsSourcesPaths {
   legacyFallback: boolean;
 }
 
+const PROTECTED_REGISTRY_TARGETS = [
+  /(?:^|\/)\.env(?:\.[^/]+)?$/i,
+  /(?:^|\/)runs\/[^/]+\.json$/i,
+  /(?:^|\/)runs\/_club-news(?:\/|$)/i,
+];
+
+function isPathInsideDir(targetPath: string, baseDir: string): boolean {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const rel = path.relative(resolvedBase, resolvedTarget);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function assertSafeCustomRegistryPath(projectRoot: string, customPath: string): string {
+  const trimmed = customPath.trim();
+  const resolved = path.isAbsolute(trimmed)
+    ? path.resolve(trimmed)
+    : path.resolve(projectRoot, trimmed);
+  if (!isPathInsideDir(resolved, projectRoot) && !isPathInsideDir(resolved, os.tmpdir())) {
+    throw new Error(`Đường dẫn cấu hình nguồn tin vượt ra ngoài phạm vi cho phép: ${customPath}`);
+  }
+  const norm = resolved.replace(/\\/g, "/");
+  if (PROTECTED_REGISTRY_TARGETS.some((re) => re.test(norm))) {
+    throw new Error(`Không được dùng đường dẫn được bảo vệ làm file nguồn tin: ${customPath}`);
+  }
+  return resolved;
+}
+
 export function resolveNewsSourcesPaths(
   projectRoot: string,
   customPath?: string,
 ): ResolvedNewsSourcesPaths {
   if (typeof customPath === "string" && customPath.trim().length > 0) {
-    const resolved = path.isAbsolute(customPath.trim())
-      ? customPath.trim()
-      : path.resolve(projectRoot, customPath.trim());
+    const resolved = assertSafeCustomRegistryPath(projectRoot, customPath);
     return {
       readPath: resolved,
       writePath: resolved,
@@ -312,9 +382,7 @@ export function resolveNewsSourcesPaths(
 
 export function resolveClubsFilePath(projectRoot: string, customPath?: string): string {
   if (typeof customPath === "string" && customPath.trim().length > 0) {
-    return path.isAbsolute(customPath.trim())
-      ? customPath.trim()
-      : path.resolve(projectRoot, customPath.trim());
+    return assertSafeCustomRegistryPath(projectRoot, customPath);
   }
   return resolveNewsSourcesPaths(projectRoot).readPath;
 }

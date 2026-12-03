@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig } from "../config.ts";
-import { readJsonFile, writeJsonAtomic } from "../utils/fs.ts";
+import { assertPathWithinBaseDir, readJsonFile, writeJsonAtomic } from "../utils/fs.ts";
 import { sha256Short } from "../utils/text.ts";
 import {
   ClubNewsSelectionInputSchema,
@@ -69,13 +69,21 @@ function formatUtcDate(dt: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+const MAX_SCAN_WINDOW_DAYS = 366;
+
 /**
  * Validates YYYY-MM-DD strings and returns a ScanWindow in Asia/Ho_Chi_Minh.
  */
 export function validateScanWindow(from: string, to: string): ScanWindow {
   const parsed = ScanWindowSchema.parse({ from, to, timezone: "Asia/Ho_Chi_Minh" });
-  parseCalendarDateUtc(parsed.from);
-  parseCalendarDateUtc(parsed.to);
+  const start = parseCalendarDateUtc(parsed.from);
+  const end = parseCalendarDateUtc(parsed.to);
+  const spanDays = Math.round((end.getTime() - start.getTime()) / DAY_MS);
+  if (spanDays > MAX_SCAN_WINDOW_DAYS) {
+    throw new Error(
+      `Khoảng ngày quét quá dài (${spanDays} ngày). Tối đa cho phép ${MAX_SCAN_WINDOW_DAYS} ngày.`,
+    );
+  }
   return parsed;
 }
 
@@ -334,14 +342,42 @@ export async function scanLatestClubs(
 
 /**
  * Persists a scan bundle atomically under <outDir>/<YYYY-Www>/<timestamp>-<rand>.json.
+ * For multi-week / `--latest` bundles, also indexes into the newest / post-overlapped week folders
+ * (capped at 6 distinct weeks) so current-week queries always find freshly scanned items.
  */
 export function saveClubScanBundle(outDir: string, bundle: ClubScanBundle): string {
-  const weekKey = getIsoWeekKey(bundle.window.from);
-  const stamp = bundle.scannedAt.replace(/[-:T.Z]/g, "").slice(0, 14);
+  const primaryWeekKey = getIsoWeekKey(bundle.window.from);
+  const stamp = bundle.scannedAt.replace(/[^0-9]/g, "").slice(0, 14) || "00000000000000";
   const rand = crypto.randomBytes(3).toString("hex");
-  const targetPath = path.join(outDir, weekKey, `scan-${stamp}-${rand}.json`);
-  writeJsonAtomic(targetPath, bundle);
-  return targetPath;
+  const fileName = `scan-${stamp}-${rand}.json`;
+  const primaryPath = assertPathWithinBaseDir(path.join(primaryWeekKey, fileName), outDir);
+  writeJsonAtomic(primaryPath, bundle);
+
+  const extraWeekKeys = new Set<string>();
+  const endWeekKey = getIsoWeekKey(bundle.window.to);
+  if (endWeekKey !== primaryWeekKey) extraWeekKeys.add(endWeekKey);
+  const scannedDateVn = formatVietnamDate(new Date(bundle.scannedAt));
+  if (/^\d{4}-\d{2}-\d{2}$/.test(scannedDateVn)) {
+    const scanWeekKey = getIsoWeekKey(scannedDateVn);
+    if (scanWeekKey !== primaryWeekKey) extraWeekKeys.add(scanWeekKey);
+  }
+  for (const res of bundle.results) {
+    for (const p of res.posts) {
+      const d = getPostFilterDate(p);
+      if (d) {
+        const k = getIsoWeekKey(d);
+        if (k !== primaryWeekKey) extraWeekKeys.add(k);
+      }
+      if (extraWeekKeys.size >= 5) break;
+    }
+    if (extraWeekKeys.size >= 5) break;
+  }
+
+  for (const extraKey of extraWeekKeys) {
+    const extraPath = assertPathWithinBaseDir(path.join(extraKey, fileName), outDir);
+    writeJsonAtomic(extraPath, bundle);
+  }
+  return primaryPath;
 }
 
 export interface ClubStatusSummary {
@@ -389,25 +425,68 @@ function comparePostsNewestFirst(a: ClubPost, b: ClubPost): number {
   return (a.providerPostId ?? a.url).localeCompare(b.providerPostId ?? b.url);
 }
 
+function normalizeFlexibleCalendarDate(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const dmy = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+  }
+  return undefined;
+}
+
+function isoWeekRangeUtc(weekKey: string): { from: string; to: string } | null {
+  const match = /^(\d{4})-W(\d{2})$/.exec(weekKey);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const week = Number(match[2]);
+  if (week < 1 || week > 53) return null;
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const jan4Dow = jan4.getUTCDay() || 7;
+  const week1Monday = jan4.getTime() - (jan4Dow - 1) * DAY_MS;
+  const startMs = week1Monday + (week - 1) * 7 * DAY_MS;
+  const endMs = startMs + 6 * DAY_MS;
+  return {
+    from: formatUtcDate(new Date(startMs)),
+    to: formatUtcDate(new Date(endMs)),
+  };
+}
+
 /**
  * Loads and merges scan files from the overlapping ISO-week folders inside `clubNewsDir`.
  * Keeps previously saved posts when a newer scan fails, and reflects latest caption revisions.
  */
 export function loadWeeklyClubNews(clubNewsDir: string, window: ScanWindow): WeeklyClubNewsFeed {
-  const weekKeys = getOverlappingIsoWeekKeys(window);
   const bundles: ClubScanBundle[] = [];
 
-  for (const key of weekKeys) {
+  // List only existing YYYY-Www directories on disk to avoid O(windowDays) filesystem probes
+  const candidateWeekDirs: string[] = [];
+  if (fs.existsSync(clubNewsDir)) {
+    for (const entry of fs.readdirSync(clubNewsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const range = isoWeekRangeUtc(entry.name);
+      if (!range) continue;
+      if (range.to >= window.from && range.from <= window.to) {
+        candidateWeekDirs.push(entry.name);
+      }
+    }
+  }
+  candidateWeekDirs.sort();
+
+  const seenBundleKeys = new Set<string>();
+  for (const key of candidateWeekDirs) {
     const weekDir = path.join(clubNewsDir, key);
-    if (!fs.existsSync(weekDir)) continue;
     const files = fs
       .readdirSync(weekDir)
       .filter((f) => f.endsWith(".json") && !f.startsWith("."))
       .sort();
     for (const file of files) {
+      if (seenBundleKeys.has(file)) continue;
       try {
         const raw = readJsonFile(path.join(weekDir, file));
         bundles.push(ClubScanBundleSchema.parse(raw));
+        seenBundleKeys.add(file);
       } catch {
         // Ignore corrupt/non-bundle JSON files so archive remains readable
       }
@@ -441,7 +520,13 @@ export function loadWeeklyClubNews(clubNewsDir: string, window: ScanWindow): Wee
       if (p.dateStatus === "unconfirmed") return true;
       const d = getPostFilterDate(p);
       if (!d) return true;
-      return d >= window.from && d <= window.to;
+      if (d >= window.from && d <= window.to) return true;
+      // Preserve multi-day events overlapping the window or deadline-matched items
+      const endDate = normalizeFlexibleCalendarDate(p.eventEndDate);
+      if (endDate && d <= window.to && endDate >= window.from) return true;
+      const deadline = normalizeFlexibleCalendarDate(p.registrationDeadline);
+      if (deadline && deadline >= window.from && deadline <= window.to) return true;
+      return false;
     })
     .sort(comparePostsNewestFirst);
 

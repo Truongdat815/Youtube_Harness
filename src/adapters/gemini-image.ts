@@ -212,6 +212,38 @@ class GeminiImageHttpError extends Error {
   }
 }
 
+const MAX_GEMINI_IMAGE_BYTES = 25 * 1024 * 1024;
+
+function detectGeminiRasterHeader(buffer: Buffer): { mimeType: string } | null {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > MAX_GEMINI_IMAGE_BYTES) {
+    return null;
+  }
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return { mimeType: "image/png" };
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mimeType: "image/jpeg" };
+  }
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buffer.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return { mimeType: "image/webp" };
+  }
+  return null;
+}
+
 export class GeminiImageAdapter implements ImageAdapter {
   readonly providerName = "gemini" as const;
   readonly modelName: string;
@@ -229,7 +261,17 @@ export class GeminiImageAdapter implements ImageAdapter {
   ) {
     this.apiKey = config.geminiApiKey;
     this.modelName = config.geminiImageModel.trim().replace(/^models\//i, "");
-    this.baseUrl = config.geminiBaseUrl.trim().replace(/\/+$/, "");
+    const normalizedBase = config.geminiBaseUrl.trim().replace(/\/+$/, "");
+    let parsedBase: URL;
+    try {
+      parsedBase = new URL(normalizedBase);
+    } catch {
+      throw new Error(`GEMINI_BASE_URL không hợp lệ: "${config.geminiBaseUrl}"`);
+    }
+    if (parsedBase.protocol !== "http:" && parsedBase.protocol !== "https:") {
+      throw new Error(`GEMINI_BASE_URL chỉ hỗ trợ http:// hoặc https://: "${config.geminiBaseUrl}"`);
+    }
+    this.baseUrl = normalizedBase;
     this.timeoutMs =
       Number.isFinite(config.geminiTimeoutMs) && config.geminiTimeoutMs > 0
         ? config.geminiTimeoutMs
@@ -247,6 +289,7 @@ export class GeminiImageAdapter implements ImageAdapter {
         const endpoint = `${this.baseUrl}/models/${encodeURIComponent(this.modelName)}:predict`;
         const response = await this.fetchImpl(endpoint, {
           method: "POST",
+          redirect: "error",
           headers: {
             "Content-Type": "application/json",
             "x-goog-api-key": this.apiKey,
@@ -266,7 +309,11 @@ export class GeminiImageAdapter implements ImageAdapter {
         }
         let data: ImagenPredictResponse;
         try {
-          data = (await response.json()) as ImagenPredictResponse;
+          const rawJson = (await response.json()) as unknown;
+          if (!rawJson || typeof rawJson !== "object") {
+            throw new Error("JSON payload rỗng hoặc không phải object");
+          }
+          data = rawJson as ImagenPredictResponse;
         } catch (parseErr) {
           throw new Error(
             `Gemini Imagen API trả về dữ liệu không phải JSON: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
@@ -278,18 +325,20 @@ export class GeminiImageAdapter implements ImageAdapter {
           throw new Error("Gemini Imagen API không trả dữ liệu ảnh base64.");
         }
         const buffer = Buffer.from(b64, "base64");
-        if (buffer.length === 0) {
+        const detected = detectGeminiRasterHeader(buffer);
+        if (!detected) {
           throw new Error("Gemini Imagen API trả dữ liệu ảnh base64 rỗng/không hợp lệ.");
         }
         return {
           buffer,
-          mimeType: pred?.mimeType ?? "image/png",
+          mimeType: detected.mimeType,
         };
       }
 
       const endpoint = `${this.baseUrl}/models/${encodeURIComponent(this.modelName)}:generateContent`;
       const response = await this.fetchImpl(endpoint, {
         method: "POST",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": this.apiKey,
@@ -313,7 +362,11 @@ export class GeminiImageAdapter implements ImageAdapter {
 
       let data: GeminiGenerateContentResponse;
       try {
-        data = (await response.json()) as GeminiGenerateContentResponse;
+        const rawJson = (await response.json()) as unknown;
+        if (!rawJson || typeof rawJson !== "object") {
+          throw new Error("JSON payload rỗng hoặc không phải object");
+        }
+        data = rawJson as GeminiGenerateContentResponse;
       } catch (parseErr) {
         throw new Error(
           `Gemini Image API trả về dữ liệu không phải JSON: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
@@ -325,11 +378,13 @@ export class GeminiImageAdapter implements ImageAdapter {
           const inlineData = part.inlineData;
           const inlineSnake = part.inline_data;
           const b64 = (inlineData?.data ?? inlineSnake?.data ?? "").trim();
-          const mime = (inlineData?.mimeType ?? inlineSnake?.mime_type ?? "image/png").trim();
-          if (b64 && (!mime || mime.toLowerCase().startsWith("image/"))) {
+          const mime = (inlineData?.mimeType ?? inlineSnake?.mime_type ?? "image/png").trim().toLowerCase();
+          if (!b64 || mime.includes("svg")) continue;
+          if (!mime || mime.startsWith("image/")) {
             const buffer = Buffer.from(b64, "base64");
-            if (buffer.length > 0) {
-              return { buffer, mimeType: mime || "image/png" };
+            const detected = detectGeminiRasterHeader(buffer);
+            if (detected) {
+              return { buffer, mimeType: detected.mimeType };
             }
           }
         }
@@ -337,10 +392,12 @@ export class GeminiImageAdapter implements ImageAdapter {
 
       const blockReason = data.promptFeedback?.blockReason;
       const finishReason = data.candidates?.[0]?.finishReason;
-      const reasonDetail =
+      const reasonDetail = redactSecret(
         data.error?.message ??
-        (blockReason ? `prompt blocked (${blockReason})` : undefined) ??
-        (finishReason ? `finishReason=${finishReason}` : "no image part");
+          (blockReason ? `prompt blocked (${blockReason})` : undefined) ??
+          (finishReason ? `finishReason=${finishReason}` : "no image part"),
+        this.apiKey,
+      );
       throw new Error(`Gemini Image API không trả về ảnh (inlineData trống): ${reasonDetail}`);
     } catch (error) {
       if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
@@ -375,6 +432,7 @@ export class GeminiImageAdapter implements ImageAdapter {
 
       const response = await this.fetchImpl(endpoint, {
         method: "POST",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": this.apiKey,
@@ -396,7 +454,11 @@ export class GeminiImageAdapter implements ImageAdapter {
 
       let data: GeminiGenerateContentResponse;
       try {
-        data = (await response.json()) as GeminiGenerateContentResponse;
+        const rawJson = (await response.json()) as unknown;
+        if (!rawJson || typeof rawJson !== "object") {
+          throw new Error("JSON payload rỗng hoặc không phải object");
+        }
+        data = rawJson as GeminiGenerateContentResponse;
       } catch (parseErr) {
         throw new Error(
           `Gemini SVG API trả về dữ liệu không phải JSON: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,

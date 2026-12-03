@@ -44,7 +44,18 @@ export const GitHubRepoSlugSchema = z
   .regex(
     /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/,
     "repository phải có dạng owner/repo (ví dụ deepseek-ai/deepseek-harness).",
-  );
+  )
+  .refine((slug) => {
+    const [owner, repo] = slug.split("/");
+    return (
+      owner !== "." &&
+      owner !== ".." &&
+      repo !== "." &&
+      repo !== ".." &&
+      !owner.startsWith(".") &&
+      !repo.startsWith("..")
+    );
+  }, "repository không được chứa phân đoạn đường dẫn '.' hoặc '..'.");
 
 export const IsoDateSchema = z
   .string()
@@ -74,6 +85,7 @@ export const ClubPostSchema = z.object({
   publishedAt: z.string().trim().min(1).optional(),
   retrievedAt: z.string().trim().min(1, "Thiếu retrievedAt"),
   eventDate: z.string().trim().min(1).optional(),
+  eventEndDate: z.string().trim().min(1).optional(),
   registrationDeadline: z.string().trim().min(1).optional(),
   organizer: z.string().trim().min(1).optional(),
   providerPostId: z.string().trim().min(1).optional(),

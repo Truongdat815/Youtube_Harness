@@ -262,9 +262,10 @@ function describeRunMilestone(snap: RunSnapshot): string {
 }
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (
     h === "localhost" ||
+    h.endsWith(".localhost") ||
     h === "0.0.0.0" ||
     h === "::1" ||
     h === "::" ||
@@ -273,7 +274,14 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   ) {
     return true;
   }
-  if (/^127\./.test(h) || /^10\./.test(h) || /^169\.254\./.test(h) || /^192\.168\./.test(h)) {
+  if (
+    /^0\./.test(h) ||
+    /^127\./.test(h) ||
+    /^10\./.test(h) ||
+    /^169\.254\./.test(h) ||
+    /^192\.168\./.test(h) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)
+  ) {
     return true;
   }
   const match172 = h.match(/^172\.(\d+)\./);
@@ -281,7 +289,7 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
     const second = Number(match172[1]);
     if (second >= 16 && second <= 31) return true;
   }
-  if (/^(fc|fd|fe80)/i.test(h)) return true;
+  if (/^(fc|fd|fe80|::ffff:)/i.test(h)) return true;
   return false;
 }
 
@@ -299,6 +307,9 @@ function assertSafeApiBaseUrl(rawUrl: string, fieldName: string): string {
   if (parsed.protocol !== "https:") {
     throw new HttpError(400, `${fieldName} bắt buộc sử dụng giao thức https://.`);
   }
+  if (parsed.username || parsed.password) {
+    throw new HttpError(400, `${fieldName} không được chứa thông tin đăng nhập (user:pass@).`);
+  }
   if (isPrivateOrLocalHostname(parsed.hostname)) {
     throw new HttpError(400, `${fieldName} không được trỏ tới địa chỉ nội bộ/localhost.`);
   }
@@ -315,6 +326,9 @@ function assertSafeNineRouterUrl(rawUrl: string): string {
     parsed = new URL(trimmed);
   } catch {
     throw new HttpError(400, "NINEROUTER_URL không phải là URL hợp lệ.");
+  }
+  if (parsed.username || parsed.password) {
+    throw new HttpError(400, "NINEROUTER_URL không được chứa thông tin đăng nhập (user:pass@).");
   }
   const host = parsed.hostname.toLowerCase();
   if (parsed.protocol === "http:" && LOCAL_HOSTNAMES.has(host)) {
@@ -476,7 +490,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     title: string;
     stage: string;
     work: (controls: {
-      setStage: (stage: string) => void;
+      setStage: (stage: string, stepIndex?: number, totalSteps?: number) => void;
       setRunId: (runId: string) => void;
       attachModel: (model: ModelAdapter) => void;
     }) => Promise<string>;
@@ -530,8 +544,10 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     void (async () => {
       try {
         const resultMessage = await input.work({
-          setStage: (stage: string) => {
+          setStage: (stage: string, stepIndex?: number, totalSteps?: number) => {
             job.stage = stage;
+            if (typeof stepIndex === "number") job.stepIndex = stepIndex;
+            if (typeof totalSteps === "number") job.totalSteps = totalSteps;
             job.updatedAt = new Date().toISOString();
           },
           setRunId: (runId: string) => {
@@ -626,11 +642,20 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
     return { conversation: conv, snapshot, historyText, exportedFiles, videoManifest, checkpoint };
   };
 
-  const syncConversationForRun = async (runId: string, snapshot: RunSnapshot) => {
+  const syncConversationForRun = async (
+    runId: string,
+    snapshot: RunSnapshot,
+    customMessage?: string,
+  ) => {
     await convStore.withLock(() => {
       const linked = convStore.list().find((c) => c.runId === runId);
       if (!linked) return;
-      convStore.appendMessage(linked, "assistant", describeRunMilestone(snapshot), "run_update");
+      convStore.appendMessage(
+        linked,
+        "assistant",
+        customMessage ?? describeRunMilestone(snapshot),
+        "run_update",
+      );
     });
   };
 
@@ -720,7 +745,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
 
       // Doctor diagnostics
       if (method === "GET" && pathname === "/api/doctor") {
-        const report = runDoctorDiagnostics({ baseDir, envFilePath });
+        const report = runDoctorDiagnostics({ baseDir, envFilePath, preferFileEnv: true });
         sendJson(res, 200, { ...report, formatted: formatDoctorReport(report) });
         return;
       }
@@ -728,7 +753,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
       // Settings (strictly masked, never returns raw secret values!)
       if (method === "GET" && pathname === "/api/settings") {
         const cfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
-        const doctor = runDoctorDiagnostics({ baseDir, envFilePath });
+        const doctor = runDoctorDiagnostics({ baseDir, envFilePath, preferFileEnv: true });
         sendJson(res, 200, {
           modelName: cfg.modelName,
           modelBaseUrl: cfg.modelBaseUrl,
@@ -807,44 +832,55 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           }
         }
 
-        // Prevent SSRF key exfiltration: changing MODEL_BASE_URL host requires re-entering MODEL_API_KEY
-        if (
-          updates.MODEL_BASE_URL &&
-          !updates.MODEL_API_KEY &&
-          isConfiguredSecret(currentCfg.modelApiKey)
-        ) {
+        // Prevent SSRF key exfiltration: changing any API base URL host requires re-entering its paired API key
+        const hostChangeGuards: Array<{
+          urlKey: "MODEL_BASE_URL" | "SEARCH_BASE_URL" | "GEMINI_BASE_URL" | "NINEROUTER_URL";
+          apiKeyField: "MODEL_API_KEY" | "SEARCH_API_KEY" | "GEMINI_API_KEY" | "NINEROUTER_API_KEY";
+          currentUrl: string;
+          currentKey: string;
+        }> = [
+          {
+            urlKey: "MODEL_BASE_URL",
+            apiKeyField: "MODEL_API_KEY",
+            currentUrl: currentCfg.modelBaseUrl,
+            currentKey: currentCfg.modelApiKey,
+          },
+          {
+            urlKey: "SEARCH_BASE_URL",
+            apiKeyField: "SEARCH_API_KEY",
+            currentUrl: currentCfg.searchBaseUrl,
+            currentKey: currentCfg.searchApiKey,
+          },
+          {
+            urlKey: "GEMINI_BASE_URL",
+            apiKeyField: "GEMINI_API_KEY",
+            currentUrl: currentCfg.geminiBaseUrl,
+            currentKey: currentCfg.geminiApiKey,
+          },
+          {
+            urlKey: "NINEROUTER_URL",
+            apiKeyField: "NINEROUTER_API_KEY",
+            currentUrl: currentCfg.nineRouterUrl,
+            currentKey: currentCfg.nineRouterApiKey,
+          },
+        ];
+        for (const guard of hostChangeGuards) {
+          const nextUrl = updates[guard.urlKey];
+          if (!nextUrl || updates[guard.apiKeyField] || !isConfiguredSecret(guard.currentKey)) {
+            continue;
+          }
           let oldHost = "";
           let newHost = "";
           try {
-            oldHost = new URL(currentCfg.modelBaseUrl).host.toLowerCase();
-            newHost = new URL(updates.MODEL_BASE_URL).host.toLowerCase();
+            oldHost = new URL(guard.currentUrl).host.toLowerCase();
+            newHost = new URL(nextUrl).host.toLowerCase();
           } catch {
             // ignore
           }
           if (oldHost && newHost && oldHost !== newHost) {
             throw new HttpError(
               400,
-              "Khi đổi MODEL_BASE_URL sang máy chủ khác, vui lòng nhập lại MODEL_API_KEY để bảo vệ khóa API cũ.",
-            );
-          }
-        }
-        if (
-          updates.NINEROUTER_URL &&
-          !updates.NINEROUTER_API_KEY &&
-          isConfiguredSecret(currentCfg.nineRouterApiKey)
-        ) {
-          let oldHost = "";
-          let newHost = "";
-          try {
-            oldHost = new URL(currentCfg.nineRouterUrl).host.toLowerCase();
-            newHost = new URL(updates.NINEROUTER_URL).host.toLowerCase();
-          } catch {
-            // ignore
-          }
-          if (oldHost && newHost && oldHost !== newHost) {
-            throw new HttpError(
-              400,
-              "Khi đổi NINEROUTER_URL sang máy chủ khác, vui lòng nhập lại NINEROUTER_API_KEY.",
+              `Khi đổi ${guard.urlKey} sang máy chủ khác, vui lòng nhập lại ${guard.apiKeyField} để bảo vệ khóa API cũ.`,
             );
           }
         }
@@ -858,7 +894,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         });
         legacyChatSessions.clear();
 
-        const doctor = runDoctorDiagnostics({ baseDir, envFilePath });
+        const doctor = runDoctorDiagnostics({ baseDir, envFilePath, preferFileEnv: true });
         sendJson(res, 200, {
           saved: true,
           message: "Đã lưu cấu hình vào file .env cục bộ (được .gitignore bảo vệ, không đẩy lên GitHub).",
@@ -1488,7 +1524,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         const result = await refreshAndListClubNews(clubNewsDir, {
           window,
           latest: latestNum,
-          clubsFilePath: customSourcesPath ?? clubsFilePath,
+          clubsFilePath: customSourcesPath,
           clubIds: clubIds && clubIds.length > 0 ? clubIds : undefined,
           projectRoot: baseDir,
           envFilePath,
@@ -1945,6 +1981,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             outputBaseDir,
             mode,
             envFilePath,
+            preferFileEnv: true,
             forceRegenerateMedia,
             ...options.videoRenderOverrides,
           };
@@ -1959,11 +1996,12 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
                 const manifest = await renderApprovedVideo(runId, {
                   ...renderOpts,
                   onProgress: (ev) => {
-                    setStage(ev.stage);
+                    setStage(ev.stage, ev.stepIndex, ev.totalSteps);
                   },
                 });
                 const updatedSnapshot = store.load(runId);
-                await syncConversationForRun(runId, updatedSnapshot);
+                const summaryMsg = `Đã dựng xong video MP4 (${manifest.resolution}, ${manifest.totalActualDurationSec}s, ${manifest.scenes.length} cảnh) cho Bản nháp v${manifest.draftVersion} / Báo cáo v${manifest.reportVersion}. Mở tab Xuất file trong Canvas để xem trước hoặc tải video và phụ đề SRT.`;
+                await syncConversationForRun(runId, updatedSnapshot, summaryMsg);
                 return `Đã dựng xong video (${manifest.resolution}, ${manifest.totalActualDurationSec}s): ${manifest.files.video}`;
               },
             });
@@ -1972,7 +2010,8 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           }
           const manifest = await renderApprovedVideo(runId, renderOpts);
           const snapshot = store.load(runId);
-          await syncConversationForRun(runId, snapshot);
+          const summaryMsg = `Đã dựng xong video MP4 (${manifest.resolution}, ${manifest.totalActualDurationSec}s, ${manifest.scenes.length} cảnh) cho Bản nháp v${manifest.draftVersion} / Báo cáo v${manifest.reportVersion}. Mở tab Xuất file trong Canvas để xem trước hoặc tải video và phụ đề SRT.`;
+          await syncConversationForRun(runId, snapshot, summaryMsg);
           sendJson(res, 200, {
             snapshot,
             historyText: formatRunVersionHistory(snapshot),
@@ -1992,7 +2031,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
             existing.status === "DRAFT_READY_FOR_VERIFICATION" ||
             existing.status === "VERIFYING";
           const hasClubPosts = Boolean(existing.clubPosts && existing.clubPosts.length > 0);
-          const { workflow } = buildWorkflow(existing.mode, {
+          const { workflow, model } = buildWorkflow(existing.mode, {
             requireModel: needsModel,
             requireSearch:
               !hasClubPosts &&
@@ -2006,7 +2045,8 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
               kind: "resume",
               title: existing.brief.topic.slice(0, 80),
               stage: "Đang tiếp tục phiên từ điểm lưu gần nhất...",
-              work: async () => {
+              work: async ({ attachModel }) => {
+                attachModel(model);
                 const snapshot = await workflow.resume(runId);
                 if (
                   snapshot.status !== existing.status ||

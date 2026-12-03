@@ -6,6 +6,8 @@ import path from "node:path";
 import { executeCli } from "../src/cli/commands.ts";
 import { collectCocSaiGonProjects } from "../src/club-news/coc-sai-gon.ts";
 import type { ClubConfig, ClubPost, NewsSourceConfig } from "../src/club-news/contracts.ts";
+import { GitHubRepoSlugSchema } from "../src/club-news/contracts.ts";
+import { deduplicateClubPosts } from "../src/club-news/sources.ts";
 import { collectGitHubReleases } from "../src/club-news/github-releases.ts";
 import {
   collectGitHubTrending,
@@ -798,7 +800,7 @@ test("collectClubNewsViaTavily runs Search + single deduplicated Extract, filter
   assert.equal(extractCalls, 1);
   assert.equal(searchPayloads[0].auth, "Bearer tvly-secret-token-xyz");
   assert.deepEqual(searchPayloads[0].body.include_domains, ["aws.amazon.com"]);
-  assert.equal(searchPayloads[0].body.start_date, "2026-11-30");
+  assert.equal(searchPayloads[0].body.start_date, "2026-11-29");
   assert.equal(searchPayloads[0].body.end_date, "2026-12-06");
 
   // 1 article_text + 1 unavailable (compute outside prefix excluded, old outside window excluded, duplicate merged)
@@ -1169,4 +1171,115 @@ test("CLI scan-clubs / scan-news validates --latest bounds and mutually exclusiv
   });
   assert.equal(code2, 1);
   assert.ok(err2.join("\n").includes("Không kết hợp --latest"));
+});
+
+test("Club-news audit regressions: multi-week --latest discovery, merge protection, window cap, URL scope, repo slug, and HTTP->HTTPS extract match", async () => {
+  // 1. validateScanWindow rejects windows exceeding 366 days
+  assert.throws(() => validateScanWindow("2020-01-01", "2026-12-31"), /366 ngày/);
+
+  // 2. GitHubRepoSlugSchema rejects dot-segments
+  assert.equal(GitHubRepoSlugSchema.safeParse("owner/repo").success, true);
+  assert.equal(GitHubRepoSlugSchema.safeParse("../users").success, false);
+  assert.equal(GitHubRepoSlugSchema.safeParse("owner/..").success, false);
+
+  // 3. matchesSourceUrlScope normalizes www., trailing slashes, and enforces excludeDomains
+  assert.equal(
+    matchesSourceUrlScope(
+      "https://www.aws.amazon.com/blogs/devops/post-1",
+      ["https://aws.amazon.com/"],
+      ["/blogs/devops/"],
+      ["legacy.aws.amazon.com"],
+    ),
+    true,
+  );
+  assert.equal(
+    matchesSourceUrlScope(
+      "https://legacy.aws.amazon.com/blogs/devops/post-1",
+      ["aws.amazon.com"],
+      [],
+      ["legacy.aws.amazon.com"],
+    ),
+    false,
+  );
+
+  // 4. deduplicateClubPosts / mergeClubPostVersions does not wipe saved article_text on unavailable rescan and clears stale reviewReason
+  const goodPost: ClubPost = {
+    clubId: "aws-devops",
+    clubName: "AWS DevOps",
+    url: "https://aws.amazon.com/blogs/devops/cdk-1",
+    title: "AWS CDK Pipeline",
+    text: "Nội dung bài viết đầy đủ về AWS CDK CI/CD đã trích xuất thành công từ bài gốc.",
+    sourceKind: "tavily_discovery",
+    contentStatus: "article_text",
+    dateStatus: "published",
+    publishedAt: "2026-12-01",
+    needsReview: false,
+    retrievedAt: "2026-12-01T08:00:00.000Z",
+  };
+  const failedRescan: ClubPost = {
+    ...goodPost,
+    text: "",
+    contentStatus: "unavailable",
+    needsReview: true,
+    reviewReason: "Temporary timeout",
+    retrievedAt: "2026-12-02T08:00:00.000Z",
+  };
+  const [mergedPreserved] = deduplicateClubPosts([goodPost, failedRescan]);
+  assert.equal(mergedPreserved.contentStatus, "article_text");
+  assert.equal(mergedPreserved.needsReview, false);
+  assert.equal(mergedPreserved.reviewReason, undefined);
+
+  const [recovered] = deduplicateClubPosts([
+    { ...goodPost, needsReview: true, reviewReason: "Stale warning", retrievedAt: "2026-12-01T01:00:00.000Z" },
+    { ...goodPost, needsReview: false, retrievedAt: "2026-12-02T01:00:00.000Z" },
+  ]);
+  assert.equal(recovered.needsReview, false);
+  assert.equal(recovered.reviewReason, undefined);
+
+  // 5. extractTavilyArticles matches http -> https canonical redirect
+  const extracted = await extractTavilyArticles(["http://aws.amazon.com/blogs/devops/redirected"], {
+    apiKey: "tvly-key",
+    searchBaseUrl: "https://api.tavily.com",
+    timeoutMs: 5000,
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              url: "https://aws.amazon.com/blogs/devops/redirected/",
+              raw_content:
+                "Đây là nội dung bài gốc đầy đủ sau khi redirect sang HTTPS. AWS CDK hỗ trợ triển khai hạ tầng dưới dạng mã một cách an toàn và tự động cho đội ngũ phát triển.",
+            },
+          ],
+          failed_results: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as typeof fetch,
+  });
+  const outcome = extracted.outcomes.get("http://aws.amazon.com/blogs/devops/redirected");
+  assert.equal(outcome?.contentStatus, "article_text");
+
+  // 6. Multi-week --latest bundle is discoverable when loading current week
+  const archiveDir = fs.mkdtempSync(path.join(os.tmpdir(), "club-latest-idx-"));
+  const wideWindow = validateScanWindow("2026-11-10", "2026-12-06");
+  const currWeek = validateScanWindow("2026-11-30", "2026-12-06");
+  saveClubScanBundle(archiveDir, {
+    scannedAt: "2026-12-02T05:00:00.000Z",
+    window: wideWindow,
+    results: [
+      {
+        clubId: "aws-devops",
+        clubName: "AWS DevOps",
+        sourceKind: "tavily_discovery",
+        window: wideWindow,
+        scannedAt: "2026-12-02T05:00:00.000Z",
+        status: "complete",
+        posts: [goodPost],
+        errors: [],
+      },
+    ],
+  });
+  const loaded = loadWeeklyClubNews(archiveDir, currWeek);
+  assert.equal(loaded.posts.length, 1);
+  assert.equal(loaded.posts[0].url, goodPost.url);
 });

@@ -260,6 +260,7 @@ export async function collectCocSaiGonProjects(
       sourceKind: "club_website",
       retrievedAt: scannedAt,
       eventDate: milestoneInfo.eventDate,
+      eventEndDate: milestoneInfo.endDate,
       registrationDeadline: milestoneInfo.registrationDeadline,
       organizer: "CLB Truyền thông Cóc Sài Gòn",
       listingStatus,
