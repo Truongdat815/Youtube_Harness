@@ -24,6 +24,7 @@ import {
   type ProcessExecRunner,
 } from "./renderer.ts";
 import { buildSceneSubtitleCues, renderSrt } from "./subtitles.ts";
+import { rasterizeSvgFileToPng, type SvgRasterizerFn } from "./svg-rasterizer.ts";
 
 const ACTIVE_RENDER_KEYS = new Set<string>();
 
@@ -70,6 +71,8 @@ export interface RenderVideoOptions {
   imageAdapter?: ImageAdapter;
   speechAdapter?: SpeechAdapter;
   execRunner?: ProcessExecRunner;
+  allowSvgRasterize?: boolean;
+  svgRasterizer?: SvgRasterizerFn;
   onProgress?: (event: RenderProgressEvent) => void | Promise<void>;
 }
 
@@ -303,6 +306,8 @@ export async function renderApprovedVideo(
 
   const ffmpegBin = options.ffmpegBin?.trim() || config.ffmpegBin;
   const ffprobeBin = options.ffprobeBin?.trim() || config.ffprobeBin;
+  const allowSvgRasterize = options.allowSvgRasterize ?? config.videoAllowSvgRasterize;
+  const svgRasterizer = options.svgRasterizer ?? rasterizeSvgFileToPng;
   // Preflight FFmpeg & FFprobe BEFORE spending paid image/TTS API calls
   if (!options.execRunner) {
     await defaultExecRunner(ffmpegBin, ["-version"], { timeoutMs: 10_000 });
@@ -377,7 +382,8 @@ export async function renderApprovedVideo(
         cachedImg.draftVersion === expectedDraftVersion &&
         cachedImg.visualCueHash === visualCueHash &&
         cachedImg.provider === expectedImageProvider &&
-        cachedImg.model === expectedImageModel &&
+        (cachedImg.model === expectedImageModel ||
+          (allowSvgRasterize && cachedImg.model.includes("(svg-fallback)"))) &&
         cachedImg.mimeType !== "image/svg+xml" &&
         isSafeCachedPath(cachedImg.filePath, mediaDir)
       ) {
@@ -423,6 +429,26 @@ export async function renderApprovedVideo(
                 // Fall back to regenerating image if cached snapshot visual cannot be copied
               }
             }
+          } else if (
+            effectiveMode === "live" &&
+            allowSvgRasterize &&
+            fs.existsSync(snapVisual.filePath)
+          ) {
+            try {
+              const pngPath = path.join(mediaDir, "images", `${scene.sceneId}.png`);
+              await svgRasterizer(snapVisual.filePath, pngPath);
+              const rasterCheck = isUsableRasterFile(pngPath);
+              if (rasterCheck.ok) {
+                imgEntry = {
+                  filePath: pngPath,
+                  provider: snapVisual.provider,
+                  model: `${snapVisual.model} -> png`,
+                  mimeType: "image/png",
+                };
+              }
+            } catch {
+              // Fall back to generating image if existing SVG cannot be rasterized
+            }
           }
         }
       }
@@ -445,6 +471,29 @@ export async function renderApprovedVideo(
                   filePath: pngPath,
                   provider: "mock",
                   model: "mock-png-storyboard",
+                  mimeType: "image/png",
+                };
+              } else if (allowSvgRasterize) {
+                const pngPath = path.join(mediaDir, "images", `${scene.sceneId}.png`);
+                try {
+                  await svgRasterizer(generated.filePath, pngPath);
+                } finally {
+                  try {
+                    fs.rmSync(generated.filePath, { force: true });
+                  } catch {
+                    // ignore cleanup
+                  }
+                }
+                const rasterCheck = isUsableRasterFile(pngPath);
+                if (!rasterCheck.ok) {
+                  throw new Error(
+                    `Không thể chuyển ảnh SVG cảnh ${scene.sceneId} sang PNG hợp lệ.`,
+                  );
+                }
+                imgEntry = {
+                  filePath: pngPath,
+                  provider: generated.provider,
+                  model: `${generated.model} -> png`,
                   mimeType: "image/png",
                 };
               } else {

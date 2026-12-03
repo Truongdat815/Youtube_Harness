@@ -122,7 +122,6 @@ function resolveRunsDir(projectRoot, mods, runsDirArg) {
   const cfg = mods.configMod.loadConfig({
     mode: 'mock',
     envFilePath: path.join(projectRoot, '.env'),
-    preferFileEnv: true,
   })
   return resolveFromProject(projectRoot, cfg.runsDir, { allowTmpDir: true })
 }
@@ -157,7 +156,6 @@ async function createInProcessWorkflow({
     mode,
     runsDir,
     envFilePath: path.join(projectRoot, '.env'),
-    preferFileEnv: true,
   })
 
   // DSH owns model configuration and credentials for Live mode (`MODEL_API_KEY` may be empty!).
@@ -767,7 +765,6 @@ export async function runDshRenderVideo({ projectRoot, args, pluginConfig }) {
       outputBaseDir: outBaseDir,
       mode,
       envFilePath: path.join(projectRoot, '.env'),
-      preferFileEnv: true,
       forceRegenerateMedia: Boolean(args?.forceRegenerate),
       imageAdapter: pluginConfig?.videoRenderOverrides?.imageAdapter,
       speechAdapter: pluginConfig?.videoRenderOverrides?.speechAdapter,

@@ -397,6 +397,7 @@ test("renderApprovedVideo reuses cached scene media on retry after partial failu
       renderApprovedVideo(runId, {
         runsDir,
         outputBaseDir: fs.mkdtempSync(path.join(os.tmpdir(), "vid-svg-rej-")),
+        envFilePath: path.join(outBaseDir, ".env.isolated"),
         mode: "live",
         forceRegenerateMedia: true,
         imageAdapter: svgOnlyAdapter,
@@ -575,4 +576,41 @@ test("Video audit regressions: stale dead-PID lock reclaim, uncached corrupt aud
   });
   assert.equal(manifest.scenes.length, 3);
   assert.equal(speechAttempts, 4); // 3 initial + 1 retry for S02
+
+  // 4. allowSvgRasterize=true rasterizes Gemini SVG fallback into PNG in live mode and cleans up temp SVG
+  let rasterizedCount = 0;
+  const svgFallbackImg: ImageAdapter = {
+    providerName: "gemini",
+    modelName: "gemini-2.5-flash-image",
+    async generateSceneImage(req: SceneVisualRequest) {
+      const p = path.join(req.outputDir, "images", `${req.scene.sceneId}.svg`);
+      writeFileAtomic(p, "<svg xmlns='http://www.w3.org/2000/svg'><rect width='100' height='100'/></svg>");
+      return {
+        sceneId: req.scene.sceneId,
+        prompt: req.scene.visualCue,
+        provider: "gemini",
+        model: "gemini-2.5-flash (svg-fallback)",
+        filePath: p,
+        mimeType: "image/svg+xml",
+        createdAt: new Date().toISOString(),
+      };
+    },
+  };
+  const svgOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "vid-svg-rast-"));
+  const svgManifest = await renderApprovedVideo(runId, {
+    runsDir,
+    outputBaseDir: svgOutDir,
+    mode: "live",
+    allowSvgRasterize: true,
+    imageAdapter: svgFallbackImg,
+    speechAdapter: new MockSpeechAdapter(),
+    execRunner: baseFake,
+    svgRasterizer: async (_svgPath, pngPath) => {
+      rasterizedCount += 1;
+      writeFileAtomic(pngPath, createSimpleStoryboardPng(rasterizedCount));
+    },
+  });
+  assert.equal(svgManifest.scenes.length, 3);
+  assert.equal(rasterizedCount, 3);
+  assert.ok(svgManifest.scenes.every((s) => s.imagePath.endsWith(".png")));
 });

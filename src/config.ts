@@ -26,6 +26,7 @@ export interface HarnessConfig {
   nineRouterTimeoutMs: number;
   ffmpegBin: string;
   ffprobeBin: string;
+  videoAllowSvgRasterize: boolean;
 }
 
 function parseImageProvider(raw: string | undefined): ImageProvider {
@@ -98,6 +99,14 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function parseBoolFlag(value: string | undefined, fallback = false): boolean {
+  if (!value) return fallback;
+  const norm = value.trim().toLowerCase();
+  if (norm === "1" || norm === "true" || norm === "yes" || norm === "on") return true;
+  if (norm === "0" || norm === "false" || norm === "no" || norm === "off") return false;
+  return fallback;
+}
+
 function firstNonEmpty(...values: Array<string | undefined>): string {
   for (const val of values) {
     if (typeof val === "string" && val.trim().length > 0) {
@@ -158,6 +167,7 @@ export function loadConfig(options: {
     ),
     ffmpegBin: firstNonEmpty(env.FFMPEG_BIN, DEFAULT_API_SETTINGS.ffmpegBin),
     ffprobeBin: firstNonEmpty(env.FFPROBE_BIN, DEFAULT_API_SETTINGS.ffprobeBin),
+    videoAllowSvgRasterize: parseBoolFlag(env.VIDEO_ALLOW_SVG_RASTERIZE, false),
   };
 }
 

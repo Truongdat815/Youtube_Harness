@@ -856,7 +856,7 @@ test('DSH ysh_export checks active IMAGE_PROVIDER and ysh_render_video renders a
     process.env.IMAGE_PROVIDER = '9router'
     process.env.NINEROUTER_URL = 'http://127.0.0.1:20128'
     process.env.NINEROUTER_IMAGE_MODEL = 'gemini-3.1-flash-image'
-    delete process.env.NINEROUTER_API_KEY
+    process.env.NINEROUTER_API_KEY = 'your_9router_api_key_here'
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-video-proj-'))
     const runsDir = path.join(tmpDir, 'runs')
