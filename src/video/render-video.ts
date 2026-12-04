@@ -5,7 +5,7 @@ import { PythonMotionAdapter } from "../adapters/python-motion.ts";
 import { createImageAdapter, type ImageAdapter } from "../adapters/gemini-image.ts";
 import { detectRasterImageType } from "../adapters/nine-router-image.ts";
 import { createSpeechAdapter, type SpeechAdapter } from "../adapters/nine-router-speech.ts";
-import { assertLiveEnvReady, getMissingLiveEnvVars, loadConfig } from "../config.ts";
+import { assertLiveEnvReady, loadConfig } from "../config.ts";
 import type { RunMode, RunSnapshot } from "../contracts.ts";
 import { RunStore } from "../run-store.ts";
 import { assertPathWithinBaseDir, ensureDir, readJsonFile, writeFileAtomic, writeJsonAtomic } from "../utils/fs.ts";
@@ -306,17 +306,8 @@ export async function renderApprovedVideo(
     preferFileEnv: options.preferFileEnv,
   });
 
-  const hasConfiguredImageProvider =
-    Boolean(options.imageAdapter) ||
-    getMissingLiveEnvVars(config, {
-      requireModel: false,
-      requireSearch: false,
-      requireImage: true,
-      requireTts: false,
-    }).length === 0;
-
   if (effectiveMode === "live") {
-    const usesPythonMotionPreflight = config.videoSceneProvider === "python" && !hasConfiguredImageProvider;
+    const usesPythonMotionPreflight = config.videoSceneProvider === "python" && !options.imageAdapter;
     assertLiveEnvReady(config, {
       requireModel: false,
       requireSearch: false,
@@ -351,10 +342,9 @@ export async function renderApprovedVideo(
     const cacheMetaPath = path.join(mediaDir, "cache-meta.json");
     const mediaCache = loadMediaCache(cacheMetaPath);
 
-    // Python Motion Engine composites AI scene images (e.g. 9Router GPT Image 2.5 / Gemini / ComfyUI) with camera motion & burned subtitles,
-    // or falls back to procedural motion graphics when no image provider key is configured.
+    // Python Motion Engine renders its own animated visuals from the approved script, so it skips paid image APIs.
     const pythonMotion =
-      effectiveMode === "live" && config.videoSceneProvider === "python"
+      effectiveMode === "live" && config.videoSceneProvider === "python" && !options.imageAdapter
         ? new PythonMotionAdapter({
             pythonBin: config.pythonBin,
             ffmpegBin,
@@ -364,9 +354,7 @@ export async function renderApprovedVideo(
         : undefined;
     const imageAdapter =
       options.imageAdapter ??
-      (effectiveMode === "live" && (!pythonMotion || hasConfiguredImageProvider)
-        ? createImageAdapter(config)
-        : undefined);
+      (effectiveMode === "live" && !pythonMotion ? createImageAdapter(config) : undefined);
     const speechAdapter = options.speechAdapter ?? createSpeechAdapter(config);
     const motionAdapter = effectiveMode === "live" && config.videoSceneProvider === "comfyui"
       ? new ComfyUiMediaAdapter(config)
@@ -720,15 +708,9 @@ export async function renderApprovedVideo(
           totalSteps: totalScenes,
         });
         const visualCueHash = sha256Short(scene.visualCue, 12);
-        const sceneImg = resolvedImages.get(scene.sceneId);
-        const sceneImagePath =
-          sceneImg && sceneImg.provider !== "mock" && fs.existsSync(sceneImg.filePath)
-            ? sceneImg.filePath
-            : undefined;
-        const imgKey = sceneImagePath ? `${sceneImg?.provider}:${sceneImg?.model}:${sha256Short(sceneImagePath, 8)}` : "no-img";
-        const motionKey = `${sha256Short(scene.narration, 12)}:${dur}:${startSec}:${totalVideoDurationSec}:${imgKey}`;
+        const motionKey = `${sha256Short(scene.narration, 12)}:${dur}:${startSec}:${totalVideoDurationSec}`;
         const expectedClipPath = path.join(mediaDir, "clips", `${scene.sceneId}.mp4`);
-        const expectedPreviewPath = sceneImagePath ?? path.join(mediaDir, "images", `${scene.sceneId}.png`);
+        const expectedPreviewPath = path.join(mediaDir, "images", `${scene.sceneId}.png`);
         const cached = mediaCache.clips[scene.sceneId];
         try {
           if (
@@ -752,7 +734,6 @@ export async function renderApprovedVideo(
               totalScenes,
               purpose: outlineScene?.purpose,
               keyPoints: outlineScene?.keyPoints,
-              imagePath: sceneImagePath,
               audioPath: resolvedAudio.get(scene.sceneId)!.filePath,
               durationSec: dur,
               sceneStartSec: startSec,
@@ -777,7 +758,7 @@ export async function renderApprovedVideo(
             };
             writeJsonAtomic(cacheMetaPath, mediaCache);
           }
-          if (!sceneImagePath && fs.existsSync(expectedPreviewPath)) {
+          if (fs.existsSync(expectedPreviewPath)) {
             resolvedImages.set(scene.sceneId, {
               filePath: expectedPreviewPath,
               provider: "python",

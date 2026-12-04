@@ -284,84 +284,6 @@ def derive_points_from_scene(spec: dict[str, Any]) -> list[str]:
     return [cue] if cue else ["Nội dung kiểm chứng nguồn gốc rõ ràng"]
 
 
-def load_cover_image(image_path: str | None, scale_factor: float = 1.12) -> Image.Image | None:
-    """Loads an AI scene image and scales+center-crops it to cover (WIDTH*scale, HEIGHT*scale)."""
-    if not image_path or not Path(image_path).is_file():
-        return None
-    try:
-        src = Image.open(image_path).convert("RGB")
-        target_w = int(round(WIDTH * scale_factor))
-        target_h = int(round(HEIGHT * scale_factor))
-        src_ratio = src.width / max(1, src.height)
-        tgt_ratio = target_w / target_h
-        if src_ratio > tgt_ratio:
-            new_h = target_h
-            new_w = int(round(target_h * src_ratio))
-        else:
-            new_w = target_w
-            new_h = int(round(target_w / src_ratio))
-        resized = src.resize((new_w, new_h), Image.Resampling.LANCZOS)
-        left = max(0, (new_w - target_w) // 2)
-        top = max(0, (new_h - target_h) // 2)
-        return resized.crop((left, top, left + target_w, top + target_h))
-    except Exception:
-        return None
-
-
-def make_bottom_vignette(height: int = 340, max_alpha: int = 210) -> Image.Image:
-    """Smooth dark gradient at the bottom edge so burned-in Vietnamese subtitles pop over any AI image."""
-    grad = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
-    alpha = np.clip((grad ** 1.45) * max_alpha, 0, 255).astype(np.uint8)
-    rgba = np.zeros((height, WIDTH, 4), dtype=np.uint8)
-    rgba[:, :, 0] = 6
-    rgba[:, :, 1] = 10
-    rgba[:, :, 2] = 20
-    rgba[:, :, 3] = alpha
-    return Image.fromarray(rgba, mode="RGBA")
-
-
-def ken_burns_frame(cover_img: Image.Image, progress: float, scene_index: int) -> Image.Image:
-    """Renders a smooth 1920x1080 Ken Burns camera motion crop from an oversized cover image."""
-    p = ease_in_out_sine(progress)
-    cw, ch = cover_img.width, cover_img.height
-    mode = scene_index % 4
-    if mode == 0:
-        # Gentle zoom-in from full cover toward center
-        zoom = 1.0 + 0.08 * p
-        crop_w = cw / zoom
-        crop_h = ch / zoom
-        cx = cw * 0.5
-        cy = ch * 0.5
-    elif mode == 1:
-        # Gentle zoom-out from slightly closer crop
-        zoom = 1.08 - 0.08 * p
-        crop_w = cw / zoom
-        crop_h = ch / zoom
-        cx = cw * 0.5
-        cy = ch * 0.5
-    elif mode == 2:
-        # Slow pan left -> right with slight zoom
-        zoom = 1.06
-        crop_w = cw / zoom
-        crop_h = ch / zoom
-        margin_x = max(0.0, (cw - crop_w) * 0.45)
-        cx = cw * 0.5 - margin_x + (2.0 * margin_x * p)
-        cy = ch * 0.5
-    else:
-        # Slow pan right -> left with slight zoom
-        zoom = 1.06
-        crop_w = cw / zoom
-        crop_h = ch / zoom
-        margin_x = max(0.0, (cw - crop_w) * 0.45)
-        cx = cw * 0.5 + margin_x - (2.0 * margin_x * p)
-        cy = ch * 0.5
-
-    x0 = max(0.0, min(cw - crop_w, cx - crop_w * 0.5))
-    y0 = max(0.0, min(ch - crop_h, cy - crop_h * 0.5))
-    box = (int(round(x0)), int(round(y0)), int(round(x0 + crop_w)), int(round(y0 + crop_h)))
-    return cover_img.crop(box).resize((WIDTH, HEIGHT), Image.Resampling.BILINEAR).convert("RGBA")
-
-
 def render_scene(spec: dict[str, Any], out_clip_path: str, preview_png_path: str | None, ffmpeg_bin: str) -> None:
     duration_sec = max(0.5, float(spec.get("durationSec", 5.0)))
     total_frames = max(15, int(round(duration_sec * FPS)))
@@ -375,15 +297,11 @@ def render_scene(spec: dict[str, Any], out_clip_path: str, preview_png_path: str
     scene_start_sec = float(spec.get("sceneStartSec", 0.0))
     total_video_sec = max(duration_sec, float(spec.get("totalVideoDurationSec", duration_sec)))
     cues = spec.get("subtitleCues") or []
-    image_path = spec.get("imagePath")
 
     bg_top, bg_bot, accent1, accent2, glow_rgb = PALETTES[scene_index % len(PALETTES)]
-    cover_image = load_cover_image(image_path)
-    has_ai_image = cover_image is not None
-    bottom_vignette = make_bottom_vignette() if has_ai_image else None
-    base_bg = None if has_ai_image else make_base_gradient(bg_top, bg_bot)
-    orb_a = None if has_ai_image else make_glow_orb(340, glow_rgb, 68)
-    orb_b = None if has_ai_image else make_glow_orb(280, accent2, 54)
+    base_bg = make_base_gradient(bg_top, bg_bot)
+    orb_a = make_glow_orb(340, glow_rgb, 68)
+    orb_b = make_glow_orb(280, accent2, 54)
 
     font_badge = load_font(22, bold=True)
     font_topic = load_font(24, semibold=True)
@@ -542,166 +460,118 @@ def render_scene(spec: dict[str, Any], out_clip_path: str, preview_png_path: str
             t = f / FPS
             energy = float(envelope[f])
 
-            if has_ai_image and cover_image is not None:
-                # Cinematic full-screen AI image with Ken Burns camera motion + subtle bottom vignette + minimal HUD
-                frame = ken_burns_frame(cover_image, f / max(1, total_frames - 1), scene_index)
-                if bottom_vignette is not None:
-                    frame.alpha_composite(bottom_vignette, dest=(0, HEIGHT - bottom_vignette.height))
-                draw = ImageDraw.Draw(frame)
+            frame = base_bg.copy()
 
-                # Compact translucent scene badge (top-left)
-                hdr_alpha = ease_out_cubic(t / 0.35)
-                pill_text = f"CẢNH {scene_index + 1:02d}/{total_scenes:02d}"
-                pb = draw.textbbox((0, 0), pill_text, font=font_badge)
-                pw = (pb[2] - pb[0]) + 44
-                draw.rounded_rectangle(
-                    (48, 36, 48 + pw, 76),
-                    radius=20,
-                    fill=(6, 10, 22, int(165 * hdr_alpha)),
-                    outline=(accent1[0], accent1[1], accent1[2], int(170 * hdr_alpha)),
+            # 1. Drifting ambient glow orbs
+            ox1 = int(280 + 180 * math.sin(t * 0.45 + scene_index)) - orb_a.width // 2
+            oy1 = int(260 + 110 * math.cos(t * 0.35)) - orb_a.height // 2
+            ox2 = int(1520 + 140 * math.cos(t * 0.5 + 1.2)) - orb_b.width // 2
+            oy2 = int(520 + 130 * math.sin(t * 0.42)) - orb_b.height // 2
+            frame.alpha_composite(orb_a, dest=(max(-300, ox1), max(-300, oy1)))
+            frame.alpha_composite(orb_b, dest=(max(-300, ox2), max(-300, oy2)))
+
+            draw = ImageDraw.Draw(frame)
+
+            # 2. Gentle floating particles
+            for px0, py0, speed, rad, phase in particles:
+                py = (py0 - t * speed) % HEIGHT
+                px = (px0 + 22.0 * math.sin(t * 0.8 + phase)) % WIDTH
+                a_p = int(42 + 38 * (0.5 + 0.5 * math.sin(t * 1.6 + phase)))
+                draw.ellipse((px - rad, py - rad, px + rad, py + rad), fill=(accent1[0], accent1[1], accent1[2], a_p))
+
+            # 3. Header + live clock
+            hdr_alpha = ease_out_cubic(t / 0.35)
+            blend_layer_with_alpha(frame, header_layer, hdr_alpha, 0, 0)
+            elapsed_global = scene_start_sec + t
+            clock_str = f"{int(elapsed_global // 60):02d}:{int(elapsed_global % 60):02d} / {int(total_video_sec // 60):02d}:{int(total_video_sec % 60):02d}"
+            cb = draw.textbbox((0, 0), clock_str, font=font_topic)
+            draw.text((WIDTH - 84 - (cb[2] - cb[0]), 43), clock_str, font=font_topic, fill=(148, 163, 184, int(235 * hdr_alpha)))
+
+            # 4. Animated Heading (slide in from left)
+            h_prog = ease_out_cubic(t / 0.55)
+            blend_layer_with_alpha(frame, heading_layer, h_prog, int(84 - 44 * (1.0 - h_prog)), 138)
+
+            # 5. Staggered Animated Key-Point Cards
+            n_cards = len(point_cards)
+            for idx, (cx, cy_card, card_img) in enumerate(point_cards):
+                reveal_t = 0.45 + idx * min(2.2, max(0.75, (duration_sec * 0.58) / max(1, n_cards)))
+                c_prog = ease_out_cubic((t - reveal_t) / 0.50)
+                if c_prog > 0.01:
+                    slide_y = int(32 * (1.0 - c_prog))
+                    blend_layer_with_alpha(frame, card_img, c_prog, cx, cy_card + slide_y)
+
+            # 6. Right-Side Animated Visual + Live Audio-Reactive Equalizer Panel
+            p_prog = ease_out_cubic((t - 0.15) / 0.55)
+            if p_prog > 0.01:
+                blend_layer_with_alpha(frame, panel_base, p_prog, panel_x, panel_y + int(24 * (1.0 - p_prog)))
+
+                # Animated orbital rings reacting to voice energy
+                rcx = panel_x + panel_w // 2
+                rcy = panel_y + 215
+                pulse = int(14 * energy)
+                r_outer = 138 + pulse
+                r_mid = 104 + int(pulse * 0.65)
+                rot_deg = (t * 42.0) % 360.0
+                draw.ellipse(
+                    (rcx - r_outer, rcy - r_outer, rcx + r_outer, rcy + r_outer),
+                    outline=(accent1[0], accent1[1], accent1[2], int(75 * p_prog)),
+                    width=3,
+                )
+                draw.arc(
+                    (rcx - r_outer, rcy - r_outer, rcx + r_outer, rcy + r_outer),
+                    start=rot_deg,
+                    end=rot_deg + 115,
+                    fill=(accent1[0], accent1[1], accent1[2], int(235 * p_prog)),
+                    width=6,
+                )
+                draw.arc(
+                    (rcx - r_mid, rcy - r_mid, rcx + r_mid, rcy + r_mid),
+                    start=-rot_deg * 1.4,
+                    end=-rot_deg * 1.4 + 140,
+                    fill=(accent2[0], accent2[1], accent2[2], int(220 * p_prog)),
+                    width=5,
+                )
+                # Orbiting dot
+                rad_ang = math.radians(rot_deg + 115)
+                dx_dot = rcx + r_outer * math.cos(rad_ang)
+                dy_dot = rcy + r_outer * math.sin(rad_ang)
+                draw.ellipse((dx_dot - 8, dy_dot - 8, dx_dot + 8, dy_dot + 8), fill=(255, 255, 255, int(245 * p_prog)))
+                # Center glowing circle + Scene ID
+                draw.ellipse(
+                    (rcx - 76, rcy - 76, rcx + 76, rcy + 76),
+                    fill=(accent1[0], accent1[1], accent1[2], int((38 + 30 * energy) * p_prog)),
+                    outline=(accent1[0], accent1[1], accent1[2], int(185 * p_prog)),
                     width=2,
                 )
-                draw.ellipse((64, 51, 74, 61), fill=(accent1[0], accent1[1], accent1[2], int(255 * hdr_alpha)))
-                draw.text((82, 43), pill_text, font=font_badge, fill=(241, 245, 249, int(245 * hdr_alpha)))
-
-                # Minimal 12-bar voice-reactive visualizer pill (top-right)
-                num_mini = 12
-                mb_w, mb_gap = 6, 5
-                mini_total_w = num_mini * mb_w + (num_mini - 1) * mb_gap
-                pill_x0 = WIDTH - 48 - mini_total_w - 32
-                draw.rounded_rectangle(
-                    (pill_x0, 36, WIDTH - 48, 76),
-                    radius=20,
-                    fill=(6, 10, 22, int(165 * hdr_alpha)),
-                    outline=(accent1[0], accent1[1], accent1[2], int(120 * hdr_alpha)),
-                    width=1,
+                id_b = draw.textbbox((0, 0), scene_id, font=font_big_id)
+                draw.text(
+                    (rcx - (id_b[2] - id_b[0]) // 2, rcy - (id_b[3] - id_b[1]) // 2 - 12),
+                    scene_id,
+                    font=font_big_id,
+                    fill=(248, 250, 252, int(255 * p_prog)),
                 )
-                for bi in range(num_mini):
-                    norm_pos = abs((bi / (num_mini - 1)) - 0.5) * 2.0
-                    bell = 1.0 - 0.5 * (norm_pos ** 1.5)
-                    wave = 0.55 + 0.45 * math.sin(t * 12.0 + bi * 0.75)
-                    bh = int(6 + 22 * energy * bell * wave)
-                    bx = pill_x0 + 16 + bi * (mb_w + mb_gap)
-                    by_mid = 56
-                    draw.rounded_rectangle(
-                        (bx, by_mid - bh // 2, bx + mb_w, by_mid + bh // 2),
-                        radius=3,
-                        fill=(accent1[0], accent1[1], accent1[2], int(235 * hdr_alpha)),
+
+                # 28-bar real audio-reactive waveform visualizer
+                num_bars = 28
+                bar_w = 10
+                bar_gap = 8
+                total_bw = num_bars * bar_w + (num_bars - 1) * bar_gap
+                bx_start = panel_x + (panel_w - total_bw) // 2
+                by_base = panel_y + panel_h - 46
+                for bi in range(num_bars):
+                    norm_pos = abs((bi / (num_bars - 1)) - 0.5) * 2.0  # 0 at center, 1 at edge
+                    bell = 1.0 - 0.58 * (norm_pos ** 1.6)
+                    wave = 0.55 + 0.45 * math.sin(t * 11.5 + bi * 0.65)
+                    bar_h = int(12 + (88 * energy * bell * wave) + 10 * bell * (0.5 + 0.5 * math.sin(t * 3.0 + bi)))
+                    bx = bx_start + bi * (bar_w + bar_gap)
+                    mix_c = bi / max(1, num_bars - 1)
+                    col = (
+                        int(accent1[0] * (1.0 - mix_c) + accent2[0] * mix_c),
+                        int(accent1[1] * (1.0 - mix_c) + accent2[1] * mix_c),
+                        int(accent1[2] * (1.0 - mix_c) + accent2[2] * mix_c),
+                        int(235 * p_prog),
                     )
-            else:
-                assert base_bg is not None and orb_a is not None and orb_b is not None
-                frame = base_bg.copy()
-
-                # 1. Drifting ambient glow orbs
-                ox1 = int(280 + 180 * math.sin(t * 0.45 + scene_index)) - orb_a.width // 2
-                oy1 = int(260 + 110 * math.cos(t * 0.35)) - orb_a.height // 2
-                ox2 = int(1520 + 140 * math.cos(t * 0.5 + 1.2)) - orb_b.width // 2
-                oy2 = int(520 + 130 * math.sin(t * 0.42)) - orb_b.height // 2
-                frame.alpha_composite(orb_a, dest=(max(-300, ox1), max(-300, oy1)))
-                frame.alpha_composite(orb_b, dest=(max(-300, ox2), max(-300, oy2)))
-
-                draw = ImageDraw.Draw(frame)
-
-                # 2. Gentle floating particles
-                for px0, py0, speed, rad, phase in particles:
-                    py = (py0 - t * speed) % HEIGHT
-                    px = (px0 + 22.0 * math.sin(t * 0.8 + phase)) % WIDTH
-                    a_p = int(42 + 38 * (0.5 + 0.5 * math.sin(t * 1.6 + phase)))
-                    draw.ellipse((px - rad, py - rad, px + rad, py + rad), fill=(accent1[0], accent1[1], accent1[2], a_p))
-
-                # 3. Header + live clock
-                hdr_alpha = ease_out_cubic(t / 0.35)
-                blend_layer_with_alpha(frame, header_layer, hdr_alpha, 0, 0)
-                elapsed_global = scene_start_sec + t
-                clock_str = f"{int(elapsed_global // 60):02d}:{int(elapsed_global % 60):02d} / {int(total_video_sec // 60):02d}:{int(total_video_sec % 60):02d}"
-                cb = draw.textbbox((0, 0), clock_str, font=font_topic)
-                draw.text((WIDTH - 84 - (cb[2] - cb[0]), 43), clock_str, font=font_topic, fill=(148, 163, 184, int(235 * hdr_alpha)))
-
-                # 4. Animated Heading (slide in from left)
-                h_prog = ease_out_cubic(t / 0.55)
-                blend_layer_with_alpha(frame, heading_layer, h_prog, int(84 - 44 * (1.0 - h_prog)), 138)
-
-                # 5. Staggered Animated Key-Point Cards
-                n_cards = len(point_cards)
-                for idx, (cx, cy_card, card_img) in enumerate(point_cards):
-                    reveal_t = 0.45 + idx * min(2.2, max(0.75, (duration_sec * 0.58) / max(1, n_cards)))
-                    c_prog = ease_out_cubic((t - reveal_t) / 0.50)
-                    if c_prog > 0.01:
-                        slide_y = int(32 * (1.0 - c_prog))
-                        blend_layer_with_alpha(frame, card_img, c_prog, cx, cy_card + slide_y)
-
-                # 6. Right-Side Animated Visual + Live Audio-Reactive Equalizer Panel
-                p_prog = ease_out_cubic((t - 0.15) / 0.55)
-                if p_prog > 0.01:
-                    blend_layer_with_alpha(frame, panel_base, p_prog, panel_x, panel_y + int(24 * (1.0 - p_prog)))
-
-                    # Animated orbital rings reacting to voice energy
-                    rcx = panel_x + panel_w // 2
-                    rcy = panel_y + 215
-                    pulse = int(14 * energy)
-                    r_outer = 138 + pulse
-                    r_mid = 104 + int(pulse * 0.65)
-                    rot_deg = (t * 42.0) % 360.0
-                    draw.ellipse(
-                        (rcx - r_outer, rcy - r_outer, rcx + r_outer, rcy + r_outer),
-                        outline=(accent1[0], accent1[1], accent1[2], int(75 * p_prog)),
-                        width=3,
-                    )
-                    draw.arc(
-                        (rcx - r_outer, rcy - r_outer, rcx + r_outer, rcy + r_outer),
-                        start=rot_deg,
-                        end=rot_deg + 115,
-                        fill=(accent1[0], accent1[1], accent1[2], int(235 * p_prog)),
-                        width=6,
-                    )
-                    draw.arc(
-                        (rcx - r_mid, rcy - r_mid, rcx + r_mid, rcy + r_mid),
-                        start=-rot_deg * 1.4,
-                        end=-rot_deg * 1.4 + 140,
-                        fill=(accent2[0], accent2[1], accent2[2], int(220 * p_prog)),
-                        width=5,
-                    )
-                    # Orbiting dot
-                    rad_ang = math.radians(rot_deg + 115)
-                    dx_dot = rcx + r_outer * math.cos(rad_ang)
-                    dy_dot = rcy + r_outer * math.sin(rad_ang)
-                    draw.ellipse((dx_dot - 8, dy_dot - 8, dx_dot + 8, dy_dot + 8), fill=(255, 255, 255, int(245 * p_prog)))
-                    # Center glowing circle + Scene ID
-                    draw.ellipse(
-                        (rcx - 76, rcy - 76, rcx + 76, rcy + 76),
-                        fill=(accent1[0], accent1[1], accent1[2], int((38 + 30 * energy) * p_prog)),
-                        outline=(accent1[0], accent1[1], accent1[2], int(185 * p_prog)),
-                        width=2,
-                    )
-                    id_b = draw.textbbox((0, 0), scene_id, font=font_big_id)
-                    draw.text(
-                        (rcx - (id_b[2] - id_b[0]) // 2, rcy - (id_b[3] - id_b[1]) // 2 - 12),
-                        scene_id,
-                        font=font_big_id,
-                        fill=(248, 250, 252, int(255 * p_prog)),
-                    )
-
-                    # 28-bar real audio-reactive waveform visualizer
-                    num_bars = 28
-                    bar_w = 10
-                    bar_gap = 8
-                    total_bw = num_bars * bar_w + (num_bars - 1) * bar_gap
-                    bx_start = panel_x + (panel_w - total_bw) // 2
-                    by_base = panel_y + panel_h - 46
-                    for bi in range(num_bars):
-                        norm_pos = abs((bi / (num_bars - 1)) - 0.5) * 2.0  # 0 at center, 1 at edge
-                        bell = 1.0 - 0.58 * (norm_pos ** 1.6)
-                        wave = 0.55 + 0.45 * math.sin(t * 11.5 + bi * 0.65)
-                        bar_h = int(12 + (88 * energy * bell * wave) + 10 * bell * (0.5 + 0.5 * math.sin(t * 3.0 + bi)))
-                        bx = bx_start + bi * (bar_w + bar_gap)
-                        mix_c = bi / max(1, num_bars - 1)
-                        col = (
-                            int(accent1[0] * (1.0 - mix_c) + accent2[0] * mix_c),
-                            int(accent1[1] * (1.0 - mix_c) + accent2[1] * mix_c),
-                            int(accent1[2] * (1.0 - mix_c) + accent2[2] * mix_c),
-                            int(235 * p_prog),
-                        )
-                        draw.rounded_rectangle((bx, by_base - bar_h, bx + bar_w, by_base), radius=5, fill=col)
+                    draw.rounded_rectangle((bx, by_base - bar_h, bx + bar_w, by_base), radius=5, fill=col)
 
             # 7. Dynamic Burned-In Vietnamese Subtitles
             for cs, ce, sub_img in rendered_subs:

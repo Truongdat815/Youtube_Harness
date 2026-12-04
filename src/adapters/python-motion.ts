@@ -25,7 +25,6 @@ export interface PythonMotionSceneRequest {
   totalScenes: number;
   purpose?: string;
   keyPoints?: string[];
-  imagePath?: string;
   audioPath: string;
   durationSec: number;
   sceneStartSec: number;
@@ -84,9 +83,7 @@ export class PythonMotionAdapter {
     ensureDir(imagesDir);
 
     const outClipPath = path.join(clipsDir, `${req.scene.sceneId}.mp4`);
-    const previewImagePath = req.imagePath
-      ? req.imagePath
-      : path.join(imagesDir, `${req.scene.sceneId}.png`);
+    const previewImagePath = path.join(imagesDir, `${req.scene.sceneId}.png`);
     const tmpSpecDir = fs.mkdtempSync(path.join(os.tmpdir(), "ysh-pymotion-"));
     const specPath = path.join(tmpSpecDir, `${req.scene.sceneId}.json`);
 
@@ -101,7 +98,6 @@ export class PythonMotionAdapter {
         keyPoints: req.keyPoints ?? [],
         narration: req.scene.narration,
         visualCue: req.scene.visualCue,
-        imagePath: req.imagePath ?? null,
         audioPath: req.audioPath,
         durationSec: req.durationSec,
         sceneStartSec: req.sceneStartSec,
@@ -110,20 +106,21 @@ export class PythonMotionAdapter {
       };
       writeJsonAtomic(specPath, spec);
 
-      const pyArgs = [
-        this.scriptPath,
-        "--spec",
-        specPath,
-        "--out",
-        outClipPath,
-        "--ffmpeg",
-        this.ffmpegBin,
-      ];
-      if (!req.imagePath) {
-        pyArgs.push("--preview", previewImagePath);
-      }
-
-      await this.execRunner(this.pythonBin, pyArgs, { timeoutMs: this.timeoutMs });
+      await this.execRunner(
+        this.pythonBin,
+        [
+          this.scriptPath,
+          "--spec",
+          specPath,
+          "--out",
+          outClipPath,
+          "--preview",
+          previewImagePath,
+          "--ffmpeg",
+          this.ffmpegBin,
+        ],
+        { timeoutMs: this.timeoutMs },
+      );
 
       if (!fs.existsSync(outClipPath)) {
         throw new Error(`Python Motion Engine không tạo được clip cảnh ${req.scene.sceneId}.`);

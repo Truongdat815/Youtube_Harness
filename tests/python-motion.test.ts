@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ImageAdapter, SceneVisualRequest } from "../src/adapters/gemini-image.ts";
 import { MockModelAdapter } from "../src/adapters/model.ts";
 import { MockSpeechAdapter } from "../src/adapters/nine-router-speech.ts";
 import { PythonMotionAdapter } from "../src/adapters/python-motion.ts";
@@ -187,49 +186,4 @@ test("renderApprovedVideo supports VIDEO_SCENE_PROVIDER=python without requiring
   assert.ok(manifest.scenes.every((sc) => sc.imageProvider === "python"));
   assert.ok(fs.existsSync(manifest.files.video));
   assert.ok(fs.existsSync(manifest.files.subtitles));
-
-  // When an AI imageAdapter (e.g. 9Router GPT Image 2.5) is active, renderApprovedVideo passes imagePath into Python Motion Engine
-  const receivedImagePaths: Array<string | null> = [];
-  const fakeNineRouterImg: ImageAdapter = {
-    providerName: "9router",
-    modelName: "cx/gpt-image-2.5",
-    async generateSceneImage(req: SceneVisualRequest) {
-      const p = path.join(req.outputDir, "images", `${req.scene.sceneId}.png`);
-      writeFileAtomic(p, createSimpleStoryboardPng(1));
-      return {
-        sceneId: req.scene.sceneId,
-        prompt: req.scene.visualCue,
-        provider: "9router",
-        model: "cx/gpt-image-2.5",
-        filePath: p,
-        mimeType: "image/png",
-        createdAt: new Date().toISOString(),
-      };
-    },
-  };
-  const inspectingExecRunner: ProcessExecRunner = async (command, args) => {
-    if (path.basename(command).toLowerCase().includes("python")) {
-      const specIdx = args.indexOf("--spec");
-      const spec = JSON.parse(fs.readFileSync(args[specIdx + 1], "utf8")) as { imagePath?: string | null };
-      receivedImagePaths.push(spec.imagePath ?? null);
-      const outIdx = args.indexOf("--out");
-      writeFileAtomic(args[outIdx + 1], Buffer.from("FAKE_PY_CLIP_WITH_IMG"));
-      return { stdout: "", stderr: "" };
-    }
-    return fakeExecRunner(command, args);
-  };
-  const outWithImgDir = path.join(tmpDir, "out-with-img");
-  const imgManifest = await renderApprovedVideo(s1.runId, {
-    runsDir,
-    outputBaseDir: outWithImgDir,
-    mode: "live",
-    envFilePath,
-    preferFileEnv: true,
-    imageAdapter: fakeNineRouterImg,
-    speechAdapter: new MockSpeechAdapter(),
-    execRunner: inspectingExecRunner,
-  });
-  assert.equal(receivedImagePaths.length, imgManifest.scenes.length);
-  assert.ok(receivedImagePaths.every((p) => typeof p === "string" && p.endsWith(".png")));
-  assert.ok(imgManifest.scenes.every((sc) => sc.imageProvider === "9router" && sc.motion?.provider === "python"));
 });
