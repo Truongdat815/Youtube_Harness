@@ -808,7 +808,7 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         const urlFields = new Set(["MODEL_BASE_URL", "SEARCH_BASE_URL", "GEMINI_BASE_URL"]);
         const providerChoices: Record<string, string[]> = {
           IMAGE_PROVIDER: ["gemini", "9router", "comfyui"],
-          VIDEO_SCENE_PROVIDER: ["still", "comfyui", "python"],
+          VIDEO_SCENE_PROVIDER: ["still", "comfyui"],
           TTS_PROVIDER: ["9router", "windows"],
         };
         const modelNameFields = new Set([

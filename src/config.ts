@@ -3,7 +3,7 @@ import path from "node:path";
 import { DEFAULT_API_SETTINGS } from "./constants.ts";
 
 export type ImageProvider = "gemini" | "9router" | "comfyui";
-export type VideoSceneProvider = "still" | "comfyui" | "python";
+export type VideoSceneProvider = "still" | "comfyui";
 export type TtsProvider = "9router" | "windows";
 
 export interface HarnessConfig {
@@ -26,8 +26,6 @@ export interface HarnessConfig {
   comfyUiMotionModel: string;
   comfyUiTimeoutMs: number;
   videoSceneProvider: VideoSceneProvider;
-  pythonBin: string;
-  pythonMotionTimeoutMs: number;
   ttsProvider: TtsProvider;
   windowsTtsVoice: string;
   windowsTtsTimeoutMs: number;
@@ -152,7 +150,7 @@ export function loadConfig(options: {
   }
   const mode = options.mode ?? "mock";
   const imageProvider = parseProvider<ImageProvider>(env.IMAGE_PROVIDER, "IMAGE_PROVIDER", DEFAULT_API_SETTINGS.imageProvider, ["gemini", "9router", "comfyui"]);
-  const videoSceneProvider = parseProvider<VideoSceneProvider>(env.VIDEO_SCENE_PROVIDER, "VIDEO_SCENE_PROVIDER", "still", ["still", "comfyui", "python"]);
+  const videoSceneProvider = parseProvider<VideoSceneProvider>(env.VIDEO_SCENE_PROVIDER, "VIDEO_SCENE_PROVIDER", "still", ["still", "comfyui"]);
   const comfyUiUrl = firstNonEmpty(env.COMFYUI_URL, "http://127.0.0.1:8188");
 
   return {
@@ -167,8 +165,6 @@ export function loadConfig(options: {
     searchTimeoutMs: parsePositiveInt(env.SEARCH_TIMEOUT_MS, DEFAULT_API_SETTINGS.searchTimeoutMs),
     imageProvider,
     videoSceneProvider,
-    pythonBin: firstNonEmpty(env.PYTHON_BIN, process.platform === "win32" ? "python" : "python3"),
-    pythonMotionTimeoutMs: parsePositiveInt(env.PYTHON_MOTION_TIMEOUT_MS, 600_000),
     comfyUiUrl: imageProvider === "comfyui" || videoSceneProvider === "comfyui" ? normalizeComfyUiUrl(comfyUiUrl) : comfyUiUrl,
     comfyUiCheckpoint: firstNonEmpty(env.COMFYUI_CHECKPOINT, "DreamShaper_8_pruned.safetensors"),
     comfyUiMotionModel: firstNonEmpty(env.COMFYUI_MOTION_MODEL, "animatediff_lightning_4step_comfyui.safetensors"),
