@@ -373,11 +373,10 @@ export async function runDshScanNews({ projectRoot, args, pluginConfig }) {
     const fromFlag = typeof args?.from === 'string' && args.from.trim() ? args.from.trim() : undefined
     const toFlag = typeof args?.to === 'string' && args.to.trim() ? args.to.trim() : undefined
     const weekFlag = typeof args?.week === 'string' && args.week.trim() ? args.week.trim() : undefined
-    const hasLatest = args?.latest !== undefined
-
-    if (hasLatest && (fromFlag || toFlag || weekFlag)) {
-      throw new Error('Không kết hợp tham số latest với from/to/week.')
-    }
+    // DSH may populate optional tool fields with defaults. An explicit time
+    // window is authoritative, so ignore an incidental `latest` value instead
+    // of rejecting an otherwise valid weekly/date-bounded scan.
+    const hasLatest = args?.latest !== undefined && !fromFlag && !toFlag && !weekFlag
 
     const cfg = mods.configMod.loadConfig({
       mode: 'live',

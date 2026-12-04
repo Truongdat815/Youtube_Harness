@@ -749,6 +749,24 @@ test('DSH ysh_news_sources / ysh_scan_news / ysh_news share handlers with aliase
     assert.equal(strictEmptyWeek.data.fallbackUsed, undefined)
     assert.equal(strictEmptyWeek.data.posts.length, 0)
 
+    // DSH may send an incidental latest default together with an explicit window.
+    // The explicit window must win so weekly scans are not blocked by a schema default.
+    const incidentalLatest = await toolByName.get('ysh_scan_news').execute(
+      {
+        latest: 10,
+        week: 'current',
+        from: '2026-11-30',
+        to: '2026-12-06',
+        sourceIds: ['deepseek-harness-releases'],
+        runsDir,
+        sourcesFile,
+      },
+      execCtx,
+    )
+    assert.equal(incidentalLatest.ok, true, incidentalLatest.error)
+    assert.equal(incidentalLatest.data.archiveStatus, 'empty')
+    assert.equal(incidentalLatest.data.fallbackUsed, undefined)
+
     // 3. Explicit latest scan via ysh_scan_news + alias ysh_scan_clubs yield same selectable postIds
     const latestScan = await toolByName.get('ysh_scan_news').execute(
       { latest: 3, runsDir, sourcesFile },
