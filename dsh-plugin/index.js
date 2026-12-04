@@ -603,7 +603,14 @@ export function apply(ctx, config = {}) {
   // 2. Register all 15 YouTube Script Harness tools
   for (const tool of createTools(ctx, pluginConfig)) {
     try {
-      ctx.tools.register(tool)
+      ctx.tools.register({
+        ...tool,
+        async execute(args, exec) {
+          // DSH requires lossless JSON. Omit optional object fields set to undefined.
+          const result = await tool.execute(args, exec)
+          return JSON.parse(JSON.stringify(result))
+        },
+      })
     } catch (error) {
       warn(ctx, `cannot register tool "${tool.name}": ${error.message}`)
     }

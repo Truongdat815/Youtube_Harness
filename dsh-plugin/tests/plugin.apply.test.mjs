@@ -736,6 +736,8 @@ test('DSH ysh_news_sources / ysh_scan_news / ysh_news share handlers with aliase
       execCtx,
     )
     assert.equal(listViaNew.data.sources.length, listViaAlias.data.clubs.length)
+    assert.deepEqual(listViaNew, JSON.parse(JSON.stringify(listViaNew)))
+    assert.deepEqual(listViaAlias, JSON.parse(JSON.stringify(listViaAlias)))
 
     // 2. Strict weekly scan keeps exact date window without falling back to latest
     const strictEmptyWeek = await toolByName.get('ysh_scan_news').execute(
@@ -753,6 +755,7 @@ test('DSH ysh_news_sources / ysh_scan_news / ysh_news share handlers with aliase
       execCtx,
     )
     assert.equal(latestScan.ok, true, latestScan.error)
+    assert.deepEqual(latestScan, JSON.parse(JSON.stringify(latestScan)))
     assert.equal(latestScan.data.archiveStatus, 'partial_or_failed') // unavailable post kept!
     const selectablePost = latestScan.data.posts.find((p) => p.selectable)
     const unavailablePost = latestScan.data.posts.find((p) => !p.selectable)
