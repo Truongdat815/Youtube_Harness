@@ -22,7 +22,7 @@ export const VideoSceneManifestEntrySchema = z.object({
   imageModel: z.string().min(1),
   imagePath: z.string().min(1),
   motion: z.object({
-    provider: z.literal("comfyui"),
+    provider: z.enum(["comfyui", "python"]),
     model: z.string().min(1),
     filePath: z.string().min(1),
   }).optional(),

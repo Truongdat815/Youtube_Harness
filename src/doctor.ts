@@ -26,6 +26,25 @@ export interface DoctorReport {
   checks: DoctorCheckItem[];
 }
 
+function checkPythonMotionRuntime(bin: string): { ok: boolean; detail: string } {
+  try {
+    const res = spawnSync(
+      bin,
+      ["-c", "import sys, PIL, numpy; print('Python %s, Pillow %s, NumPy %s' % (sys.version.split()[0], PIL.__version__, numpy.__version__))"],
+      { encoding: "utf8", timeout: 8000, windowsHide: true },
+    );
+    if (res.error) {
+      return { ok: false, detail: `Chưa tìm thấy "${bin}" (cài Python 3 hoặc cấu hình PYTHON_BIN)` };
+    }
+    if (res.status !== 0) {
+      return { ok: false, detail: `Thiếu thư viện Python (chạy: ${bin} -m pip install pillow numpy)` };
+    }
+    return { ok: true, detail: (res.stdout || "OK").trim() };
+  } catch (err) {
+    return { ok: false, detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 function defaultCheckBinary(bin: string): { ok: boolean; detail: string } {
   try {
     const res = spawnSync(bin, ["-version"], {
@@ -230,13 +249,18 @@ export function runDoctorDiagnostics(options: {
   if (config.videoSceneProvider === "comfyui") {
     checks.push({ name: "live:comfyui-motion-config", ok: true, detail: `${config.comfyUiUrl}, model=${config.comfyUiMotionModel}` });
   }
+  const pythonMotionStatus = config.videoSceneProvider === "python" ? checkPythonMotionRuntime(config.pythonBin) : undefined;
+  if (pythonMotionStatus) {
+    checks.push({ name: "runtime:python-motion", ok: pythonMotionStatus.ok, detail: `VIDEO_SCENE_PROVIDER=python, ${config.pythonBin}: ${pythonMotionStatus.detail}` });
+  }
   if (config.ttsProvider === "windows") {
     checks.push({ name: "live:windows-tts-config", ok: windowsTtsReady, detail: `WINDOWS_TTS_VOICE=${config.windowsTtsVoice}` });
   }
 
   const liveReadyImages = majorNode >= 24 && activeImagesReady;
   const liveReadyTts = majorNode >= 24 && (config.ttsProvider === "windows" ? windowsTtsReady : nineRouterTtsReady);
-  const liveReadyVideo = activeRasterImagesReady && liveReadyTts && ffmpegStatus.ok && ffprobeStatus.ok;
+  const pythonMotionReady = Boolean(pythonMotionStatus?.ok);
+  const liveReadyVideo = (activeRasterImagesReady || pythonMotionReady) && liveReadyTts && ffmpegStatus.ok && ffprobeStatus.ok;
 
   return {
     nodeVersion: process.versions.node,

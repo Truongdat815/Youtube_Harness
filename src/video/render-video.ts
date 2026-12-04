@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ComfyUiMediaAdapter } from "../adapters/comfyui.ts";
+import { PythonMotionAdapter } from "../adapters/python-motion.ts";
 import { createImageAdapter, type ImageAdapter } from "../adapters/gemini-image.ts";
 import { detectRasterImageType } from "../adapters/nine-router-image.ts";
 import { createSpeechAdapter, type SpeechAdapter } from "../adapters/nine-router-speech.ts";
@@ -306,10 +307,11 @@ export async function renderApprovedVideo(
   });
 
   if (effectiveMode === "live") {
+    const usesPythonMotionPreflight = config.videoSceneProvider === "python" && !options.imageAdapter;
     assertLiveEnvReady(config, {
       requireModel: false,
       requireSearch: false,
-      requireImage: !options.imageAdapter,
+      requireImage: !options.imageAdapter && !usesPythonMotionPreflight,
       requireTts: !options.speechAdapter,
     });
   }
@@ -340,9 +342,19 @@ export async function renderApprovedVideo(
     const cacheMetaPath = path.join(mediaDir, "cache-meta.json");
     const mediaCache = loadMediaCache(cacheMetaPath);
 
+    // Python Motion Engine renders its own animated visuals from the approved script, so it skips paid image APIs.
+    const pythonMotion =
+      effectiveMode === "live" && config.videoSceneProvider === "python" && !options.imageAdapter
+        ? new PythonMotionAdapter({
+            pythonBin: config.pythonBin,
+            ffmpegBin,
+            timeoutMs: config.pythonMotionTimeoutMs,
+            execRunner: options.execRunner,
+          })
+        : undefined;
     const imageAdapter =
       options.imageAdapter ??
-      (effectiveMode === "live" ? createImageAdapter(config) : undefined);
+      (effectiveMode === "live" && !pythonMotion ? createImageAdapter(config) : undefined);
     const speechAdapter = options.speechAdapter ?? createSpeechAdapter(config);
     const motionAdapter = effectiveMode === "live" && config.videoSceneProvider === "comfyui"
       ? new ComfyUiMediaAdapter(config)
@@ -681,6 +693,85 @@ export async function renderApprovedVideo(
     }
 
     const resolvedClips = new Map<string, SceneMotion>();
+    if (pythonMotion && sceneErrors.length === 0) {
+      const durations = scenes.map((sc) => Number(Math.max(0.25, resolvedAudio.get(sc.sceneId)!.durationSec).toFixed(3)));
+      const totalVideoDurationSec = Number(durations.reduce((a, b) => a + b, 0).toFixed(3));
+      let motionCursor = 0;
+      for (const [index, scene] of scenes.entries()) {
+        const dur = durations[index];
+        const startSec = Number(motionCursor.toFixed(3));
+        motionCursor = Number((motionCursor + dur).toFixed(3));
+        await options.onProgress?.({
+          stage: `Đang dựng chuyển động Python cảnh ${scene.sceneId} (${index + 1}/${totalScenes})...`,
+          sceneId: scene.sceneId,
+          stepIndex: index + 1,
+          totalSteps: totalScenes,
+        });
+        const visualCueHash = sha256Short(scene.visualCue, 12);
+        const motionKey = `${sha256Short(scene.narration, 12)}:${dur}:${startSec}:${totalVideoDurationSec}`;
+        const expectedClipPath = path.join(mediaDir, "clips", `${scene.sceneId}.mp4`);
+        const expectedPreviewPath = path.join(mediaDir, "images", `${scene.sceneId}.png`);
+        const cached = mediaCache.clips[scene.sceneId];
+        try {
+          if (
+            !forceRegen &&
+            cached?.provider === "python" &&
+            cached.model === pythonMotion.modelName &&
+            cached.draftVersion === expectedDraftVersion &&
+            cached.visualCueHash === visualCueHash &&
+            cached.checkpoint === motionKey &&
+            cached.filePath === expectedClipPath &&
+            fs.existsSync(expectedClipPath) &&
+            fs.existsSync(expectedPreviewPath)
+          ) {
+            resolvedClips.set(scene.sceneId, { provider: "python", model: cached.model, filePath: cached.filePath });
+          } else {
+            const outlineScene = initialSnapshot.outline?.scenes.find((s) => s.sceneId === scene.sceneId);
+            const clip = await pythonMotion.generateSceneVideo({
+              brief: initialSnapshot.brief,
+              scene,
+              sceneIndex: index,
+              totalScenes,
+              purpose: outlineScene?.purpose,
+              keyPoints: outlineScene?.keyPoints,
+              audioPath: resolvedAudio.get(scene.sceneId)!.filePath,
+              durationSec: dur,
+              sceneStartSec: startSec,
+              totalVideoDurationSec,
+              subtitleCues: buildSceneSubtitleCues([
+                { sceneId: scene.sceneId, narration: scene.narration, startSec, durationSec: dur },
+              ]),
+              outputDir: mediaDir,
+            });
+            const probe = await probeMedia(clip.filePath, { ffprobeBin, execRunner: options.execRunner });
+            if (!probe.hasVideo || probe.durationSec <= 0) {
+              throw new Error("Clip Python Motion thiếu hình hoặc thời lượng hợp lệ.");
+            }
+            resolvedClips.set(scene.sceneId, { provider: "python", model: clip.model, filePath: clip.filePath });
+            mediaCache.clips[scene.sceneId] = {
+              provider: "python",
+              model: clip.model,
+              filePath: clip.filePath,
+              draftVersion: expectedDraftVersion,
+              visualCueHash,
+              checkpoint: motionKey,
+            };
+            writeJsonAtomic(cacheMetaPath, mediaCache);
+          }
+          if (fs.existsSync(expectedPreviewPath)) {
+            resolvedImages.set(scene.sceneId, {
+              filePath: expectedPreviewPath,
+              provider: "python",
+              model: pythonMotion.modelName,
+              mimeType: "image/png",
+            });
+          }
+        } catch (err) {
+          sceneErrors.push({ sceneId: scene.sceneId, stage: "motion", message: err instanceof Error ? err.message : String(err) });
+          break;
+        }
+      }
+    }
     if (motionAdapter && sceneErrors.length === 0) {
       for (const [index, scene] of scenes.entries()) {
         await options.onProgress?.({
