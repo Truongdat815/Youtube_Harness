@@ -189,6 +189,7 @@ export async function probeMedia(
 export interface RenderSceneInput {
   sceneId: string;
   imagePath: string;
+  clipPath?: string;
   audioPath: string;
   durationSec: number;
 }
@@ -233,7 +234,13 @@ export async function renderScenesWithFfmpeg(input: {
     const clipPath = path.join(clipsDir, `${String(i + 1).padStart(3, "0")}-${scene.sceneId}.mp4`);
     const dur = Math.max(0.25, scene.durationSec);
     const totalFrames = Math.max(30, Math.round(dur * 30));
-    const filter = [
+    const filter = scene.clipPath ? [
+      "[0:v]scale=1920:1080:force_original_aspect_ratio=increase",
+      "crop=1920:1080",
+      "fps=30",
+      "setsar=1",
+      "format=yuv420p[v]",
+    ].join(",") : [
       `[0:v]scale=2112:1188:force_original_aspect_ratio=increase`,
       `crop=2112:1188`,
       `zoompan=z='min(1.0+0.08*on/${totalFrames},1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30`,
@@ -245,14 +252,9 @@ export async function renderScenesWithFfmpeg(input: {
       "-loglevel",
       "error",
       "-y",
-      "-framerate",
-      "30",
-      "-loop",
-      "1",
-      "-t",
-      dur.toFixed(3),
-      "-i",
-      scene.imagePath,
+      ...(scene.clipPath
+        ? ["-stream_loop", "-1", "-i", scene.clipPath]
+        : ["-framerate", "30", "-loop", "1", "-t", dur.toFixed(3), "-i", scene.imagePath]),
       "-i",
       scene.audioPath,
       "-filter_complex",

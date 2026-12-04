@@ -795,6 +795,7 @@ class OpenAIChatJsonTransport implements ChatJsonTransport {
         model: this.modelName,
         temperature: req.temperature,
         max_tokens: req.maxTokens,
+        stream: false,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: req.system },

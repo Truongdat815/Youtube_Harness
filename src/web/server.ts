@@ -38,7 +38,7 @@ import {
   resolveClubNewsSelection,
   validateScanWindow,
 } from "../club-news/scan.ts";
-import { assertLiveEnvReady, loadConfig, loadDotEnvFile } from "../config.ts";
+import { assertLiveEnvReady, loadConfig, loadDotEnvFile, normalizeComfyUiUrl } from "../config.ts";
 import {
   CreatorBriefSchema,
   ReviewDecisionSchema,
@@ -377,6 +377,9 @@ function writeLocalDotEnv(
     "SEARCH_BASE_URL",
     "SEARCH_TIMEOUT_MS",
     "IMAGE_PROVIDER",
+    "VIDEO_SCENE_PROVIDER",
+    "TTS_PROVIDER",
+    "COMFYUI_URL",
     "GEMINI_API_KEY",
     "GEMINI_IMAGE_MODEL",
     "GEMINI_BASE_URL",
@@ -763,6 +766,9 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           searchKeyStatus: maskSecretStatus(cfg.searchApiKey),
           hasSearchKey: isConfiguredSecret(cfg.searchApiKey),
           imageProvider: cfg.imageProvider,
+          videoSceneProvider: cfg.videoSceneProvider,
+          ttsProvider: cfg.ttsProvider,
+          comfyUiUrl: cfg.comfyUiUrl,
           geminiImageModel: cfg.geminiImageModel,
           geminiBaseUrl: cfg.geminiBaseUrl,
           geminiKeyStatus: maskSecretStatus(cfg.geminiApiKey),
@@ -788,6 +794,9 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           "SEARCH_API_KEY",
           "SEARCH_BASE_URL",
           "IMAGE_PROVIDER",
+          "VIDEO_SCENE_PROVIDER",
+          "TTS_PROVIDER",
+          "COMFYUI_URL",
           "GEMINI_API_KEY",
           "GEMINI_IMAGE_MODEL",
           "GEMINI_BASE_URL",
@@ -797,6 +806,11 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           "NINEROUTER_TTS_MODEL",
         ];
         const urlFields = new Set(["MODEL_BASE_URL", "SEARCH_BASE_URL", "GEMINI_BASE_URL"]);
+        const providerChoices: Record<string, string[]> = {
+          IMAGE_PROVIDER: ["gemini", "9router", "comfyui"],
+          VIDEO_SCENE_PROVIDER: ["still", "comfyui"],
+          TTS_PROVIDER: ["9router", "windows"],
+        };
         const modelNameFields = new Set([
           "MODEL_NAME",
           "GEMINI_IMAGE_MODEL",
@@ -812,12 +826,19 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           if (/[\r\n\0]/.test(val)) {
             throw new HttpError(400, `Trường ${key} không được chứa ký tự xuống dòng hoặc null.`);
           }
-          if (key === "IMAGE_PROVIDER") {
+          const choices = providerChoices[key];
+          if (choices) {
             const norm = trimmed.toLowerCase();
-            if (norm !== "gemini" && norm !== "9router") {
-              throw new HttpError(400, 'IMAGE_PROVIDER chỉ chấp nhận "gemini" hoặc "9router".');
+            if (!choices.includes(norm)) {
+              throw new HttpError(400, `${key} chỉ chấp nhận ${choices.join(", ")}.`);
             }
             updates[key] = norm;
+          } else if (key === "COMFYUI_URL") {
+            try {
+              updates[key] = normalizeComfyUiUrl(trimmed);
+            } catch (error) {
+              throw new HttpError(400, (error as Error).message);
+            }
           } else if (key === "NINEROUTER_URL") {
             updates[key] = assertSafeNineRouterUrl(trimmed);
           } else if (urlFields.has(key)) {
@@ -1891,7 +1912,9 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
         if (method === "POST" && action === "generate-images") {
           const body = await readJsonBody(req);
           const existing = store.load(runId);
-          const mode = parseMode(body.mode ?? existing.mode);
+          const cfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
+          const useLocal = body.preferLocalMedia === true && cfg.imageProvider === "comfyui";
+          const mode = parseMode(body.mode ?? (useLocal ? "live" : existing.mode));
           const { workflow } = buildWorkflow(mode, {
             requireModel: false,
             requireSearch: false,
@@ -1965,9 +1988,10 @@ export function createHarnessWebServer(options: WebServerOptions = {}): http.Ser
           const body = await readJsonBody(req);
           const existing = store.load(runId);
           assertExportEligible(existing);
-          const mode = body.mode ? parseMode(body.mode) : existing.mode;
+          const cfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
+          const useLocal = body.preferLocalMedia === true && cfg.imageProvider === "comfyui" && cfg.ttsProvider === "windows";
+          const mode = body.mode ? parseMode(body.mode) : useLocal ? "live" : existing.mode;
           if (mode === "live") {
-            const cfg = loadConfig({ mode: "live", runsDir, envFilePath, preferFileEnv: true });
             assertLiveEnvReady(cfg, {
               requireModel: false,
               requireSearch: false,

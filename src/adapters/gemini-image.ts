@@ -6,6 +6,7 @@ import { assertPathWithinBaseDir, ensureDir, writeFileAtomic } from "../utils/fs
 import { redactSecret } from "../utils/text.ts";
 
 import { NineRouterImageAdapter } from "./nine-router-image.ts";
+import { ComfyUiMediaAdapter } from "./comfyui.ts";
 
 const SAFE_SCENE_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 const DEFAULT_FREE_SVG_FALLBACK_MODEL = "gemini-2.5-flash";
@@ -26,7 +27,7 @@ export interface SceneVisualRequest {
 }
 
 export interface ImageAdapter {
-  readonly providerName: "gemini" | "9router" | "mock";
+  readonly providerName: "gemini" | "9router" | "comfyui" | "mock";
   readonly modelName: string;
   generateSceneImage(request: SceneVisualRequest): Promise<GeneratedVisual>;
 }
@@ -548,6 +549,7 @@ export function createImageAdapter(config: HarnessConfig): ImageAdapter {
   if (config.mode !== "live") {
     return new MockImageAdapter();
   }
+  if (config.imageProvider === "comfyui") return new ComfyUiMediaAdapter(config);
   if (config.imageProvider === "9router") {
     return isConfiguredSecret(config.nineRouterApiKey)
       ? new NineRouterImageAdapter(config)

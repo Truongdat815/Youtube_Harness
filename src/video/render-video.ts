@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { ComfyUiMediaAdapter } from "../adapters/comfyui.ts";
 import { createImageAdapter, type ImageAdapter } from "../adapters/gemini-image.ts";
 import { detectRasterImageType } from "../adapters/nine-router-image.ts";
 import { createSpeechAdapter, type SpeechAdapter } from "../adapters/nine-router-speech.ts";
@@ -47,9 +48,17 @@ interface CachedAudioMeta {
   mimeType: string;
 }
 
+type SceneMotion = NonNullable<VideoSceneManifestEntry["motion"]>;
+type CachedMotion = SceneMotion & {
+  draftVersion: number;
+  visualCueHash: string;
+  checkpoint: string;
+};
+
 interface MediaCacheMeta {
   images: Record<string, CachedImageMeta>;
   audio: Record<string, CachedAudioMeta>;
+  clips: Record<string, CachedMotion>;
 }
 
 export interface RenderProgressEvent {
@@ -92,16 +101,17 @@ function resolveVersionVideoDir(
 
 function loadMediaCache(cacheMetaPath: string): MediaCacheMeta {
   if (!fs.existsSync(cacheMetaPath)) {
-    return { images: {}, audio: {} };
+    return { images: {}, audio: {}, clips: {} };
   }
   try {
     const raw = readJsonFile<Partial<MediaCacheMeta>>(cacheMetaPath);
     return {
       images: raw.images && typeof raw.images === "object" ? raw.images : {},
       audio: raw.audio && typeof raw.audio === "object" ? raw.audio : {},
+      clips: raw.clips && typeof raw.clips === "object" ? raw.clips : {},
     };
   } catch {
-    return { images: {}, audio: {} };
+    return { images: {}, audio: {}, clips: {} };
   }
 }
 
@@ -334,6 +344,9 @@ export async function renderApprovedVideo(
       options.imageAdapter ??
       (effectiveMode === "live" ? createImageAdapter(config) : undefined);
     const speechAdapter = options.speechAdapter ?? createSpeechAdapter(config);
+    const motionAdapter = effectiveMode === "live" && config.videoSceneProvider === "comfyui"
+      ? new ComfyUiMediaAdapter(config)
+      : undefined;
     const forceRegen = Boolean(options.forceRegenerateMedia);
 
     const scenes = initialSnapshot.draft!.scenes;
@@ -406,6 +419,7 @@ export async function renderApprovedVideo(
           snapVisual &&
           snapVisual.filePath &&
           snapVisual.provider === expectedImageProvider &&
+          (expectedImageProvider !== "comfyui" || snapVisual.model === expectedImageModel) &&
           (!snapVisual.draftVersion || snapVisual.draftVersion === expectedDraftVersion) &&
           (!snapVisual.visualCueHash || snapVisual.visualCueHash === visualCueHash)
         ) {
@@ -666,12 +680,49 @@ export async function renderApprovedVideo(
       }
     }
 
+    const resolvedClips = new Map<string, SceneMotion>();
+    if (motionAdapter && sceneErrors.length === 0) {
+      for (const [index, scene] of scenes.entries()) {
+        await options.onProgress?.({
+          stage: `Đang tạo clip chuyển động cảnh ${scene.sceneId} (${index + 1}/${totalScenes})...`,
+          sceneId: scene.sceneId,
+          stepIndex: index + 1,
+          totalSteps: totalScenes,
+        });
+
+        const visualCueHash = sha256Short(scene.visualCue, 12);
+        const cached = mediaCache.clips[scene.sceneId];
+        const probeClip = (filePath: string) => probeMedia(filePath, { ffprobeBin, execRunner: options.execRunner });
+        try {
+          if (!forceRegen && cached?.draftVersion === expectedDraftVersion && cached.visualCueHash === visualCueHash &&
+              cached.provider === motionAdapter.providerName && cached.model === motionAdapter.motionModelName &&
+              cached.checkpoint === motionAdapter.modelName && cached.filePath === path.join(mediaDir, "clips", scene.sceneId + ".mp4")) {
+            const probe = await probeClip(cached.filePath).catch(() => undefined);
+            if (probe?.hasVideo && probe.durationSec > 0) {
+              resolvedClips.set(scene.sceneId, cached);
+              continue;
+            }
+          }
+
+          const clip = await motionAdapter.generateSceneVideo({ brief: initialSnapshot.brief, scene, outputDir: mediaDir });
+          const probe = await probeClip(clip.filePath);
+          if (!probe.hasVideo || probe.durationSec <= 0) throw new Error("Clip ComfyUI thiếu hình hoặc thời lượng hợp lệ.");
+          resolvedClips.set(scene.sceneId, clip);
+          mediaCache.clips[scene.sceneId] = { ...clip, draftVersion: expectedDraftVersion, visualCueHash, checkpoint: motionAdapter.modelName };
+          writeJsonAtomic(cacheMetaPath, mediaCache);
+        } catch (err) {
+          sceneErrors.push({ sceneId: scene.sceneId, stage: "motion", message: err instanceof Error ? err.message : String(err) });
+          break;
+        }
+      }
+    }
+
     if (sceneErrors.length > 0) {
       const summary = sceneErrors
         .map((e) => `${e.sceneId} [${e.stage}]: ${e.message}`)
         .join("; ");
       throw new VideoRenderError(
-        `Không thể chuẩn bị đủ ảnh/audio cho ${sceneErrors.length} cảnh: ${summary}`,
+        `Không thể chuẩn bị đủ tài nguyên dựng video: ${summary}`,
         sceneErrors,
       );
     }
@@ -685,6 +736,7 @@ export async function renderApprovedVideo(
     for (const scene of scenes) {
       const img = resolvedImages.get(scene.sceneId)!;
       const aud = resolvedAudio.get(scene.sceneId)!;
+      const motion = resolvedClips.get(scene.sceneId);
       const actualDurationSec = Number(Math.max(0.25, aud.durationSec).toFixed(3));
       const startSec = Number(cursorSec.toFixed(3));
       const endSec = Number((cursorSec + actualDurationSec).toFixed(3));
@@ -700,6 +752,7 @@ export async function renderApprovedVideo(
       renderInputs.push({
         sceneId: scene.sceneId,
         imagePath: img.filePath,
+        clipPath: motion?.filePath,
         audioPath: aud.filePath,
         durationSec: actualDurationSec,
       });
@@ -713,6 +766,11 @@ export async function renderApprovedVideo(
         imageProvider: img.provider,
         imageModel: img.model,
         imagePath: path.relative(versionDir, img.filePath).replace(/\\/g, "/"),
+        motion: motion && {
+          provider: motion.provider,
+          model: motion.model,
+          filePath: path.relative(versionDir, motion.filePath).replace(/\\/g, "/"),
+        },
         audioProvider: aud.provider,
         ttsModel: aud.model,
         ttsVoice: aud.voice,

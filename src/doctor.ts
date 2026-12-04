@@ -162,10 +162,11 @@ export function runDoctorDiagnostics(options: {
     nineRouterReady && config.nineRouterImageModel.trim().length > 0;
   const nineRouterTtsReady =
     nineRouterReady && config.nineRouterTtsModel.trim().length > 0;
-  const activeImagesReady =
-    config.imageProvider === "9router" ? nineRouterImageReady : geminiReady;
-  const activeRasterImagesReady =
-    config.imageProvider === "9router" ? nineRouterImageReady : geminiRasterCapable;
+  const activeImagesReady = config.imageProvider === "comfyui" ||
+    (config.imageProvider === "9router" ? nineRouterImageReady : geminiReady);
+  const activeRasterImagesReady = config.imageProvider === "comfyui" ||
+    (config.imageProvider === "9router" ? nineRouterImageReady : geminiRasterCapable);
+  const windowsTtsReady = process.platform === "win32";
 
   const checkBin = options.checkBinary ?? defaultCheckBinary;
   const ffmpegStatus = checkBin(config.ffmpegBin);
@@ -195,7 +196,9 @@ export function runDoctorDiagnostics(options: {
     {
       name: "live:image-provider",
       ok: activeImagesReady,
-      detail: `IMAGE_PROVIDER=${config.imageProvider}, trạng thái=${activeImagesReady ? "Sẵn sàng" : "Thiếu credential hoặc model"}`,
+      detail: config.imageProvider === "comfyui"
+        ? `IMAGE_PROVIDER=comfyui, URL=${config.comfyUiUrl}, model=${config.comfyUiCheckpoint}`
+        : `IMAGE_PROVIDER=${config.imageProvider}, trạng thái=${activeImagesReady ? "Sẵn sàng" : "Thiếu credential hoặc model"}`,
     },
     {
       name: "live:gemini-image",
@@ -224,11 +227,16 @@ export function runDoctorDiagnostics(options: {
     },
     ...checkFixtureIntegrity(baseDir),
   ];
+  if (config.videoSceneProvider === "comfyui") {
+    checks.push({ name: "live:comfyui-motion-config", ok: true, detail: `${config.comfyUiUrl}, model=${config.comfyUiMotionModel}` });
+  }
+  if (config.ttsProvider === "windows") {
+    checks.push({ name: "live:windows-tts-config", ok: windowsTtsReady, detail: `WINDOWS_TTS_VOICE=${config.windowsTtsVoice}` });
+  }
 
   const liveReadyImages = majorNode >= 24 && activeImagesReady;
-  const liveReadyTts = majorNode >= 24 && nineRouterTtsReady;
-  const liveReadyVideo =
-    majorNode >= 24 && activeRasterImagesReady && liveReadyTts && ffmpegStatus.ok && ffprobeStatus.ok;
+  const liveReadyTts = majorNode >= 24 && (config.ttsProvider === "windows" ? windowsTtsReady : nineRouterTtsReady);
+  const liveReadyVideo = activeRasterImagesReady && liveReadyTts && ffmpegStatus.ok && ffprobeStatus.ok;
 
   return {
     nodeVersion: process.versions.node,
@@ -248,7 +256,7 @@ export function formatDoctorReport(report: DoctorReport): string {
     "=== YouTube Script Harness Doctor ===",
     `Live Core (DeepSeek + Tavily): ${report.liveReadyCore ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"}`,
     `Live Visuals (${report.imageProvider}): ${report.liveReadyImages ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"}`,
-    `Live Video (9Router TTS + FFmpeg): ${report.liveReadyVideo ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"}`,
+    `Live Video (TTS + FFmpeg): ${report.liveReadyVideo ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"}`,
     "",
   ];
   for (const item of report.checks) {

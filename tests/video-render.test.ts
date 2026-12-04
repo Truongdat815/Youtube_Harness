@@ -186,6 +186,8 @@ test("renderApprovedVideo produces MP4, SRT, and versioned manifest for 3 Vietna
     runsDir,
     outputBaseDir: outBaseDir,
     mode: "mock",
+    ffmpegBin: "ffmpeg",
+    ffprobeBin: "ffprobe",
     execRunner,
   });
 
@@ -290,6 +292,8 @@ test("renderApprovedVideo blocks unapproved run BEFORE calling adapters and abor
 test("renderApprovedVideo reuses cached scene media on retry after partial failure and rejects SVG in live mode", async () => {
   const { runsDir, runId } = await createThreeSceneRun();
   const outBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "vid-retry-"));
+  const envFilePath = path.join(runsDir, "video-test.env");
+  fs.writeFileSync(envFilePath, "VIDEO_SCENE_PROVIDER=still\nVIDEO_ALLOW_SVG_RASTERIZE=false\n");
   const { execRunner } = createFakeFfmpegRunner();
 
   let imageCalls = 0;
@@ -346,6 +350,8 @@ test("renderApprovedVideo reuses cached scene media on retry after partial failu
         runsDir,
         outputBaseDir: outBaseDir,
         mode: "live",
+        envFilePath,
+        preferFileEnv: true,
         imageAdapter: countingImageAdapter,
         speechAdapter: countingSpeechAdapter,
         execRunner,
@@ -366,6 +372,8 @@ test("renderApprovedVideo reuses cached scene media on retry after partial failu
     runsDir,
     outputBaseDir: outBaseDir,
     mode: "live",
+    envFilePath,
+    preferFileEnv: true,
     imageAdapter: countingImageAdapter,
     speechAdapter: countingSpeechAdapter,
     execRunner,
@@ -397,8 +405,9 @@ test("renderApprovedVideo reuses cached scene media on retry after partial failu
       renderApprovedVideo(runId, {
         runsDir,
         outputBaseDir: fs.mkdtempSync(path.join(os.tmpdir(), "vid-svg-rej-")),
-        envFilePath: path.join(outBaseDir, ".env.isolated"),
         mode: "live",
+        envFilePath,
+        preferFileEnv: true,
         forceRegenerateMedia: true,
         imageAdapter: svgOnlyAdapter,
         speechAdapter: new MockSpeechAdapter(),
@@ -488,6 +497,8 @@ test("Video audit regressions: stale dead-PID lock reclaim, uncached corrupt aud
 
   // 2. Stale dead-PID .render.lock is reclaimed automatically
   const { runsDir, runId } = await createThreeSceneRun();
+  const envFilePath = path.join(runsDir, "video-test.env");
+  fs.writeFileSync(envFilePath, "VIDEO_SCENE_PROVIDER=still\n");
   const outBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "vid-stale-lock-"));
   const lockDir = path.join(outBaseDir, runId, "video");
   ensureDir(lockDir);
@@ -557,6 +568,8 @@ test("Video audit regressions: stale dead-PID lock reclaim, uncached corrupt aud
         runsDir,
         outputBaseDir: outBaseDir,
         mode: "live",
+        envFilePath,
+        preferFileEnv: true,
         imageAdapter: simpleImg,
         speechAdapter: corruptThenGoodSpeech,
         execRunner: flakyProbeRunner,
@@ -570,6 +583,8 @@ test("Video audit regressions: stale dead-PID lock reclaim, uncached corrupt aud
     runsDir,
     outputBaseDir: outBaseDir,
     mode: "live",
+    envFilePath,
+    preferFileEnv: true,
     imageAdapter: simpleImg,
     speechAdapter: corruptThenGoodSpeech,
     execRunner: flakyProbeRunner,
@@ -601,6 +616,8 @@ test("Video audit regressions: stale dead-PID lock reclaim, uncached corrupt aud
     runsDir,
     outputBaseDir: svgOutDir,
     mode: "live",
+    envFilePath,
+    preferFileEnv: true,
     allowSvgRasterize: true,
     imageAdapter: svgFallbackImg,
     speechAdapter: new MockSpeechAdapter(),

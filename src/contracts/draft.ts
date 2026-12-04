@@ -28,7 +28,7 @@ export const GeneratedVisualSchema = z
   .object({
     sceneId: z.string().trim().min(1),
     prompt: z.string().trim().min(1),
-    provider: z.enum(["gemini", "9router", "mock"]),
+    provider: z.enum(["gemini", "9router", "comfyui", "mock"]),
     model: z.string().trim().min(1),
     filePath: z.string(),
     mimeType: z.string().min(1),

@@ -4,6 +4,7 @@ import type { DraftScene } from "../contracts.ts";
 import { assertPathWithinBaseDir, ensureDir, writeFileAtomic } from "../utils/fs.ts";
 import { redactSecret, sha256Short } from "../utils/text.ts";
 import { resolveNineRouterEndpoint } from "./nine-router-image.ts";
+import { WindowsSpeechAdapter } from "./windows-speech.ts";
 
 const SAFE_SCENE_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 const MIN_AUDIO_BYTES = 64;
@@ -15,7 +16,7 @@ export interface SceneSpeechRequest {
 
 export interface GeneratedAudio {
   sceneId: string;
-  provider: "9router" | "mock";
+  provider: "9router" | "windows" | "mock";
   model: string;
   voice: string;
   filePath: string;
@@ -25,7 +26,7 @@ export interface GeneratedAudio {
 }
 
 export interface SpeechAdapter {
-  readonly providerName: "9router" | "mock";
+  readonly providerName: "9router" | "windows" | "mock";
   readonly modelName: string;
   readonly voiceName: string;
   synthesizeSceneSpeech(request: SceneSpeechRequest): Promise<GeneratedAudio>;
@@ -46,7 +47,7 @@ export function parseNineRouterTtsModel(rawModel: string): { model: string; voic
   };
 }
 
-function resolveSafeSceneAudioPath(outputDir: string, sceneId: string, ext: string): string {
+export function resolveSafeSceneAudioPath(outputDir: string, sceneId: string, ext: string): string {
   if (!SAFE_SCENE_ID_REGEX.test(sceneId)) {
     throw new Error(`sceneId không hợp lệ cho tên file audio: ${sceneId}`);
   }
@@ -233,6 +234,7 @@ export class NineRouterSpeechAdapter implements SpeechAdapter {
 
 export function createSpeechAdapter(config: HarnessConfig): SpeechAdapter {
   if (config.mode === "live") {
+    if (config.ttsProvider === "windows") return new WindowsSpeechAdapter(config);
     return new NineRouterSpeechAdapter(config);
   }
   return new MockSpeechAdapter();

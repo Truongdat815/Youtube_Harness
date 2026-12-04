@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_API_SETTINGS } from "./constants.ts";
 
-export type ImageProvider = "gemini" | "9router";
+export type ImageProvider = "gemini" | "9router" | "comfyui";
+export type VideoSceneProvider = "still" | "comfyui";
+export type TtsProvider = "9router" | "windows";
 
 export interface HarnessConfig {
   mode: "mock" | "live";
@@ -19,6 +21,14 @@ export interface HarnessConfig {
   geminiImageModel: string;
   geminiBaseUrl: string;
   geminiTimeoutMs: number;
+  comfyUiUrl: string;
+  comfyUiCheckpoint: string;
+  comfyUiMotionModel: string;
+  comfyUiTimeoutMs: number;
+  videoSceneProvider: VideoSceneProvider;
+  ttsProvider: TtsProvider;
+  windowsTtsVoice: string;
+  windowsTtsTimeoutMs: number;
   nineRouterUrl: string;
   nineRouterApiKey: string;
   nineRouterImageModel: string;
@@ -29,17 +39,21 @@ export interface HarnessConfig {
   videoAllowSvgRasterize: boolean;
 }
 
-function parseImageProvider(raw: string | undefined): ImageProvider {
-  if (!raw || raw.trim().length === 0) {
-    return DEFAULT_API_SETTINGS.imageProvider;
+function parseProvider<T extends string>(raw: string | undefined, field: string, fallback: T, choices: readonly T[]): T {
+  const value = raw?.trim().toLowerCase();
+  if (!value) return fallback;
+  const match = choices.find((choice) => choice === value);
+  if (match) return match;
+  throw new Error(`${field} không hợp lệ. Chỉ chấp nhận ${choices.join(", ")}.`);
+}
+
+export function normalizeComfyUiUrl(value: string): string {
+  const url = URL.parse(value);
+  if (!url || url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
+      url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("COMFYUI_URL phải là địa chỉ HTTP cục bộ, ví dụ http://127.0.0.1:8188.");
   }
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === "gemini" || normalized === "9router") {
-    return normalized;
-  }
-  throw new Error(
-    `IMAGE_PROVIDER không hợp lệ: "${raw}". Chỉ chấp nhận "gemini" hoặc "9router".`,
-  );
+  return url.origin;
 }
 
 export function parseDotEnv(content: string): Record<string, string> {
@@ -135,6 +149,9 @@ export function loadConfig(options: {
     }
   }
   const mode = options.mode ?? "mock";
+  const imageProvider = parseProvider<ImageProvider>(env.IMAGE_PROVIDER, "IMAGE_PROVIDER", DEFAULT_API_SETTINGS.imageProvider, ["gemini", "9router", "comfyui"]);
+  const videoSceneProvider = parseProvider<VideoSceneProvider>(env.VIDEO_SCENE_PROVIDER, "VIDEO_SCENE_PROVIDER", "still", ["still", "comfyui"]);
+  const comfyUiUrl = firstNonEmpty(env.COMFYUI_URL, "http://127.0.0.1:8188");
 
   return {
     mode,
@@ -146,7 +163,15 @@ export function loadConfig(options: {
     searchApiKey: firstNonEmpty(env.SEARCH_API_KEY, env.TAVILY_API_KEY),
     searchBaseUrl: firstNonEmpty(env.SEARCH_BASE_URL, DEFAULT_API_SETTINGS.searchBaseUrl),
     searchTimeoutMs: parsePositiveInt(env.SEARCH_TIMEOUT_MS, DEFAULT_API_SETTINGS.searchTimeoutMs),
-    imageProvider: parseImageProvider(env.IMAGE_PROVIDER),
+    imageProvider,
+    videoSceneProvider,
+    comfyUiUrl: imageProvider === "comfyui" || videoSceneProvider === "comfyui" ? normalizeComfyUiUrl(comfyUiUrl) : comfyUiUrl,
+    comfyUiCheckpoint: firstNonEmpty(env.COMFYUI_CHECKPOINT, "DreamShaper_8_pruned.safetensors"),
+    comfyUiMotionModel: firstNonEmpty(env.COMFYUI_MOTION_MODEL, "animatediff_lightning_4step_comfyui.safetensors"),
+    comfyUiTimeoutMs: parsePositiveInt(env.COMFYUI_TIMEOUT_MS, 300_000),
+    ttsProvider: parseProvider<TtsProvider>(env.TTS_PROVIDER, "TTS_PROVIDER", "9router", ["9router", "windows"]),
+    windowsTtsVoice: firstNonEmpty(env.WINDOWS_TTS_VOICE, "vi-VN"),
+    windowsTtsTimeoutMs: parsePositiveInt(env.WINDOWS_TTS_TIMEOUT_MS, 60_000),
     geminiApiKey: firstNonEmpty(env.GEMINI_API_KEY),
     geminiImageModel: firstNonEmpty(env.GEMINI_IMAGE_MODEL, DEFAULT_API_SETTINGS.geminiImageModel),
     geminiBaseUrl: firstNonEmpty(env.GEMINI_BASE_URL, DEFAULT_API_SETTINGS.geminiBaseUrl).replace(/\/+$/, ""),
@@ -210,11 +235,11 @@ export function getMissingLiveEnvVars(
       if (!isConfiguredSecret(config.nineRouterApiKey)) missing.push("NINEROUTER_API_KEY");
       if (!config.nineRouterUrl) missing.push("NINEROUTER_URL");
       if (!config.nineRouterImageModel) missing.push("NINEROUTER_IMAGE_MODEL");
-    } else {
+    } else if (config.imageProvider === "gemini") {
       if (!isConfiguredSecret(config.geminiApiKey)) missing.push("GEMINI_API_KEY");
     }
   }
-  if (options.requireTts) {
+  if (options.requireTts && config.ttsProvider !== "windows") {
     if (!isConfiguredSecret(config.nineRouterApiKey)) missing.push("NINEROUTER_API_KEY");
     if (!config.nineRouterUrl) missing.push("NINEROUTER_URL");
     if (!config.nineRouterTtsModel) missing.push("NINEROUTER_TTS_MODEL");

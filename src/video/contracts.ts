@@ -21,6 +21,11 @@ export const VideoSceneManifestEntrySchema = z.object({
   imageProvider: z.string().min(1),
   imageModel: z.string().min(1),
   imagePath: z.string().min(1),
+  motion: z.object({
+    provider: z.literal("comfyui"),
+    model: z.string().min(1),
+    filePath: z.string().min(1),
+  }).optional(),
   audioProvider: z.string().min(1),
   ttsModel: z.string().min(1),
   ttsVoice: z.string().min(1),
@@ -56,7 +61,7 @@ export type VideoManifest = z.infer<typeof VideoManifestSchema>;
 
 export const VideoRenderSceneErrorSchema = z.object({
   sceneId: z.string().min(1),
-  stage: z.enum(["image", "audio", "probe", "render"]),
+  stage: z.enum(["image", "audio", "motion", "probe", "render"]),
   message: z.string().min(1),
 });
 export type VideoRenderSceneError = z.infer<typeof VideoRenderSceneErrorSchema>;

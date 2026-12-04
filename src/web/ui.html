@@ -1099,7 +1099,7 @@
           </div>
           <select id="modeSelect" class="mode-select" title="Chọn chế độ xử lý">
             <option value="mock">Chế độ Mock (Nhanh, Offline)</option>
-            <option value="live">DeepSeek Live + Gemini</option>
+            <option value="live">Chế độ Live (theo cài đặt)</option>
           </select>
         </div>
 
@@ -1212,11 +1212,28 @@
         <select class="inp" id="setImageProvider">
           <option value="gemini">Google Gemini (trực tiếp)</option>
           <option value="9router">9Router Media Proxy</option>
+          <option value="comfyui">ComfyUI (trên máy)</option>
         </select>
         <label class="lbl">Gemini Image Model</label>
         <input class="inp" id="setGeminiModel" placeholder="gemini-2.5-flash-image" />
         <label class="lbl">Gemini API Key (AI Studio)</label>
         <input class="inp" id="setGeminiKey" type="password" placeholder="AIza..." />
+      </div>
+
+      <div class="panel-block">
+        <h3>Dựng video &amp; giọng đọc</h3>
+        <label class="lbl" for="setVideoSceneProvider">Hình ảnh khi dựng video</label>
+        <select class="inp" id="setVideoSceneProvider">
+          <option value="still">Ảnh storyboard có hiệu ứng pan và zoom</option>
+          <option value="comfyui">Clip chuyển động từ ComfyUI</option>
+        </select>
+        <label class="lbl" for="setComfyUiUrl">Địa chỉ ComfyUI trên máy</label>
+        <input class="inp" id="setComfyUiUrl" placeholder="http://127.0.0.1:8188" />
+        <label class="lbl" for="setTtsProvider">Nhà cung cấp giọng đọc</label>
+        <select class="inp" id="setTtsProvider">
+          <option value="9router">9Router</option>
+          <option value="windows">Giọng Windows (trên máy)</option>
+        </select>
       </div>
 
       <div class="panel-block">
@@ -2575,7 +2592,7 @@
         try {
           const res = await api(`/api/runs/${encodeURIComponent(snap.runId)}/generate-images`, {
             method: "POST",
-            body: JSON.stringify({ mode: snap.mode, background: true }),
+            body: JSON.stringify({ preferLocalMedia: true, background: true }),
           });
           if (res.accepted && res.job) {
             registerAcceptedJob(res.job);
@@ -2600,7 +2617,7 @@
         try {
           const res = await api(`/api/runs/${encodeURIComponent(snap.runId)}/render-video`, {
             method: "POST",
-            body: JSON.stringify({ mode: snap.mode, background: true }),
+            body: JSON.stringify({ preferLocalMedia: true, background: true }),
           });
           if (res.accepted && res.job) {
             registerAcceptedJob(res.job);
@@ -2784,6 +2801,9 @@
       $("setModelBaseUrl").value = s.modelBaseUrl || "";
       $("setModelName").value = s.modelName || "";
       $("setImageProvider").value = s.imageProvider || "gemini";
+      $("setVideoSceneProvider").value = s.videoSceneProvider || "still";
+      $("setTtsProvider").value = s.ttsProvider || "9router";
+      $("setComfyUiUrl").value = s.comfyUiUrl || "http://127.0.0.1:8188";
       $("setGeminiModel").value = s.geminiImageModel || "";
       $("setNineRouterUrl").value = s.nineRouterUrl || "";
       $("setNineRouterImgModel").value = s.nineRouterImageModel || "";
@@ -2819,6 +2839,9 @@
             MODEL_NAME: $("setModelName").value.trim(),
             MODEL_API_KEY: $("setModelKey").value.trim(),
             IMAGE_PROVIDER: $("setImageProvider").value,
+            VIDEO_SCENE_PROVIDER: $("setVideoSceneProvider").value,
+            TTS_PROVIDER: $("setTtsProvider").value,
+            COMFYUI_URL: $("setComfyUiUrl").value.trim(),
             GEMINI_IMAGE_MODEL: $("setGeminiModel").value.trim(),
             GEMINI_API_KEY: $("setGeminiKey").value.trim(),
             NINEROUTER_URL: $("setNineRouterUrl").value.trim(),

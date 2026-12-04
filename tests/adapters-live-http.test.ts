@@ -42,7 +42,7 @@ test("extractJsonFromModelText extracts raw JSON and fenced JSON blocks", () => 
   assert.throws(() => extractJsonFromModelText("no json here"));
 });
 
-test("DeepSeekModelAdapter calls /chat/completions with Bearer auth and json_object format", async () => {
+test("DeepSeekModelAdapter requests non-streaming JSON from /chat/completions with Bearer auth", async () => {
   let seenUrl = "";
   let seenAuth = "";
   let seenBody: Record<string, unknown> = {};
@@ -71,6 +71,7 @@ test("DeepSeekModelAdapter calls /chat/completions with Bearer auth and json_obj
   assert.equal(seenUrl, "https://api.deepseek.com/v1/chat/completions");
   assert.equal(seenAuth, "Bearer ds-secret");
   assert.equal(seenBody.model, "deepseek-chat");
+  assert.equal(seenBody.stream, false);
   assert.deepEqual(seenBody.response_format, { type: "json_object" });
   assert.deepEqual(res, { ready: true, missingFields: [], questions: [] });
 });
